@@ -50,8 +50,15 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 - As durações por teste incluem verificações do próprio teste (não medem o endpoint). Para P50/P95 dos endpoints use `runPerformanceBenchmark()`.
 - Log do teste compactado (o JSON completo excedia o limite de log e era truncado).
 
+### Gate de performance (instrumentação, sem otimização)
+- `Scripts_Perf.html`: amostras persistidas no `localStorage` do aparelho (até 300 por operação; sem escrita extra no servidor), preservadas no "Redefinir tudo".
+- Mede: UI otimista (clique → pintura), `adjustStock` (cliente, servidor, etapas e **transporte** = cliente − servidor), `saveMarket`, `saveSettings`, `finalizePurchase`, `getAppData` e boot percebido.
+- Configurações › Diagnóstico › **Baseline de performance**: P50/P95 × metas, status OK/ACIMA/INSUFICIENTE (≥ 20 amostras), quebra por etapa, *Copiar relatório* em Markdown.
+- `runPerformanceBenchmark()` passa a incluir `finalizePurchase` e `getAppData` em todas as iterações.
+- Roadmap v3.3–v4.4 registrado em `ROADMAP.md`.
+
 ### Implantação
-1. Copiar arquivos (novos: `Barcodes.gs`, `Nfce.gs`, `Scripts_Stock`, `Scripts_Diagnostics`, `Scripts_ImportCore`, `Scripts_Camera`, `Scripts_Review`).
+1. Copiar arquivos (novos: `Barcodes.gs`, `Nfce.gs`, `Scripts_Perf`, `Scripts_Stock`, `Scripts_Diagnostics`, `Scripts_ImportCore`, `Scripts_Camera`, `Scripts_Review`).
 2. Executar `migrateToLatestVersion()` (idempotente, sem seed, limpa resíduos de checkbox).
 3. Autorizar a nova permissão "Conectar-se a um serviço externo" (consulta NFC-e).
 4. `healthCheck()` → `ok: true`; `runRegressionTests()` → `failed: 0`.

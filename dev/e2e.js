@@ -292,6 +292,21 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert(await page.evaluate(() => State.view === 'home' && State.data.categories.length) === categories, 'estado local');
     await noAppDataSinceBoot(page);
   });
+  await test('T27. baseline de performance: amostras persistem (reload e reset) e o gate é exibido', async () => {
+    const stats = await page.evaluate(() => { Perf.save(); return {ui: Perf.stats('ui_stock'), adjust: Perf.stats('adjustStock'), boot: Perf.stats('boot'), market: Perf.stats('saveMarket')}; });
+    assert(stats.ui.n >= 5 && stats.ui.client.p95 < 300, 'UI otimista: ' + JSON.stringify(stats.ui.client) + ' n=' + stats.ui.n);
+    assert(stats.adjust.n >= 3 && stats.adjust.steps.readProducts && stats.adjust.steps.writeMovement && stats.adjust.transport.p50 > 0, 'etapas/transporte ausentes: ' + JSON.stringify(stats.adjust.steps));
+    assert(stats.boot.n === 1 && stats.market.n >= 1, 'boot/saveMarket não registrados');
+    await page.reload(); await page.waitForSelector('#appShell:not(.is-loading)', {timeout: 15000});
+    const after = await page.evaluate(() => ({adjust: Perf.stats('adjustStock').n, boot: Perf.stats('boot').n}));
+    assert(after.adjust === stats.adjust.n && after.boot === 2, 'amostras não persistiram após reload: ' + JSON.stringify(after));
+    await page.click('[data-action=open-settings]');
+    const panel = await page.textContent('#settingsDiagnostics');
+    assert(/Baseline de performance/.test(panel) && /adjustStock por etapa/.test(panel) && /transporte/.test(panel), 'painel do gate ausente');
+    const report = await page.evaluate(() => Perf.report());
+    assert(/\| adjustStock \|/.test(report) && /\| readProducts \|/.test(report) && /INSUFICIENTE|OK|ACIMA/.test(report), report.slice(0, 300));
+    await page.click('#settingsDialog [data-close-dialog=settingsDialog]');
+  });
   await test('T26. layouts mobile e desktop sem rolagem horizontal', async () => {
     const problems = [];
     for (const viewport of [{width: 360, height: 780}, {width: 1280, height: 800}]) {

@@ -10,12 +10,12 @@ const StockSync={
   DEBOUNCE_MS:400,
   queues:{},
   queue(id){const product=productById(id);return this.queues[id]||(this.queues[id]={confirmed:number(product?.estoque_atual),pending:0,inFlight:false,timer:null,zero:false});},
-  click(id,delta){
+  click(id,delta,eventTimeStamp){
     const product=productById(id);if(!product)return;
     const queue=this.queue(id),before=number(product.estoque_atual),after=Math.max(0,before+delta),effective=after-before;
     if(!effective)return;
     product.estoque_atual=after;product.stock_status=stockStatus(product);queue.pending+=effective;
-    this.paint(id);
+    this.paint(id);Perf.recordUi('ui_stock',eventTimeStamp);
     clearTimeout(queue.timer);queue.timer=setTimeout(()=>this.flush(id),this.DEBOUNCE_MS);
   },
   zero(id){
@@ -69,13 +69,6 @@ const StockSync={
     const favorite=State.data.favorites.find(item=>String(item.produto_id)===String(id));if(favorite)favorite.estoque_atual=product.estoque_atual;
   },
   hasPending(){return Object.values(this.queues).some(queue=>queue.pending||queue.inFlight||queue.zero);}
-};
-
-/** Métricas de latência percebida no cliente (Configurações > Diagnóstico). */
-const Perf={
-  samples:{},
-  record(op,clientMs,serverPerf){const list=this.samples[op]||(this.samples[op]=[]);list.push({client:Math.round(clientMs),server:serverPerf?.total_ms??null,steps:serverPerf?.steps||null});if(list.length>40)list.shift();},
-  summary(op){const values=(this.samples[op]||[]).map(item=>item.client).sort((a,b)=>a-b);const pick=p=>values.length?values[Math.min(values.length-1,Math.floor((values.length-1)*p))]:0;return{amostras:values.length,p50_ms:pick(.5),p95_ms:pick(.95),ultimo:(this.samples[op]||[]).slice(-1)[0]||null};}
 };
 
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')StockSync.flushAll();});

@@ -5,8 +5,9 @@ async function boot(){
   try{
     State.data=await server('getAppData',opts({timeout:60000}));
     State.data.barcodes=State.data.barcodes||[];
-    Perf.record('getAppData',performance.now()-started,State.data.perf);delete State.data.perf;
+    const serverPerf=State.data.perf;Perf.record('getAppData',performance.now()-started,serverPerf);delete State.data.perf;
     renderAll();navigate('home');$('#appShell').classList.remove('is-loading');$('#loadingScreen').remove();
+    requestAnimationFrame(()=>requestAnimationFrame(()=>Perf.record('boot',performance.now(),serverPerf)));
   }catch(error){$('#loadingScreen').innerHTML=`<div class="brand-mark"><span class="material-symbols-rounded">error</span></div><h2>Não foi possível carregar</h2><p>${esc(error.message)}</p><button class="button" onclick="location.reload()">Tentar novamente</button>`;}
 }
 boot();
