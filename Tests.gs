@@ -12,8 +12,54 @@ function runRegressionTests() {
   report.passed = report.results.filter(function (r) { return r.status === 'PASSOU'; }).length;
   report.failed = report.results.filter(function (r) { return r.status === 'FALHOU'; }).length;
   report.duration_ms = Date.now() - started;
-  console.log(JSON.stringify(report));
+  console.log('Regressão: ' + report.passed + ' passaram, ' + report.failed + ' falharam em ' + report.duration_ms + ' ms');
+  report.suites.forEach(function (suite) { console.log(suite.suite + ': ' + suite.passed + '/' + (suite.passed + suite.failed)); });
+  report.results.filter(function (r) { return r.status === 'FALHOU'; }).forEach(function (r) { console.log('FALHOU ' + r.teste + ' → ' + r.erro); });
   return report;
+}
+
+/**
+ * Mede SOMENTE os endpoints (sem verificações dos testes) em uma planilha temporária com volume realista
+ * (40 produtos, 400 movimentações, 90 compras). Execute pelo editor: runPerformanceBenchmark(10).
+ * Retorna e registra P50/P95/máx por operação para comparar com as metas (P50 < 1 s, P95 < 2,5 s).
+ */
+function runPerformanceBenchmark(iterations) {
+  iterations = Math.max(3, Math.min(30, integer_(iterations, 10)));
+  var temporary = SpreadsheetApp.create('CASA_BENCH_' + Date.now()), previous = TEST_SPREADSHEET_ID_, samples = {}, started = Date.now();
+  function measure(op, callback) { var begin = Date.now(); callback(); (samples[op] = samples[op] || []).push(Date.now() - begin); }
+  TEST_SPREADSHEET_ID_ = temporary.getId(); SS_MEMO_ = null; resetRepositoryMemo_(); invalidateAllCaches_();
+  try {
+    setupApp();
+    var now = now_(), products = [], movements = [], purchases = [];
+    for (var i = 0; i < 40; i++) products.push({produto_id: 'PRD_B' + i, produto: 'Produto ' + i, categoria_id: DEFAULT_CATEGORIES[i % 13][0], estoque_atual: 5, estoque_minimo: 1, estoque_ideal: 6, favorito: i < 4, ativo: true, lista_auto: true, ultimo_preco: 9.9, criado_em: now, atualizado_em: now});
+    for (var m = 0; m < 400; m++) movements.push({movimentacao_id: 'MOV_B' + m, data_hora: now, produto_id: 'PRD_B' + (m % 40), tipo: 'ENTRADA', quantidade: 1, estoque_antes: 4, estoque_depois: 5, origem: 'AJUSTE_APP'});
+    for (var c = 0; c < 90; c++) purchases.push({compra_id: 'CMP_B' + c, sessao_compra_id: '', data_compra: now, produto_id: 'PRD_B' + (c % 40), quantidade: 1, preco_unitario: 9.9, valor_total: 9.9});
+    appendObjects_(TABLES.PRODUCTS, products); appendObjects_(TABLES.MOVEMENTS, movements); appendObjects_(TABLES.PURCHASES, purchases);
+    SpreadsheetApp.flush();
+    var market = saveMarket({mercado: 'Mercado Bench', favorito: false, usar_como_padrao: false});
+    for (var n = 0; n < iterations; n++) {
+      resetRepositoryMemo_();
+      measure('adjustStock +1', function () { adjustStock('PRD_B1', 1, false); });
+      measure('adjustStock -1', function () { adjustStock('PRD_B1', -1, false); });
+      measure('adjustStock +5 (5 cliques)', function () { adjustStock('PRD_B2', 5, false); });
+      measure('saveMarket (criar)', function () { saveMarket({mercado: 'Mercado ' + n + '_' + Date.now(), favorito: n % 2 === 0, usar_como_padrao: false}); });
+      measure('saveMarket (padrão)', function () { saveMarket({mercado_id: market.mercado_id, mercado: 'Mercado Bench', favorito: false, usar_como_padrao: n % 2 === 0}); });
+      measure('saveSettings', function () { saveSettings({ORCAMENTO_MENSAL: 1000 + n}); });
+      var session = startPurchaseSession({mercado_id: market.mercado_id, orcamento: 10}).session;
+      measure('cancelPurchaseSession', function () { cancelPurchaseSession(session.sessao_compra_id); });
+      if (n < 3) { measure('healthCheck', function () { healthCheck(); }); measure('getAppData', function () { resetRepositoryMemo_(); getAppData(); }); }
+    }
+  } finally {
+    invalidateAllCaches_(); TEST_SPREADSHEET_ID_ = previous; SS_MEMO_ = null; resetRepositoryMemo_();
+    try { DriveApp.getFileById(temporary.getId()).setTrashed(true); } catch (error) { console.warn('Remova manualmente a planilha temporária ' + temporary.getId()); }
+  }
+  var table = Object.keys(samples).map(function (op) {
+    var values = samples[op], p50 = Math.round(percentile_(values, .5)), p95 = Math.round(percentile_(values, .95));
+    return {operacao: op, amostras: values.length, p50_ms: p50, p95_ms: p95, max_ms: Math.max.apply(null, values), meta_ok: p50 < 1000 && p95 < 2500};
+  });
+  console.log('Benchmark (' + iterations + ' iterações, ' + (Date.now() - started) + ' ms):');
+  table.forEach(function (row) { console.log(row.operacao + ': P50 ' + row.p50_ms + ' ms · P95 ' + row.p95_ms + ' ms · máx ' + row.max_ms + ' ms · n=' + row.amostras + (row.meta_ok ? '' : '  ← ACIMA DA META')); });
+  return {iteracoes: iterations, duracao_ms: Date.now() - started, resultados: table};
 }
 
 function runHotfixRegressionTests() { return runRegressionTests(); }
