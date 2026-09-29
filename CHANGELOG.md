@@ -1,0 +1,66 @@
+# Histórico de versões
+
+Registro permanente do que mudou em cada versão do app **Casa — Estoque e Compras** (Google Apps Script + Google Sheets).
+Formato: mais recente no topo. Cada entrada indica versão do app, versão do schema das abas, o que mudou, se exige migração e se exige nova implantação.
+
+> **Regra:** toda alteração que muda comportamento, schema ou instalação deve acrescentar uma entrada aqui no mesmo commit/PR (ver `AGENTS.md`).
+
+| Versão | Schema | Data | Migração | Nova implantação | Detalhes |
+|---|---|---|---|---|---|
+| 3.2.0 | 6 | 2026-09-29 | `migrateToLatestVersion()` | Sim | [PR #1](https://github.com/pqvinicius/ERP_casa_estoque/pull/1) · `RELATORIO_V3.2.md` |
+| 3.0.1 | — | anterior | `migrateToLatestVersion()` | Sim | `HOTFIX_CANCEL_RESET.md` (histórico) |
+| 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
+
+---
+
+## [3.2.0] — 2026-09-29 · schema 6
+
+### Corrigido (bugs com causa raiz reproduzida)
+- **healthCheck com centenas de "registro sem produto_id"**: checkboxes aplicados a ~1000 linhas vazias gravavam `FALSE`, inflando `getLastRow()`. Criada a definição única de linha real (`isMeaningfulDataRow_`) e a leitura central (`readTable_`). Linha vazia é ignorada; linha parcial sem ID é reportada com o número da linha.
+- **Criação de produto/categoria falhando** em planilhas com resíduo (append na linha 1001, fora dos limites).
+- **Reset total revertido** ("CATEGORIAS: registro sem categoria_id"): o reset agora preserva só categorias reais e limpa por faixa (sem `deleteRow` em loop).
+- **Cancelar compra travava**: o `preventDefault()` global impedia o diálogo de confirmação de fechar. Afetava também zerar, remover, arquivar, finalizar e redefinir.
+- **Câmera dizia "permissão negada" sem prompt**: o bloqueio do iframe do Apps Script agora é identificado ("Câmera ao vivo não está disponível neste contexto").
+- Câmera permanecia ligada ao fechar o scanner durante o carregamento do leitor.
+- Rolagem horizontal no desktop (grade crescendo com a fileira de categorias).
+
+### Alterado
+- Estoque com UI otimista e agrupamento de cliques (400 ms): `+++++` vira uma requisição `+5` com uma movimentação; `+−+−` não gera requisição.
+- Todas as ações devolvem apenas o que mudou (delta); `getAppData()` só é chamado ao abrir o app.
+- Lista inteligente atualizada só para o produto alterado; sincronização global uma vez por dia.
+- Lock apenas na seção crítica; escrita só das linhas alteradas; tabelas de histórico recebem append sem ler tudo.
+- `healthCheck()` passou a ser somente leitura, com contagens por aba e avisos de resíduo.
+- "Redefinir predefinições" restaura só as preferências; "Redefinir tudo" exige `REDEFINIR` (validado no backend).
+- Cache (CacheService) somente para categorias, mercados, configurações e agregados de gasto.
+
+### Adicionado
+- Aba `PRODUTO_BARCODES` (vários códigos por produto, código ativo único, dígito verificador GS1).
+- Scanner: BarcodeDetector nativo + ZXing (carregado sob demanda); fallback por foto, galeria ou digitação.
+- OCR de cupom com Tesseract.js no próprio aparelho (sob demanda), com pré-processamento, progresso e cancelamento. Nenhuma imagem é armazenada.
+- Parser de cupom PT-BR, normalização de texto e associação de produtos (forte ≥ 93%, sugestão 80–92%, nenhuma < 80%).
+- Aliases aprendidos na confirmação (`ALIASES_PRODUTOS.confidence`).
+- NFC-e: leitura do QR e uma consulta gratuita à página pública da SEFAZ, sem contornar CAPTCHA.
+- Pipeline único de importação (código, OCR, NFC-e, manual) com tela de revisão obrigatória e `confirmImportedPurchase()` em lote.
+- Configurações › Diagnóstico: câmera, bibliotecas, cache, versões e P50/P95 reais.
+- Colunas `IMPORTACOES.estabelecimento/cnpj`, chave `CONFIG.SCHEMA_VERSION`.
+- Testes: `runRegressionTests()` (44 casos) e ferramentas locais em `dev/` (verificação estática, mock do Apps Script, lógica pura, E2E no Chromium, benchmark de custo).
+
+### Implantação
+1. Copiar arquivos (novos: `Barcodes.gs`, `Nfce.gs`, `Scripts_Stock`, `Scripts_Diagnostics`, `Scripts_ImportCore`, `Scripts_Camera`, `Scripts_Review`).
+2. Executar `migrateToLatestVersion()` (idempotente, sem seed, limpa resíduos de checkbox).
+3. Autorizar a nova permissão "Conectar-se a um serviço externo" (consulta NFC-e).
+4. `healthCheck()` → `ok: true`; `runRegressionTests()` → `failed: 0`.
+5. Nova versão da implantação.
+
+### Pendências conhecidas
+- Medir P50/P95 reais após o deploy (metas: P50 < 1 s, P95 < 2,5 s).
+- Validar OCR real e câmera física no celular (ver `TEST_CHECKLIST.md`).
+- Portais NFC-e fora do layout padrão SVRS caem no OCR/manual.
+
+---
+
+## [3.0.1] — hotfix (histórico)
+Tentativa anterior de corrigir cancelamento e resets. A causa raiz do cancelamento estava incompleta (corrigida em 3.2.0). Ver `HOTFIX_CANCEL_RESET.md`.
+
+## [3.0.0] — (histórico)
+Contrato de `saveMarket`, `saveSettings` em batch, ajuste de estoque rápido, aliases, importações, barcode/OCR iniciais. Ver `RELEASE_V3.md`.

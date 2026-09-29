@@ -6,6 +6,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
 - **Versão:** `APP_VERSION 3.2.0` · `SCHEMA_VERSION 6`.
+- **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
 > Este projeto é **Apps Script**: não há build nem servidor próprio. Os arquivos deste repositório são copiados (ou enviados via `clasp`) para o projeto de script vinculado à planilha. A pasta `dev/` contém apenas ferramentas de teste locais em Node e **não** vai para o Apps Script (`.claspignore`).
 
