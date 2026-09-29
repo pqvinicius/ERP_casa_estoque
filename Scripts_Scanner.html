@@ -1,97 +1,121 @@
 <script>
-const Scanner={stream:null,detector:null,frame:null,zxingControls:null,recognized:false,mode:null};
-const LazyScripts={};
-function loadScriptOnce(url,globalName){if(globalName&&window[globalName])return Promise.resolve(window[globalName]);if(LazyScripts[url])return LazyScripts[url];LazyScripts[url]=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=url;script.async=true;script.onload=()=>resolve(globalName?window[globalName]:true);script.onerror=()=>{delete LazyScripts[url];script.remove();reject(new Error('Não foi possível carregar a biblioteca gratuita. Tente novamente.'));};document.head.appendChild(script);});return LazyScripts[url];}
+/**
+ * Fluxos de leitura: barcode de produto, vínculo de código no cadastro, item da revisão e QR de NFC-e.
+ * A busca de produto por código usa o índice local (State.data.barcodes): sem ida ao servidor.
+ */
+const Scanner={mode:null,live:null,recognized:false,busy:false};
 
 document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-action]');if(!button)return;
+  const action=button.dataset.action;
   try{
-    if(button.dataset.action==='open-camera-menu')openDialog('cameraMenuDialog');
-    if(button.dataset.action==='scan-product'){closeDialog('cameraMenuDialog');await openScanner('product');}
-    if(button.dataset.action==='scan-nfce'){closeDialog('cameraMenuDialog');await openScanner('nfce');}
-    if(button.dataset.action==='scan-for-product')await openScanner('assign');
-    if(button.dataset.action==='scan-stock'){optimisticStock(button.dataset.id,number(button.dataset.delta));const value=productById(button.dataset.id)?.estoque_atual,strong=button.parentElement.querySelector('strong');if(strong)strong.textContent=value;}
-    if(button.dataset.action==='scan-add-list'){await mutate('saveListItem',[{produto_id:button.dataset.id,quantidade:1,prioridade:'NORMAL'}],'Produto adicionado à lista');closeDialog('barcodeResultDialog');}
-    if(button.dataset.action==='scan-edit'){closeDialog('barcodeResultDialog');openProduct(productById(button.dataset.id));}
-    if(button.dataset.action==='scan-register'){const pending=State.pendingBarcode;closeDialog('barcodeResultDialog');openProduct();$('#productForm [name=barcode]').value=pending?.value||'';$('#productForm [name=barcode_type]').value=pending?.format||'';}
-    if(button.dataset.action==='cancel-barcode-import')await cancelPendingBarcodeImport();
-    if(button.dataset.action==='nfce-to-ocr'){closeDialog('detailsDialog');$('#ocrImageInput').click();}
-    if(button.dataset.action==='nfce-manual'){closeDialog('detailsDialog');navigate('market');}
+    if(action==='open-camera-menu')openDialog('cameraMenuDialog');
+    if(action==='scan-product'){closeDialog('cameraMenuDialog');openScanner('product');}
+    if(action==='scan-nfce'){closeDialog('cameraMenuDialog');openScanner('nfce');}
+    if(action==='scan-for-product')openScanner('assign');
+    if(action==='review-scan-item')openScanner('review');
+    if(action==='scanner-start-live')await startLiveScanner();
+    if(action==='scan-stock'){StockSync.click(button.dataset.id,number(button.dataset.delta));}
+    if(action==='scan-add-list'){setButtonLoading(button,true);try{const item=await server('saveListItem',{produto_id:button.dataset.id,quantidade:1,prioridade:'NORMAL'});Store.upsertListItem(item);Store.refreshViews('home','list','market');toast('Produto adicionado à lista');closeDialog('barcodeResultDialog');}finally{setButtonLoading(button,false);}}
+    if(action==='scan-edit'){closeDialog('barcodeResultDialog');openProduct(productById(button.dataset.id));}
+    if(action==='scan-register'){const pending=State.pendingBarcode;closeDialog('barcodeResultDialog');openProduct();$('#productForm [name=barcode]').value=pending?.value||'';$('#productForm [name=barcode_type]').value=pending?.format&&pending.format!=='QR_CODE'?pending.format:'';}
+    if(action==='cancel-barcode-import')await cancelPendingBarcodeImport();
+    if(action==='nfce-to-ocr'){closeDialog('nfceDialog');$('#ocrImageInput').click();}
+    if(action==='nfce-to-gallery'){closeDialog('nfceDialog');$('#ocrGalleryInput').click();}
+    if(action==='nfce-manual'){closeDialog('nfceDialog');ImportPipeline.startManual(State.nfceContext||{});}
   }catch(error){toast(error.message,'error');}
 });
 
 $('#scannerDialog').addEventListener('close',stopScanner);
 $('#barcodeResultDialog').addEventListener('cancel',event=>{if(!State.pendingBarcodeImportId)return;event.preventDefault();cancelPendingBarcodeImport().catch(error=>toast(error.message,'error'));});
-$('#productDialog').addEventListener('cancel',event=>{if(!State.pendingBarcodeImportId)return;event.preventDefault();cancelPendingBarcodeImport().catch(error=>toast(error.message,'error'));});
-$('#barcodeImageInput').addEventListener('change',async event=>{const file=event.target.files?.[0];if(!file)return;try{setScannerStatus('Lendo imagem…');const result=await detectBarcodeImage(file);if(result)await handleBarcodeRecognition(result.value,result.format);else throw new Error('Nenhum código foi encontrado na imagem.');}catch(error){showScannerError(error.message);}finally{event.target.value='';}});
+$('#productDialog').addEventListener('cancel',event=>{if(!State.pendingBarcodeImportId||State.pendingOcrItem!=null)return;event.preventDefault();cancelPendingBarcodeImport().catch(error=>toast(error.message,'error'));});
+['barcodeImageInput','barcodeCaptureInput'].forEach(id=>$(`#${id}`).addEventListener('change',async event=>{
+  const file=event.target.files?.[0];event.target.value='';if(!file)return;
+  try{setScannerStatus('Lendo imagem…');showScannerError('');const result=await ScannerService.scanImage(file,Scanner.mode);if(result)await handleScanResult(result);else showScannerError('Nenhum código foi encontrado. Aproxime, evite reflexo e tente novamente — ou digite o código.');}
+  catch(error){showScannerError(`Não foi possível ler a imagem: ${error.message}`);}
+}));
+$('#manualBarcodeForm').addEventListener('submit',async event=>{event.preventDefault();event.stopPropagation();const code=String(event.target.elements.code.value||'').trim();if(!code)return;event.target.reset();await handleScanResult({value:code,format:'',engine:'manual'});});
 
+/** Abre o scanner SEM acionar a câmera. A câmera ao vivo só inicia no clique em "Usar câmera ao vivo". */
 async function openScanner(mode){
-  stopScanner();Scanner.mode=mode;Scanner.recognized=false;showScannerError('');$('#scannerTitle').textContent=mode==='nfce'?'Ler QR da NFC-e':mode==='assign'?'Vincular código':'Escanear produto';openDialog('scannerDialog');
-  if(!window.isSecureContext){showScannerError('A câmera exige uma conexão HTTPS. Use “Escolher imagem” como alternativa.');return;}
-  if(!navigator.mediaDevices?.getUserMedia){showScannerError('Este navegador não oferece acesso à câmera. Escolha uma imagem.');return;}
+  stopScanner();Scanner.mode=mode;Scanner.recognized=false;showScannerError('');
+  $('#scannerTitle').textContent={nfce:'Ler QR da NFC-e',assign:'Vincular código',review:'Adicionar item por código'}[mode]||'Escanear produto';
+  $('#scannerLive').classList.add('hidden');setScannerStatus('Use a câmera ao vivo, tire uma foto ou digite o código.');
+  const report=await diagnoseCameraCapability({probe:false}),blocked=State.camera?.status==='BLOCKED_BY_EMBEDDING'||report.status!=='AVAILABLE';
+  $('#scannerLiveButton').classList.toggle('hidden',blocked);
+  if(blocked)showScannerInfo(CAMERA_STATUS_MESSAGES[State.camera?.status==='BLOCKED_BY_EMBEDDING'?'BLOCKED_BY_EMBEDDING':report.status]);
+  $('#manualBarcodeForm').classList.toggle('hidden',mode==='nfce');
+  openDialog('scannerDialog');
+}
+
+async function startLiveScanner(){
+  const button=$('#scannerLiveButton');setButtonLoading(button,true);showScannerError('');
   try{
-    Scanner.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
-    const video=$('#scannerVideo');video.srcObject=Scanner.stream;await video.play();
-    if('BarcodeDetector' in window)await startNativeBarcodeDetector(video);else await startZxingDetector(video);
-  }catch(error){showScannerError(cameraErrorMessage(error));}
+    const report=await diagnoseCameraCapability({probe:true});
+    if(report.status!=='AVAILABLE'||!report.stream){button.classList.add('hidden');showScannerInfo(report.message);return;}
+    $('#scannerLive').classList.remove('hidden');button.classList.add('hidden');
+    if(!$('#scannerDialog').open){report.stream.getTracks().forEach(track=>track.stop());return;}
+    const scanner=ScannerService.createLive(report.stream,$('#scannerVideo'));Scanner.live=scanner;
+    await ScannerService.startLive(scanner,Scanner.mode,result=>handleScanResult(result),setScannerStatus);
+  }catch(error){stopScanner();showScannerInfo(CAMERA_STATUS_MESSAGES.UNKNOWN+` (${error.message})`);}
+  finally{setButtonLoading(button,false);}
 }
 
-async function startNativeBarcodeDetector(video){
-  const desired=Scanner.mode==='nfce'?['qr_code']:['ean_13','ean_8','upc_a','upc_e','qr_code'];let formats=desired;
-  try{const supported=await BarcodeDetector.getSupportedFormats();formats=desired.filter(format=>supported.includes(format));}catch(error){}
-  if(!formats.length){await startZxingDetector(video);return;}
-  Scanner.detector=new BarcodeDetector({formats});setScannerStatus('Aponte a câmera para o código');
-  const detect=async()=>{if(!Scanner.detector||Scanner.recognized)return;try{const results=await Scanner.detector.detect(video);if(results.length){const result=results[0];await handleBarcodeRecognition(result.rawValue,result.format);return;}}catch(error){}Scanner.frame=requestAnimationFrame(detect);};
-  Scanner.frame=requestAnimationFrame(detect);
-}
-
-async function startZxingDetector(video){
-  setScannerStatus('Carregando leitor gratuito…');await loadScriptOnce('https://cdn.jsdelivr.net/npm/@zxing/browser@0.2.1/umd/zxing-browser.min.js','ZXingBrowser');
-  const reader=Scanner.mode==='nfce'?new ZXingBrowser.BrowserQRCodeReader():new ZXingBrowser.BrowserMultiFormatReader();setScannerStatus('Aponte a câmera para o código');
-  Scanner.zxingControls=await reader.decodeFromVideoDevice(undefined,video,async(result,error,controls)=>{if(result&&!Scanner.recognized){Scanner.zxingControls=controls;const rawFormat=result.getBarcodeFormat(),format=ZXingBrowser.BarcodeFormat?.[rawFormat]||String(rawFormat);await handleBarcodeRecognition(result.getText(),format);}});
-}
-
-async function detectBarcodeImage(file){
-  const url=URL.createObjectURL(file),image=new Image();try{await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=reject;image.src=url;});
-    if('BarcodeDetector' in window){try{const desired=Scanner.mode==='nfce'?['qr_code']:['ean_13','ean_8','upc_a','upc_e','qr_code'],supported=await BarcodeDetector.getSupportedFormats(),formats=desired.filter(format=>supported.includes(format));if(formats.length){const detector=new BarcodeDetector({formats}),results=await detector.detect(image);if(results.length)return{value:results[0].rawValue,format:results[0].format};}}catch(error){}}
-    await loadScriptOnce('https://cdn.jsdelivr.net/npm/@zxing/browser@0.2.1/umd/zxing-browser.min.js','ZXingBrowser');const reader=Scanner.mode==='nfce'?new ZXingBrowser.BrowserQRCodeReader():new ZXingBrowser.BrowserMultiFormatReader();const result=await reader.decodeFromImageElement(image),rawFormat=result?.getBarcodeFormat(),format=ZXingBrowser.BarcodeFormat?.[rawFormat]||String(rawFormat||'');return result?{value:result.getText(),format}:null;
-  }finally{URL.revokeObjectURL(url);}
-}
-
-async function handleBarcodeRecognition(value,format){
-  if(Scanner.recognized)return;Scanner.recognized=true;if(navigator.vibrate)navigator.vibrate(120);stopScanner();closeDialog('scannerDialog');
-  const normalizedFormat=String(format||'').toUpperCase();
+async function handleScanResult(result){
+  if(Scanner.recognized)return;Scanner.recognized=true;
+  if(navigator.vibrate)try{navigator.vibrate(100);}catch(error){}
+  const value=String(result.value||'').trim(),format=ScannerService.formatName(result.format)||inferBarcodeFormat(value);
+  stopScanner();closeDialog('scannerDialog');
   try{
-    if(Scanner.mode==='assign'){$('#productForm [name=barcode]').value=value;$('#productForm [name=barcode_type]').value=normalizedFormat;toast('Código vinculado ao formulário');return;}
-    if(Scanner.mode==='nfce'){await handleNfceQr(value);return;}
-    setBusy(true);const found=await server('findProductByBarcode',value),scan=await server('recordBarcodeScan',{barcode:value,barcode_type:normalizedFormat,produto_id:found?.produto_id||''});if(found){const product=productById(found.produto_id)||found;showBarcodeProduct(product);}else{State.pendingBarcodeImportId=scan.importacao_id;State.pendingBarcode={value,format:normalizedFormat};showUnknownBarcode(value);}
-  }catch(error){toast(`Leitura reconhecida, mas não processada: ${error.message}`,'error');}
-  finally{setBusy(false);}
+    if(Scanner.mode==='nfce'||(Scanner.mode==='product'&&(format==='QR_CODE'||/^https?:\/\//i.test(value))&&parseNfceQr(value).is_nfce)){await handleNfceQr(value);return;}
+    if(format==='QR_CODE'&&Scanner.mode!=='assign'){toast('QR Code lido, mas não é uma NFC-e nem um código de produto.','error');return;}
+    const code=normalizeBarcode(value);
+    if(isGs1Format(format,code)&&!isValidGs1(code)){toast(`Leitura possivelmente incorreta (${code}): dígito verificador inválido. Tente novamente.`,'error');return;}
+    if(Scanner.mode==='assign'){$('#productForm [name=barcode]').value=code;$('#productForm [name=barcode_type]').value=format==='QR_CODE'?'':(format||inferBarcodeFormat(code));toast('Código preenchido no formulário');return;}
+    if(Scanner.mode==='review'){ImportPipeline.addItemByBarcode(code);return;}
+    const entry=(State.data.barcodes||[]).find(item=>item.barcode===code),product=entry?productById(entry.produto_id):null;
+    if(product){showBarcodeProduct(product);server('recordBarcodeScan',{barcode:code,barcode_type:format,produto_id:product.produto_id}).catch(()=>{});return;}
+    State.pendingBarcode={value:code,format:format||inferBarcodeFormat(code)};State.pendingBarcodeImportId=null;showUnknownBarcode(code);
+    server('recordBarcodeScan',{barcode:code,barcode_type:State.pendingBarcode.format}).then(scan=>{if(State.pendingBarcode?.value===code)State.pendingBarcodeImportId=scan.importacao_id;}).catch(error=>console.warn('Auditoria do scanner não registrada',error));
+  }finally{Scanner.recognized=false;}
 }
 
-async function cancelPendingBarcodeImport(){const id=State.pendingBarcodeImportId;if(id)await server('cancelImport',id);State.pendingBarcodeImportId=null;State.pendingBarcode=null;closeDialog('barcodeResultDialog');closeDialog('productDialog');}
+async function cancelPendingBarcodeImport(){
+  const id=State.pendingBarcodeImportId;State.pendingBarcodeImportId=null;State.pendingBarcode=null;closeDialog('barcodeResultDialog');closeDialog('productDialog');
+  if(id)server('cancelImport',id).catch(error=>console.warn(error));
+}
 
 function showBarcodeProduct(product){
   $('#barcodeResultTitle').textContent='Produto encontrado';
-  $('#barcodeResultContent').innerHTML=`<div class="product-main"><span class="category-icon"><span class="material-symbols-rounded">inventory_2</span></span><div class="product-copy"><b>${esc(product.produto)}</b><span class="meta">Estoque atual: ${number(product.estoque_atual)}</span></div></div><div class="quantity-control" style="justify-content:center;margin:20px 0"><button data-action="scan-stock" data-id="${esc(product.produto_id)}" data-delta="-1">−</button><strong>${number(product.estoque_atual)}</strong><button data-action="scan-stock" data-id="${esc(product.produto_id)}" data-delta="1">+</button></div><div class="dialog-actions"><button class="button secondary" data-action="scan-edit" data-id="${esc(product.produto_id)}">Abrir produto</button><button class="button" data-action="scan-add-list" data-id="${esc(product.produto_id)}">Adicionar à lista</button></div>`;openDialog('barcodeResultDialog');
+  $('#barcodeResultContent').innerHTML=`<div class="product-main"><span class="category-icon"><span class="material-symbols-rounded">${esc(product.categoria_icone||'inventory_2')}</span></span><div class="product-copy"><b>${esc(product.produto)}</b><span class="meta">${esc(product.categoria||'')}</span></div></div><div class="quantity-control" style="justify-content:center;margin:20px 0"><button data-action="scan-stock" data-id="${esc(product.produto_id)}" data-delta="-1" aria-label="Diminuir">−</button><strong data-scan-stock-value="${esc(product.produto_id)}">${number(product.estoque_atual)}</strong><button data-action="scan-stock" data-id="${esc(product.produto_id)}" data-delta="1" aria-label="Aumentar">+</button></div><div class="dialog-actions"><button class="button secondary" data-action="scan-edit" data-id="${esc(product.produto_id)}">Abrir produto</button><button class="button" data-action="scan-add-list" data-id="${esc(product.produto_id)}">Adicionar à lista</button></div>`;openDialog('barcodeResultDialog');
 }
 
-function showUnknownBarcode(value){$('#barcodeResultTitle').textContent='Código não cadastrado';$('#barcodeResultContent').innerHTML=`<div class="chart-card"><p class="meta">Código lido</p><h3>${esc(value)}</h3><p>Cadastre o produto para vincular este código.</p></div><div class="dialog-actions"><button class="button secondary" data-action="cancel-barcode-import">Cancelar</button><button class="button" data-action="scan-register">Cadastrar produto</button></div>`;openDialog('barcodeResultDialog');}
+function showUnknownBarcode(value){$('#barcodeResultTitle').textContent='Código não cadastrado';$('#barcodeResultContent').innerHTML=`<div class="chart-card"><p class="meta">Código lido</p><h3>${esc(value)}</h3><p>Nenhum produto usa este código.</p></div><div class="dialog-actions"><button class="button secondary" data-action="cancel-barcode-import">Cancelar</button><button class="button" data-action="scan-register"><span class="material-symbols-rounded">add</span>Cadastrar produto</button></div>`;openDialog('barcodeResultDialog');}
 
+/** NFC-e: extrai dados localmente, tenta UMA consulta pública gratuita; CAPTCHA/restrição → fallback OCR/manual. */
 async function handleNfceQr(raw){
-  const isUrl=/^https?:\/\//i.test(raw),key=(raw.match(/(?:\?|&)p=(\d{44})/i)||raw.match(/\b(\d{44})\b/)||[])[1]||'';
-  if(!isUrl&&!key){toast('O QR lido não parece ser uma NFC-e.','error');return;}
-  await server('saveImportDraft',{tipo:'NFCE_QR',origem:isUrl?raw:'QR NFC-e',texto_raw:raw,itens_detectados:0,status:'ERRO',erro:'Dados estruturados indisponíveis sem scraping ou serviço pago.'});
-  $('#detailsTitle').textContent='NFC-e identificada';$('#detailsContent').innerHTML=`<div class="chart-card"><h3>Consulta gratuita</h3><p class="meta">${key?`Chave identificada: ${esc(key)}`:'URL pública identificada.'}</p><p>Não foi possível obter itens estruturados com segurança sem depender de scraping, CAPTCHA ou serviço pago.</p></div><div class="form-grid"><button class="button" data-action="nfce-to-ocr"><span class="material-symbols-rounded">document_scanner</span>Fotografar cupom</button><button class="button secondary" data-action="nfce-manual">Inserir manualmente</button></div>`;openDialog('detailsDialog');
+  const info=parseNfceQr(raw);
+  if(!info.is_nfce){toast('O QR lido não representa uma NFC-e.','error');return;}
+  State.nfceContext={cnpj:info.cnpj||'',raw};
+  $('#nfceTitle').textContent='NFC-e identificada';
+  $('#nfceContent').innerHTML=`<div class="chart-card"><p class="meta">${info.chave?`Chave: ${esc(info.chave.replace(/(\d{4})(?=\d)/g,'$1 '))}`:'Chave não encontrada no QR'}</p><p class="meta">${[info.uf&&`UF ${esc(info.uf)}`,info.cnpj&&`CNPJ ${esc(info.cnpj)}`,info.ano_mes&&`Emissão ${esc(info.ano_mes)}`].filter(Boolean).join(' · ')}</p><p id="nfceStatus"><span class="spinner"></span> ${info.url?'Consultando o portal público gratuito…':'O QR não contém URL de consulta.'}</p></div><div id="nfceActions"></div>`;
+  openDialog('nfceDialog');
+  let outcome={status:'NO_URL',message:'O QR não contém endereço de consulta.'};
+  if(info.url)try{outcome=await server('fetchNfcePublic',info.url,opts({timeout:40000}));}catch(error){outcome={status:'UNAVAILABLE',message:error.message};}
+  if(outcome.status==='OK'||outcome.status==='TEXT'){
+    const parsed=outcome.status==='OK'?fromNfceStructured(outcome.purchase):parseReceiptText(outcome.text,{source:'NFCE'});
+    parsed.cnpj=parsed.cnpj||info.cnpj||'';
+    if(parsed.items.length){closeDialog('nfceDialog');await ImportPipeline.start(parsed,{tipo:'NFCE',texto_raw:`${raw}\n\n${outcome.text||parsed.items.map(item=>item.raw_text).join('\n')}`,origem:info.url});return;}
+    outcome={status:'NO_ITEMS',message:'A página pública não trouxe itens legíveis.'};
+  }
+  server('saveImportDraft',{tipo:'NFCE',status:'ERRO',texto_raw:raw,cnpj:info.cnpj||'',origem:info.url||'QR',erro:`${outcome.status}: ${outcome.message||''}`}).catch(()=>{});
+  const reason={CAPTCHA:'O portal da SEFAZ exige CAPTCHA ou restringe acesso automatizado. Nenhuma tentativa de contorno foi feita.',NOT_ALLOWED:'O endereço do QR não é um portal público reconhecido (https://*.gov.br).',UNAVAILABLE:'O portal público não respondeu.',NO_ITEMS:'A página pública não trouxe itens estruturados.',NO_URL:'O QR não contém endereço de consulta.'}[outcome.status]||outcome.message;
+  $('#nfceStatus').textContent=reason;
+  $('#nfceActions').innerHTML=`<div class="reset-actions"><button class="button" data-action="nfce-to-ocr"><span class="material-symbols-rounded">document_scanner</span>Fotografar cupom</button><button class="button secondary" data-action="nfce-to-gallery"><span class="material-symbols-rounded">image</span>Escolher foto do cupom</button><button class="button secondary" data-action="nfce-manual"><span class="material-symbols-rounded">edit_note</span>Inserir manualmente</button></div>`;
 }
 
-function stopScanner(){
-  if(Scanner.frame)cancelAnimationFrame(Scanner.frame);Scanner.frame=null;Scanner.detector=null;
-  if(Scanner.zxingControls){try{Scanner.zxingControls.stop();}catch(error){}Scanner.zxingControls=null;}
-  if(Scanner.stream){Scanner.stream.getTracks().forEach(track=>track.stop());Scanner.stream=null;}
-  const video=$('#scannerVideo');if(video){video.pause();video.srcObject=null;}
-}
+function stopScanner(){if(Scanner.live){Scanner.live.stop();Scanner.live=null;}const video=$('#scannerVideo');if(video){video.pause();video.srcObject=null;}$('#scannerLive')?.classList.add('hidden');}
 function setScannerStatus(message){$('#scannerStatus').textContent=message;}
-function showScannerError(message){showFormError('scannerError',message);if(message)setScannerStatus('Use a alternativa por imagem');}
-function cameraErrorMessage(error){const names={NotAllowedError:'Permissão da câmera negada.',NotFoundError:'Nenhuma câmera foi encontrada.',NotReadableError:'A câmera está ocupada por outro aplicativo.',OverconstrainedError:'A câmera não suporta a configuração solicitada.',SecurityError:'O navegador bloqueou o acesso à câmera.'};return names[error?.name]||`Não foi possível abrir a câmera: ${error?.message||error}`;}
+function showScannerError(message){const box=$('#scannerError');box.classList.remove('info');showFormError('scannerError',message);}
+function showScannerInfo(message){showFormError('scannerError',message);$('#scannerError').classList.add('info');setScannerStatus('Alternativas: foto, imagem da galeria ou digitação.');}
 </script>

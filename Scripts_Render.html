@@ -27,7 +27,7 @@ function renderStock(){
 function productCard(p){
   const status={low:'Estoque baixo',warning:'Próximo do mínimo',healthy:'Estoque saudável'}[p.stock_status];
   const price=bool(State.data.config.MOSTRAR_PRECOS)&&p.ultimo_preco?` · último ${money(p.ultimo_preco)}`:'';
-  return `<article class="product-card" data-product-card="${esc(p.produto_id)}"><div class="row"><button class="product-main text-button" data-action="edit-product" data-id="${esc(p.produto_id)}"><span class="category-icon"><span class="material-symbols-rounded">${esc(p.categoria_icone)}</span></span><span class="product-copy"><b>${esc(p.produto)}</b><span class="meta"><i class="status-dot ${p.stock_status}"></i> ${status} · mín. ${p.estoque_minimo} / ideal ${p.estoque_ideal}${price}</span></span></button><div class="product-actions"><button class="zero-button" data-action="zero-stock" data-id="${esc(p.produto_id)}">Zerou</button><div class="quantity-control"><button data-action="stock" data-id="${esc(p.produto_id)}" data-delta="-1" aria-label="Diminuir">−</button><strong data-stock-value>${p.estoque_atual}</strong><button data-action="stock" data-id="${esc(p.produto_id)}" data-delta="1" aria-label="Aumentar">+</button></div></div></div></article>`;
+  return `<article class="product-card" data-product-card="${esc(p.produto_id)}"><div class="row"><button class="product-main text-button" data-action="edit-product" data-id="${esc(p.produto_id)}"><span class="category-icon"><span class="material-symbols-rounded">${esc(p.categoria_icone)}</span></span><span class="product-copy"><b>${esc(p.produto)}</b><span class="meta"><i class="status-dot ${p.stock_status}"></i> <span data-stock-label>${status}</span> · mín. ${p.estoque_minimo} / ideal ${p.estoque_ideal}${price}</span></span></button><div class="product-actions"><button class="zero-button" data-action="zero-stock" data-id="${esc(p.produto_id)}">Zerou</button><div class="quantity-control"><button data-action="stock" data-id="${esc(p.produto_id)}" data-delta="-1" aria-label="Diminuir">−</button><strong data-stock-value>${p.estoque_atual}</strong><button data-action="stock" data-id="${esc(p.produto_id)}" data-delta="1" aria-label="Aumentar">+</button></div></div></div></article>`;
 }
 
 function renderShoppingList(){
@@ -69,6 +69,7 @@ function chartCard(title,items){if(!items.length)return `<div class="chart-card"
 function renderSettings(){
   const form=$('#settingsForm');form.elements.MERCADO_PADRAO.innerHTML='<option value="">Nenhum</option>'+State.data.markets.map(m=>`<option value="${esc(m.mercado_id)}">${esc(m.mercado)}</option>`).join('');setFormValues(form,{ORCAMENTO_MENSAL:State.data.config.ORCAMENTO_MENSAL,MERCADO_PADRAO:State.data.config.MERCADO_PADRAO,PROXIMA_COMPRA:String(State.data.config.PROXIMA_COMPRA||'').slice(0,10),LISTA_AUTOMATICA:State.data.config.LISTA_AUTOMATICA,MOSTRAR_PRECOS:State.data.config.MOSTRAR_PRECOS,PREVISAO_ATIVA:State.data.config.PREVISAO_ATIVA});
   $('#settingsMarkets').innerHTML=State.data.markets.length?State.data.markets.map(m=>`<div class="manage-row"><span>${esc(m.mercado)}</span><button class="text-button" data-action="edit-market" data-id="${esc(m.mercado_id)}">Editar</button></div>`).join(''):'<p class="meta">Nenhum mercado cadastrado.</p>';
+  $('#settingsDiagnostics').innerHTML=typeof renderDiagnosticsSummary==='function'?renderDiagnosticsSummary():'';
   $('#settingsCategories').innerHTML=State.data.categories.map((c,index)=>`<div class="manage-row"><span>${esc(c.categoria)}</span><span><button class="text-button" data-action="move-category" data-id="${esc(c.categoria_id)}" data-direction="-1" ${index===0?'disabled':''}>↑</button><button class="text-button" data-action="move-category" data-id="${esc(c.categoria_id)}" data-direction="1" ${index===State.data.categories.length-1?'disabled':''}>↓</button><button class="text-button" data-action="edit-category" data-id="${esc(c.categoria_id)}">Editar</button></span></div>`).join('');
   fillProductOptions();
 }
@@ -78,6 +79,10 @@ function fillProductOptions(){
   $('#productForm [name=categoria_id]').innerHTML=catOptions;
   $('#listForm [name=produto_id]').innerHTML=State.data.products.map(p=>`<option value="${esc(p.produto_id)}">${esc(p.produto)}</option>`).join('');
   $('#quickPurchaseForm [name=produto_id]').innerHTML=State.data.products.map(p=>`<option value="${esc(p.produto_id)}">${esc(p.produto)}</option>`).join('');
+}
+function renderProductBarcodes(productId){
+  const box=$('#productBarcodes');if(!box)return;const codes=(State.data.barcodes||[]).filter(item=>productId&&String(item.produto_id)===String(productId));
+  box.innerHTML=codes.length?codes.map(code=>`<span class="chip barcode-chip">${esc(code.barcode)} <small>${esc(code.barcode_type||'')}</small><button type="button" class="text-button" data-action="remove-barcode" data-id="${esc(code.barcode_id)}" aria-label="Desvincular código">×</button></span>`).join(''):'<p class="meta">Nenhum código vinculado.</p>';
 }
 function renderBadge(){const badge=$('#listBadge'),count=State.data.list.length;badge.textContent=count>99?'99+':count;badge.classList.toggle('hidden',!count);}
 </script>

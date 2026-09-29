@@ -1,0 +1,54 @@
+<script>
+/**
+ * Configurações > Diagnóstico. Nunca aciona a câmera por conta própria:
+ * o teste de câmera ao vivo só roda no clique em "Testar câmera ao vivo".
+ */
+const Diagnostics={report:null,server:null,camera:null};
+
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-action]');if(!button)return;
+  try{
+    if(button.dataset.action==='run-diagnostics')await runDiagnostics(button);
+    if(button.dataset.action==='probe-camera')await probeCameraDiagnostics(button);
+  }catch(error){toast(error.message,'error');}
+});
+
+async function runDiagnostics(button){
+  setButtonLoading(button,true);
+  try{
+    const [camera,server_]=await Promise.all([diagnoseCameraCapability({probe:false}),server('getDiagnostics',opts({timeout:30000})).catch(error=>({error:error.message}))]);
+    Diagnostics.camera=camera;Diagnostics.server=server_;
+  }finally{setButtonLoading(button,false);}
+  $('#settingsDiagnostics').innerHTML=renderDiagnosticsSummary();
+}
+
+async function probeCameraDiagnostics(button){
+  setButtonLoading(button,true);
+  try{const report=await diagnoseCameraCapability({probe:true});report.stream?.getTracks().forEach(track=>track.stop());delete report.stream;Diagnostics.camera=report;}
+  finally{setButtonLoading(button,false);}
+  $('#settingsDiagnostics').innerHTML=renderDiagnosticsSummary();
+}
+
+function renderDiagnosticsSummary(){
+  const camera=Diagnostics.camera,serverInfo=Diagnostics.server;if(!camera&&!serverInfo)return '<p class="meta">Toque em “Executar” para verificar câmera, bibliotecas, cache e versões.</p>';
+  const yes=value=>value===true?'<b class="ok">Sim</b>':value===false?'<b class="bad">Não</b>':'<span class="muted">Indeterminado</span>';
+  const loaded=name=>window[name]?'<b class="ok">Carregado</b>':'<span class="muted">Não carregado (lazy)</span>';
+  const rows=[
+    ['Secure Context',yes(camera?.secureContext)],['MediaDevices',yes(camera?.mediaDevices)],['getUserMedia',yes(camera?.getUserMedia)],
+    ['Iframe (Apps Script)',yes(camera?.inIframe)],['Permissions Policy (camera)',yes(camera?.policy)],['Permissão do navegador',esc(camera?.permission||'')],
+    ['Live Camera',`<b>${esc(camera?.status||'')}</b>${camera?.probed?' (testada)':' (sem acionar a câmera)'}${camera?.exceptionName?`<br><small>${esc(camera.exceptionName)}: ${esc(camera.exceptionMessage)}</small>`:''}`],
+    ['BarcodeDetector nativo',yes(camera?.barcodeDetector)],['ZXing',loaded('ZXingBrowser')],['Tesseract',loaded('Tesseract')],
+    ['Navegador / plataforma',esc(`${camera?.browser||''} · ${camera?.platform||''}`)],
+    ['Cache (CacheService)',serverInfo?.cache?Object.entries(serverInfo.cache).map(([key,value])=>`${esc(key)}: ${esc(value)}`).join(' · '):esc(serverInfo?.error||'')],
+    ['APP_VERSION',esc(serverInfo?.app_version||State.data.version||'')],['SCHEMA_VERSION',esc(serverInfo?.schema_version||State.data.schema_version||'')],
+    ['CONFIG (planilha)',esc(serverInfo?`${serverInfo.config_app_version} / ${serverInfo.config_schema_version}`:'')]
+  ];
+  const stock=Perf.summary('adjustStock'),serverPerf=serverInfo?.performance||{};
+  const perfRows=Object.entries(serverPerf).filter(([,value])=>value.amostras).map(([op,value])=>`<div class="manage-row"><span>${esc(op)}</span><small>P50 ${value.p50_ms} ms · P95 ${value.p95_ms} ms (${value.amostras})</small></div>`).join('');
+  return `<div class="diagnostics">${rows.map(([label,value])=>`<div class="manage-row"><span>${esc(label)}</span><span>${value}</span></div>`).join('')}
+    <p class="meta">${esc(camera?.message||'')}</p>
+    <button class="button secondary full-width" data-action="probe-camera"><span class="material-symbols-rounded">videocam</span>Testar câmera ao vivo</button>
+    <div class="section-heading"><h3>Desempenho medido no servidor</h3></div>${perfRows||'<p class="meta">Sem amostras ainda.</p>'}
+    <div class="section-heading"><h3>Estoque — latência percebida (cliente)</h3></div><p class="meta">${stock.amostras?`P50 ${stock.p50_ms} ms · P95 ${stock.p95_ms} ms · ${stock.amostras} lote(s)${stock.ultimo?.steps?`<br>Último: ${esc(Object.entries(stock.ultimo.steps).map(([step,ms])=>`${step} ${ms} ms`).join(' · '))}`:''}`:'Sem ajustes nesta sessão.'} A atualização visual do +/− é local e imediata.</p></div>`;
+}
+</script>

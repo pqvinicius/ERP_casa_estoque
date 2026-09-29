@@ -1,6 +1,6 @@
 /**
- * Pontos de entrada públicos do Web App.
- * A implementação fica dividida por domínio nos demais arquivos .gs.
+ * Fachada fina de endpoints públicos (google.script.run).
+ * Regras de negócio ficam nos módulos de domínio. Mutations devolvem DELTAS, nunca getAppData().
  */
 function doGet() {
   return HtmlService.createTemplateFromFile('Index')
@@ -14,166 +14,145 @@ function include(filename) {
   return HtmlService.createHtmlOutputFromFile(filename).getContent();
 }
 
+/** Executa a mutation dentro do lock com perfil por etapa. */
+function mutation_(operation, callback, timeoutMs) {
+  var perf = perf_(operation);
+  var result = withDocumentLock_(function () { var value = callback(); perf.mark('work'); return value; }, timeoutMs || APP.FAST_LOCK_TIMEOUT_MS, perf);
+  if (result && typeof result === 'object' && !Array.isArray(result)) result.perf = perf.done(); else perf.done();
+  return result;
+}
+
+/* ------------------------------ Boot ------------------------------ */
+
 function getAppData() {
-  ensureAppReady_();
-  return measureExecution_('getAppData', function () {
-    withDocumentLock_(syncSmartList_);
-    return buildAppData_();
-  });
+  var perf = perf_('getAppData');
+  ensureAppReady_(); perf.mark('ensureReady');
+  syncSmartListDaily_(); perf.mark('dailySync');
+  resetRepositoryMemo_();
+  var data = buildAppData_(); perf.mark('build');
+  data.perf = perf.done();
+  return data;
 }
 
-function saveProduct(payload) {
-  withDocumentLock_(function () { upsertProduct_(payload); syncSmartList_(); });
-  return buildAppData_();
-}
+/* ------------------------------ Estoque ------------------------------ */
 
-function setProductArchived(productId, archived) {
-  withDocumentLock_(function () {
-    if (!archived) {
-      var product = findRecord_(TABLES.PRODUCTS, 'produto_id', productId);
-      assert_(product, 'Produto não encontrado.');
-      assert_(!readTable_(TABLES.PRODUCTS).some(function (item) {
-        return String(item.produto_id) !== String(productId) && truthy_(item.ativo) && normalizeName_(item.produto) === normalizeName_(product.produto);
-      }), 'Já existe um produto ativo com esse nome.');
-    }
-    archiveRecord_(TABLES.PRODUCTS, 'produto_id', productId, !archived);
-    if (archived) removePendingForProduct_(productId);
-    syncSmartList_();
-  });
-  return buildAppData_();
-}
+function adjustStock(productId, delta, setToZero) { return adjustStockFast_(productId, delta, setToZero); }
+function getStockSnapshot(productId) { return stockSnapshot_(productId); }
 
-function adjustStock(productId, delta, setToZero) {
-  return measureExecution_('adjustStock', function () {
-    return adjustStockFast_(productId, delta, setToZero);
-  });
-}
+/* ------------------------------ Produtos ------------------------------ */
 
-function saveListItem(payload) {
-  withDocumentLock_(function () { upsertListItem_(payload); });
-  return buildAppData_();
-}
+function saveProduct(payload) { return mutation_('saveProduct', function () { return upsertProduct_(payload); }); }
+function setProductArchived(productId, archived) { return mutation_('setProductArchived', function () { return setProductArchived_(productId, archived); }); }
+function addProduct(payload) { return saveProduct(payload); }
+function archiveProduct(productId) { return setProductArchived(productId, true); }
 
-function removeFromList(listId) {
-  withDocumentLock_(function () { setListStatus_(listId, LIST_STATUS.REMOVED); });
-  return buildAppData_();
-}
+/* ------------------------------ Lista ------------------------------ */
 
-function saveCategory(payload) {
-  withDocumentLock_(function () { upsertCategory_(payload); });
-  return buildAppData_();
-}
+function saveListItem(payload) { return mutation_('saveListItem', function () { return upsertListItem_(payload); }); }
+function removeFromList(listId) { return mutation_('removeFromList', function () { return setListStatus_(listId, LIST_STATUS.REMOVED); }); }
 
-function reorderCategories(categoryIds) {
-  withDocumentLock_(function () { reorderCategories_(categoryIds); });
-  return buildAppData_();
-}
+/* ------------------------------ Categorias e mercados ------------------------------ */
 
-function setCategoryArchived(categoryId, archived) {
-  withDocumentLock_(function () {
-    validateCategoryArchive_(categoryId, archived);
-    if (!archived) {
-      var category = findRecord_(TABLES.CATEGORIES, 'categoria_id', categoryId);
-      assert_(category, 'Categoria não encontrada.');
-      assert_(!readTable_(TABLES.CATEGORIES).some(function (item) {
-        return String(item.categoria_id) !== String(categoryId) && truthy_(item.ativo) && normalizeName_(item.categoria) === normalizeName_(category.categoria);
-      }), 'Já existe uma categoria ativa com esse nome.');
-    }
-    archiveRecord_(TABLES.CATEGORIES, 'categoria_id', categoryId, !archived);
-    invalidateReferenceCache_(TABLES.CATEGORIES);
-  });
-  return buildAppData_();
-}
+function saveCategory(payload) { return mutation_('saveCategory', function () { return upsertCategory_(payload); }); }
+function reorderCategories(categoryIds) { return mutation_('reorderCategories', function () { return {categories: reorderCategories_(categoryIds)}; }); }
+function setCategoryArchived(categoryId, archived) { return mutation_('setCategoryArchived', function () { return setCategoryArchived_(categoryId, archived); }); }
+function saveMarket(payload) { return mutation_('saveMarket', function () { return upsertMarket_(payload); }); }
+function setMarketArchived(marketId, archived) { return mutation_('setMarketArchived', function () { return setMarketArchived_(marketId, archived); }); }
 
-function saveMarket(payload) {
-  return measureExecution_('saveMarket', function () {
-    return withDocumentLock_(function () { return upsertMarket_(payload); });
-  });
-}
-
-function setMarketArchived(marketId, archived) {
-  withDocumentLock_(function () {
-    if (archived) {
-      var openSession = readTable_(TABLES.SESSIONS).some(function (session) {
-        return String(session.mercado_id) === String(marketId) && upper_(session.status) === SESSION_STATUS.OPEN;
-      });
-      assert_(!openSession, 'Cancele ou finalize a sessão aberta deste mercado antes de arquivá-lo.');
-    }
-    if (!archived) {
-      var market = findRecord_(TABLES.MARKETS, 'mercado_id', marketId);
-      assert_(market, 'Mercado não encontrado.');
-      assert_(!readTable_(TABLES.MARKETS).some(function (item) {
-        return String(item.mercado_id) !== String(marketId) && truthy_(item.ativo) && normalizeName_(item.mercado) === normalizeName_(market.mercado);
-      }), 'Já existe um mercado ativo com esse nome.');
-    }
-    archiveRecord_(TABLES.MARKETS, 'mercado_id', marketId, !archived);
-    if (archived && String(configMap_().MERCADO_PADRAO) === String(marketId)) updateConfig_({MERCADO_PADRAO:''});
-    invalidateReferenceCache_(TABLES.MARKETS);
-  });
-  return buildAppData_();
-}
-
-function saveConfig(payload) {
-  return saveSettings(payload);
-}
+/* ------------------------------ Configurações e resets ------------------------------ */
 
 function saveSettings(settings) {
-  return measureExecution_('saveSettings', function () {
-    settings=settings||{};
-    if(text_(settings.MERCADO_PADRAO)){
-      var marketExists=cachedReferenceTable_(TABLES.MARKETS).some(function(market){return String(market.mercado_id)===String(settings.MERCADO_PADRAO)&&truthy_(market.ativo);});
-      assert_(marketExists,'O mercado padrão selecionado não está ativo.');
-    }
-    return withDocumentLock_(function () { return upsertConfigBatch_(settings, false); });
-  });
+  settings = settings || {};
+  if (text_(settings.MERCADO_PADRAO)) {
+    var marketExists = cachedReferenceTable_(TABLES.MARKETS).some(function (market) { return String(market.mercado_id) === String(settings.MERCADO_PADRAO) && truthy_(market.ativo); });
+    assert_(marketExists, 'O mercado padrão selecionado não está ativo.');
+  }
+  return mutation_('saveSettings', function () { return {config: upsertConfigBatch_(settings, false)}; });
 }
+function saveConfig(payload) { return saveSettings(payload); }
+function resetPreferencesToDefaults() { return resetPreferencesToDefaults_(); }
+function resetAllDataPreserveCategories(payload) { return resetAllDataPreserveCategories_(payload); }
 
-function startPurchaseSession(payload) {
-  var session=withDocumentLock_(function () { return startPurchaseSession_(payload); });
-  return {session:session,appData:buildAppData_()};
-}
+/* ------------------------------ Compras ------------------------------ */
 
+function startPurchaseSession(payload) { return mutation_('startPurchaseSession', function () { return {session: startPurchaseSession_(payload)}; }); }
+
+/** Cancela sessão persistida. Sessões apenas locais são canceladas no frontend, sem chamada. */
 function cancelPurchaseSession(sessionId) {
-  var started=Date.now();
-  return measureExecution_('cancelPurchaseSession',function(){
-    return withDocumentLock_(function(){
-      try{var result=cancelPurchaseSession_(sessionId);recordAppEvent_('PURCHASE_CANCELLED',true,Date.now()-started);return result;}
-      catch(error){recordAppEvent_('PURCHASE_CANCELLED',false,Date.now()-started);throw error;}
-    });
-  });
-}
-
-function resetPreferencesToDefaults() {
-  return resetPreferencesToDefaults_();
-}
-
-function resetAllDataPreserveCategories(payload) {
-  return resetAllDataPreserveCategories_(payload);
+  var started = Date.now();
+  var result = mutation_('cancelPurchaseSession', function () { return cancelPurchaseSession_(sessionId); });
+  recordAppEvent_('PURCHASE_CANCELLED', result.success, Date.now() - started);
+  return result;
 }
 
 function finalizePurchase(payload) {
-  var result=withDocumentLock_(function () { var saved=finalizePurchase_(payload);syncSmartList_();return saved; },30000);
-  result.appData=buildAppData_();return result;
+  var result = mutation_('finalizePurchase', function () { return finalizePurchase_(payload); }, 30000);
+  invalidateAnalyticsCache_();
+  return result;
 }
 
 function recordQuickPurchase(payload) {
-  return measureExecution_('recordQuickPurchase',function(){return withDocumentLock_(function(){return recordQuickPurchase_(payload);},30000);});
+  var result = mutation_('recordQuickPurchase', function () { return recordQuickPurchase_(payload); }, 30000);
+  invalidateAnalyticsCache_();
+  return result;
 }
 
-function getProductDetails(productId) {
-  ensureAppReady_();
-  return buildProductDetails_(productId);
+/* ------------------------------ Consultas ------------------------------ */
+
+function getProductDetails(productId) { return buildProductDetails_(productId); }
+function getPurchaseDetails(sessionId) { return buildPurchaseDetails_(sessionId); }
+function getArchivedRecords() { return buildArchivedRecords_(); }
+
+/* ------------------------------ Barcode ------------------------------ */
+
+function findProductByBarcode(barcode) { return findProductByBarcode_(barcode); }
+function saveProductBarcode(productId, barcode, barcodeType) {
+  return mutation_('saveProductBarcode', function () {
+    var product = findRecord_(TABLES.PRODUCTS, 'produto_id', assertId_(productId, 'Produto')); assert_(product && truthy_(product.ativo), 'Produto ativo não encontrado.');
+    return ensureProductBarcode_(String(product.produto_id), barcode, barcodeType);
+  });
+}
+function setBarcodeActive(barcodeId, active) { return mutation_('setBarcodeActive', function () { return setBarcodeActive_(barcodeId, active); }); }
+
+/* ------------------------------ Importação ------------------------------ */
+
+function recordBarcodeScan(payload) { return mutation_('recordBarcodeScan', function () { return recordBarcodeScan_(payload); }); }
+function completeBarcodeImport(importId, productId) { return mutation_('completeBarcodeImport', function () { return completeBarcodeImport_(importId, productId); }); }
+function getImportReferenceData() { return importReferenceData_(); }
+function saveImportDraft(payload) { return mutation_('saveImportDraft', function () { return saveImportDraft_(payload); }); }
+function cancelImport(importId) { return mutation_('cancelImport', function () { return cancelImport_(importId); }); }
+function confirmImportedPurchase(payload) { return confirmImportedPurchase_(payload); }
+function confirmImport(payload) { return confirmImportedPurchase_(payload); }
+function parseNfceQr(raw) { return parseNfceQr_(raw); }
+function fetchNfcePublic(url) { return fetchNfcePublic_(url); }
+
+/* ------------------------------ Diagnóstico ------------------------------ */
+
+function getDiagnostics() {
+  var cache = CacheService.getScriptCache(), keys = {categorias: referenceCacheKey_(TABLES.CATEGORIES), mercados: referenceCacheKey_(TABLES.MARKETS), config: referenceCacheKey_(TABLES.CONFIG), analytics: 'ANALYTICS_' + spreadsheetKey_()}, status = {};
+  var found = {}; try { found = cache.getAll(Object.keys(keys).map(function (key) { return keys[key]; })); } catch (error) {}
+  Object.keys(keys).forEach(function (key) { status[key] = found[keys[key]] ? 'em cache' : 'vazio'; });
+  var config = configMap_();
+  return {app_version: APP.VERSION, schema_version: APP.SCHEMA_VERSION, config_app_version: serializeValue_(config.APP_VERSION), config_schema_version: serializeValue_(config.SCHEMA_VERSION), cache: status, performance: performanceStats_(), time_zone: APP.TIME_ZONE};
 }
 
-function getPurchaseDetails(sessionId) {
-  ensureAppReady_();
-  return buildPurchaseDetails_(sessionId);
+/** Mapa explícito usado pelo healthCheck para garantir que todo endpoint chamado pelo frontend existe. */
+function publicEndpointMap_() {
+  return {
+    getAppData: typeof getAppData === 'function', adjustStock: typeof adjustStock === 'function', getStockSnapshot: typeof getStockSnapshot === 'function',
+    saveProduct: typeof saveProduct === 'function', setProductArchived: typeof setProductArchived === 'function',
+    saveListItem: typeof saveListItem === 'function', removeFromList: typeof removeFromList === 'function',
+    saveCategory: typeof saveCategory === 'function', reorderCategories: typeof reorderCategories === 'function', setCategoryArchived: typeof setCategoryArchived === 'function',
+    saveMarket: typeof saveMarket === 'function', setMarketArchived: typeof setMarketArchived === 'function', saveSettings: typeof saveSettings === 'function',
+    resetPreferencesToDefaults: typeof resetPreferencesToDefaults === 'function', resetAllDataPreserveCategories: typeof resetAllDataPreserveCategories === 'function',
+    startPurchaseSession: typeof startPurchaseSession === 'function', cancelPurchaseSession: typeof cancelPurchaseSession === 'function',
+    finalizePurchase: typeof finalizePurchase === 'function', recordQuickPurchase: typeof recordQuickPurchase === 'function',
+    getProductDetails: typeof getProductDetails === 'function', getPurchaseDetails: typeof getPurchaseDetails === 'function', getArchivedRecords: typeof getArchivedRecords === 'function',
+    findProductByBarcode: typeof findProductByBarcode === 'function', saveProductBarcode: typeof saveProductBarcode === 'function', setBarcodeActive: typeof setBarcodeActive === 'function',
+    recordBarcodeScan: typeof recordBarcodeScan === 'function', completeBarcodeImport: typeof completeBarcodeImport === 'function',
+    getImportReferenceData: typeof getImportReferenceData === 'function', saveImportDraft: typeof saveImportDraft === 'function', cancelImport: typeof cancelImport === 'function',
+    confirmImportedPurchase: typeof confirmImportedPurchase === 'function', parseNfceQr: typeof parseNfceQr === 'function', fetchNfcePublic: typeof fetchNfcePublic === 'function',
+    getDiagnostics: typeof getDiagnostics === 'function', createBackup: typeof createBackup === 'function', createWeeklyBackupTrigger: typeof createWeeklyBackupTrigger === 'function',
+    migrateToLatestVersion: typeof migrateToLatestVersion === 'function', healthCheck: typeof healthCheck === 'function'
+  };
 }
-
-function getArchivedRecords() {
-  ensureAppReady_();
-  return buildArchivedRecords_();
-}
-
-function addProduct(payload) { return saveProduct(payload); }
-function archiveProduct(productId) { return setProductArchived(productId, true); }

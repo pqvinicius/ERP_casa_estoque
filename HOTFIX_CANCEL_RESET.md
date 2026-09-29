@@ -1,3 +1,5 @@
+> **Documento histórico (v3.0.1), superado por `RELATORIO_V3.2.md`.** A causa raiz descrita abaixo estava incompleta: o travamento real vinha do `preventDefault()` global em `<form method="dialog">` (ver relatório v3.2).
+
 # Hotfix — cancelamento de compra e redefinições
 
 Versão da aplicação: `3.0.1`.

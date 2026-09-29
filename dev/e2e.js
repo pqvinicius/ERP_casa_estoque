@@ -1,0 +1,318 @@
+/**
+ * E2E no Chromium (Playwright) contra dev/e2e-server.js. `NODE_PATH=$(npm root -g) node dev/e2e.js`
+ * Latência RPC simulada de 700 ms (ordem de grandeza do google.script.run) para validar UI otimista e coalescing.
+ */
+'use strict';
+const path = require('path'), fs = require('fs');
+const {chromium} = require('playwright');
+const {createApp} = require('./e2e-server');
+const shots = process.env.E2E_SHOTS || path.join(__dirname, 'screenshots');
+const results = [];
+let currentPage = null;
+async function test(name, fn) {
+  const started = Date.now();
+  try { await fn(); results.push(['PASSOU', name, '', Date.now() - started]); }
+  catch (error) {
+    let context = '';
+    try { context = await currentPage.evaluate(() => ' | diálogos=' + [...document.querySelectorAll('dialog[open]')].map(d => d.id).join(',') + ' toasts=' + [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' / ') + ' erros=' + [...document.querySelectorAll('.form-error:not(.hidden)')].map(e => e.id + ':' + e.textContent).join(' / ')); } catch (e) {}
+    results.push(['FALHOU', name, error.message.split('\n')[0] + context, Date.now() - started]);
+  }
+  try { await currentPage.evaluate(() => document.querySelectorAll('dialog[open]').forEach(d => d.close())); } catch (e) {}
+}
+function assert(condition, message) { if (!condition) throw new Error(message); }
+const zxingLocal = process.env.ZXING_FILE;
+
+const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div class="text">CNPJ: 12.345.678/0001-90</div><table id="tabResult"><tr id="Item + 1"><td><span class="txtTit">ARROZ AGULHINHA 5KG</span><span class="Rqtd"><strong>Qtde.:</strong>1</span><span class="RvlUnit"><strong>Vl. Unit.:</strong>&nbsp;24,90</span></td><td><span class="valor">24,90</span></td></tr><tr id="Item + 2"><td><span class="txtTit">CAFE 500G</span><span class="Rqtd"><strong>Qtde.:</strong>2</span><span class="RvlUnit"><strong>Vl. Unit.:</strong>&nbsp;18,90</span></td><td><span class="valor">37,80</span></td></tr></table><span class="totalNumb txtMax">62,70</span><li><strong>Emiss&atilde;o: </strong>20/09/2026 10:15:00</li>';
+
+(async () => {
+  fs.mkdirSync(shots, {recursive: true});
+  const {server, context: backend} = createApp({nfcePages: {
+    'https://www.sefaz.rs.gov.br/NFCE/ok': {html: NFCE_OK},
+    'https://www.fazenda.sp.gov.br/captcha': {html: '<html><div class="g-recaptcha"></div></html>'}
+  }});
+  await new Promise(resolve => server.listen(0, resolve));
+  const base = `http://localhost:${server.address().port}`, crossBase = `http://127.0.0.1:${server.address().port}`;
+  const browser = await chromium.launch({executablePath: process.env.CHROMIUM || undefined, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream']});
+  const external = [];
+  async function openPage(viewport = {width: 390, height: 844}) {
+    const page = await browser.newPage({viewport});
+    await page.addInitScript(() => {
+      window.__gum = 0; window.__tracksLive = () => (window.__streams || []).flatMap(s => s.getTracks()).filter(t => t.readyState === 'live').length;
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) { const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); navigator.mediaDevices.getUserMedia = async (c) => { window.__gum++; const s = await original(c); (window.__streams = window.__streams || []).push(s); return s; }; }
+    });
+    await page.route('**/*', route => {
+      const url = route.request().url();
+      if (url.startsWith(base)) return route.continue();
+      external.push(url);
+      if (zxingLocal && url.includes('@zxing/browser')) return route.fulfill({path: zxingLocal, contentType: 'application/javascript'});
+      return route.abort();
+    });
+    await page.goto(base);
+    await page.waitForSelector('#appShell:not(.is-loading)', {timeout: 15000});
+    return page;
+  }
+  const productId = name => backend.readTable_('PRODUTOS').find(p => p.produto === name).produto_id;
+  const stockOf = name => { backend.resetRepositoryMemo_(); return Number(backend.readTable_('PRODUTOS').find(p => p.produto === name).estoque_atual); };
+  const rpcCount = (page, method) => page.evaluate(m => window.__rpcLog.filter(e => e.method === m).length, method);
+
+  const page = await openPage();
+  currentPage = page;
+  page.on('pageerror', error => console.log('pageerror:', error.message));
+  await test('T1. startup não carrega ZXing/Tesseract nem aciona câmera', async () => {
+    assert(!external.some(u => /zxing|tesseract/i.test(u)), 'Biblioteca pesada no startup: ' + external.filter(u => /zxing|tesseract/i.test(u)));
+    assert(await page.evaluate(() => window.__gum) === 0, 'getUserMedia chamado no startup');
+    assert(await rpcCount(page, 'getAppData') === 1, 'getAppData != 1');
+  });
+  await page.click('[data-nav=stock]');
+  const arroz = productId('Arroz'), card = `[data-product-card="${arroz}"]`;
+  await test('T2. +1 reflete na tela em < 300 ms (UI otimista) e persiste', async () => {
+    const before = stockOf('Arroz');
+    const elapsed = await page.evaluate(async (sel) => { const value = document.querySelector(sel + ' [data-stock-value]'), start = performance.now(), initial = value.textContent; document.querySelector(sel + ' [data-delta="1"]').click(); await new Promise(r => requestAnimationFrame(r)); return value.textContent !== initial ? performance.now() - start : 9999; }, card);
+    assert(elapsed < 300, 'resposta visual ' + elapsed + ' ms');
+    await page.waitForFunction(() => window.__rpcLog.some(e => e.method === 'adjustStock'), null, {timeout: 5000});
+    await page.waitForTimeout(1200);
+    assert(stockOf('Arroz') === before + 1, 'não persistiu');
+  });
+  await test('T3. +++++ rápido → UMA chamada adjustStock(+5)', async () => {
+    const before = stockOf('Arroz'), calls = await rpcCount(page, 'adjustStock');
+    for (let i = 0; i < 5; i++) await page.click(`${card} [data-delta="1"]`, {delay: 0});
+    assert(await page.textContent(`${card} [data-stock-value]`) === String(before + 5), 'UI não mostrou +5 imediatamente');
+    await page.waitForTimeout(1600);
+    const log = await page.evaluate(() => window.__rpcLog.filter(e => e.method === 'adjustStock'));
+    assert(log.length === calls + 1 && log[log.length - 1].args[1] === 5, 'chamadas: ' + JSON.stringify(log.slice(calls).map(e => e.args[1])));
+    assert(stockOf('Arroz') === before + 5, 'backend ' + stockOf('Arroz'));
+  });
+  await test('T4. +/- alternado rápido → nenhuma chamada (delta líquido 0)', async () => {
+    const before = stockOf('Arroz'), calls = await rpcCount(page, 'adjustStock');
+    for (let i = 0; i < 8; i++) await page.click(`${card} [data-delta="${i % 2 ? -1 : 1}"]`);
+    await page.waitForTimeout(1200);
+    assert(await rpcCount(page, 'adjustStock') === calls && stockOf('Arroz') === before, 'houve chamada ou alteração');
+    assert(await page.textContent(`${card} [data-stock-value]`) === String(before), 'UI divergente');
+  });
+  await test('T5. cliques durante requisição em voo formam o próximo lote (sem perda)', async () => {
+    const before = stockOf('Arroz'), calls = await rpcCount(page, 'adjustStock');
+    await page.click(`${card} [data-delta="1"]`); await page.waitForTimeout(500);
+    await page.click(`${card} [data-delta="1"]`); await page.click(`${card} [data-delta="1"]`);
+    await page.waitForTimeout(2600);
+    assert(stockOf('Arroz') === before + 3, 'backend ' + stockOf('Arroz') + ' esperado ' + (before + 3));
+    assert(await rpcCount(page, 'adjustStock') === calls + 2, 'esperadas 2 chamadas');
+    assert(await page.textContent(`${card} [data-stock-value]`) === String(before + 3), 'UI divergente');
+  });
+  await test('T6. erro do backend → rollback visual + reconciliação', async () => {
+    const before = stockOf('Arroz');
+    await page.evaluate(() => { window.__failNext = 'adjustStock'; });
+    await page.click(`${card} [data-delta="1"]`);
+    assert(await page.textContent(`${card} [data-stock-value]`) === String(before + 1), 'sem atualização otimista');
+    await page.waitForFunction((args) => document.querySelector(args[0] + ' [data-stock-value]').textContent === String(args[1]), [card, before], {timeout: 5000});
+    assert(await page.locator('.toast.error').count() > 0, 'sem toast de erro');
+    await page.waitForTimeout(900);
+    assert(await rpcCount(page, 'getStockSnapshot') >= 1 && stockOf('Arroz') === before, 'sem reconciliação ou backend alterado');
+  });
+  await test('T7. zerar + entrada/saída automática na lista', async () => {
+    page.once('dialog', d => d.accept());
+    await page.click(`${card} [data-action=zero-stock]`); await page.click('#confirmButton');
+    await page.waitForTimeout(1300);
+    assert(stockOf('Arroz') === 0, 'não zerou: ' + JSON.stringify(await page.evaluate(() => window.__rpcLog.slice(-3).map(e => [e.method, e.args]))) + ' toasts=' + await page.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.textContent).join('|')));
+    const inList = await page.evaluate(id => State.data.list.some(i => i.produto_id === id && i.origem === 'ESTOQUE_BAIXO'), arroz);
+    assert(inList, 'não entrou na lista local');
+    for (let i = 0; i < 5; i++) await page.click(`${card} [data-delta="1"]`);
+    await page.waitForTimeout(1600);
+    const stillIn = await page.evaluate(id => State.data.list.some(i => i.produto_id === id), arroz);
+    assert(!stillIn && stockOf('Arroz') === 5, 'não saiu da lista');
+  });
+  await test('T8. server() nunca fica pendente (timeout)', async () => {
+    const message = await page.evaluate(async () => { try { await server('getDiagnostics', opts({timeout: 100})); return 'resolveu'; } catch (e) { return e.message; } });
+    assert(/não respondeu a tempo/.test(message), message);
+  });
+
+
+  const noAppDataSinceBoot = async (pg) => assert(await rpcCount(pg, 'getAppData') === 1, 'getAppData chamado após mutation');
+  await test('T9. criar mercado favorito e padrão (sem recarregar app)', async () => {
+    await page.click('[data-action=open-settings]'); await page.click('[data-action=new-market]');
+    await page.fill('#marketForm [name=mercado]', 'Atacadão Teste'); await page.check('#marketForm [name=favorito]', {force: true}); await page.check('#marketForm [name=usar_como_padrao]', {force: true});
+    await page.click('#saveMarketButton'); await page.waitForFunction(() => !document.querySelector('#marketDialog').open, null, {timeout: 5000});
+    backend.invalidateReferenceCache_(); const market = backend.readTable_('MERCADOS').find(m => m.mercado === 'Atacadão Teste');
+    assert(market && market.favorito === true && String(backend.configMap_().MERCADO_PADRAO) === market.mercado_id, 'mercado/padrão não persistido');
+    await noAppDataSinceBoot(page);
+  });
+  await test('T10. mercado duplicado mostra erro e mantém modal aberto', async () => {
+    await page.click('[data-action=open-settings]'); await page.click('[data-action=new-market]'); await page.fill('#marketForm [name=mercado]', ' atacadão teste '); await page.click('#saveMarketButton');
+    await page.waitForSelector('#marketFormError:not(.hidden)', {timeout: 5000}); assert(await page.evaluate(() => document.querySelector('#marketDialog').open), 'modal fechou');
+    await page.click('#marketDialog [data-close-dialog=marketDialog]');
+  });
+  await test('T11. salvar configurações (orçamento e próxima compra)', async () => {
+    await page.click('[data-action=open-settings]'); await page.fill('#settingsForm [name=ORCAMENTO_MENSAL]', '2345.67'); await page.fill('#settingsForm [name=PROXIMA_COMPRA]', '2026-10-10');
+    await page.click('#saveSettingsButton'); await page.waitForTimeout(1200); backend.invalidateReferenceCache_();
+    assert(Number(backend.configMap_().ORCAMENTO_MENSAL) === 2345.67, 'orçamento não salvo');
+    assert(await page.evaluate(() => State.data.summary.orcamento_mensal) === 2345.67, 'resumo local não atualizado');
+    await page.click('#settingsDialog [data-close-dialog=settingsDialog]'); await noAppDataSinceBoot(page);
+  });
+  await test('T12. cancelar compra persistida: sai do modo mercado, sessão CANCELADA, lista intacta', async () => {
+    await page.click('[data-nav=market]'); await page.click('#sessionForm [type=submit]'); await page.waitForSelector('[data-action=cancel-session].danger', {timeout: 5000});
+    const listBefore = await page.evaluate(() => State.data.list.length), sessionId = await page.evaluate(() => State.data.open_session.sessao_compra_id);
+    await page.click('[data-action=cancel-session]'); await page.click('#confirmButton');
+    await page.waitForFunction(() => State.view === 'list' && !State.data.open_session, null, {timeout: 5000});
+    backend.resetRepositoryMemo_(); const session = backend.findRecord_('SESSOES_COMPRA', 'sessao_compra_id', sessionId);
+    assert(session.status === 'CANCELADA' && session.data_fim, 'sessão não cancelada no backend');
+    assert(await page.evaluate(() => State.data.list.length) === listBefore, 'lista alterada');
+    assert(!(await page.locator('.button.loading').count()), 'loading preso');
+  });
+  await test('T13. cancelar sem sessão persistida: 100% local, nenhuma chamada', async () => {
+    const calls = await page.evaluate(() => window.__rpcLog.length);
+    await page.click('[data-nav=market]'); await page.click('#marketSetup [data-action=cancel-session]'); await page.click('#confirmButton');
+    await page.waitForFunction(() => State.view === 'list', null, {timeout: 3000});
+    assert(await page.evaluate(() => window.__rpcLog.length) === calls, 'houve chamada ao backend');
+  });
+  await test('T14. sessão já finalizada no backend: cancelar não trava e encerra o modo mercado', async () => {
+    await page.click('[data-nav=market]'); await page.click('#sessionForm [type=submit]'); await page.waitForSelector('[data-action=cancel-session].danger', {timeout: 5000});
+    const sessionId = await page.evaluate(() => State.data.open_session.sessao_compra_id);
+    backend.updateRecord_('SESSOES_COMPRA', 'sessao_compra_id', sessionId, {status: 'FINALIZADA'});
+    await page.click('[data-action=cancel-session]'); await page.click('#confirmButton');
+    await page.waitForFunction(() => State.view === 'list' && !State.data.open_session, null, {timeout: 5000});
+  });
+  await test('T15. finalizar compra aplica delta (sem getAppData)', async () => {
+    await page.click('[data-nav=market]'); await page.click('#sessionForm [type=submit]'); await page.waitForSelector('.market-check', {timeout: 5000});
+    const item = await page.evaluate(() => State.data.list[0]), before = Number(backend.findRecord_('PRODUTOS', 'produto_id', item.produto_id).estoque_atual);
+    await page.check(`.market-check[data-id="${item.lista_id}"]`); await page.fill(`.market-price[data-id="${item.lista_id}"]`, '3.5');
+    await page.click('[data-action=finish-purchase]'); await page.click('#confirmButton'); await page.waitForSelector('#detailsDialog[open]', {timeout: 6000});
+    backend.resetRepositoryMemo_();
+    assert(Number(backend.findRecord_('PRODUTOS', 'produto_id', item.produto_id).estoque_atual) === before + Number(item.quantidade), 'estoque não atualizado');
+    assert(!(await page.evaluate(id => State.data.list.some(i => i.lista_id === id), item.lista_id)), 'item continua na lista local');
+    await noAppDataSinceBoot(page); await page.click('#detailsDialog [data-close-dialog=detailsDialog]');
+  });
+  await test('T16. câmera ao vivo só após clique; fechar desliga as trilhas', async () => {
+    await page.click('[data-action=open-camera-menu]'); await page.click('[data-action=scan-product]');
+    assert(await page.evaluate(() => window.__gum) === 0, 'câmera acionada sem clique');
+    await page.click('#scannerLiveButton'); await page.waitForFunction(() => window.__tracksLive() > 0, null, {timeout: 5000});
+    await page.click('#scannerDialog [data-close-dialog=scannerDialog]'); await page.waitForTimeout(200);
+    assert(await page.evaluate(() => window.__tracksLive()) === 0, 'trilha da câmera continua ativa');
+  });
+  await test('T17. iframe sem permissão de câmera: "não disponível neste contexto", nunca "negada"', async () => {
+    const frameHost = await browser.newPage({viewport: {width: 390, height: 844}});
+    await frameHost.route('**/*', route => (route.request().url().startsWith(base) || route.request().url().startsWith(crossBase)) ? route.continue() : route.abort());
+    await frameHost.goto(base + '/frame'); await frameHost.waitForTimeout(500); const frame = frameHost.frames().find(f => f !== frameHost.mainFrame());
+    await frame.waitForSelector('#appShell:not(.is-loading)', {timeout: 15000});
+    await frame.click('[data-action=open-camera-menu]'); await frame.click('[data-action=scan-product]'); await frame.waitForTimeout(300);
+    const text = await frame.textContent('#scannerError'), liveHidden = await frame.evaluate(() => document.querySelector('#scannerLiveButton').classList.contains('hidden'));
+    const probe = await frame.evaluate(async () => { const r = await diagnoseCameraCapability({probe: true}); return r.status; });
+    assert(/não está disponível neste contexto/.test(text) && !/negad/i.test(text) && liveHidden, 'mensagem: ' + text);
+    assert(probe === 'BLOCKED_BY_EMBEDDING', 'probe classificou como ' + probe);
+    assert(await frame.isVisible('label:has(#barcodeCaptureInput)') && await frame.isVisible('label:has(#barcodeImageInput)'), 'fallback por foto indisponível');
+    await frameHost.close();
+  });
+  const ean = '7891000053508';
+  const eanPng = await page.evaluate((code) => {
+    const L = ['0001101','0011001','0010011','0111101','0100011','0110001','0101111','0111011','0110111','0001011'], G = ['0100111','0110011','0011011','0100001','0011101','0111001','0000101','0010001','0001001','0010111'], R = L.map(p => p.replace(/./g, b => b === '0' ? '1' : '0')), P = ['LLLLLL','LLGLGG','LLGGLG','LLGGGL','LGLLGG','LGGLLG','LGGGLL','LGLGLG','LGLGGL','LGGLGL'];
+    const d = code.split('').map(Number); let bits = '101'; for (let i = 1; i <= 6; i++) bits += (P[d[0]][i - 1] === 'L' ? L : G)[d[i]]; bits += '01010'; for (let i = 7; i <= 12; i++) bits += R[d[i]]; bits += '101';
+    const m = 4, q = 15, canvas = document.createElement('canvas'); canvas.width = (bits.length + 2 * q) * m; canvas.height = 220; const c = canvas.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, canvas.width, canvas.height); c.fillStyle = '#000';
+    [...bits].forEach((b, i) => { if (b === '1') c.fillRect((q + i) * m, 20, m, 180); }); return canvas.toDataURL('image/png');
+  }, ean);
+  const pngBuffer = Buffer.from(eanPng.split(',')[1], 'base64');
+  if (zxingLocal) {
+    await test('T18. foto → código desconhecido → Cadastrar produto (código preenchido) → índice local atualizado', async () => {
+      await page.click('[data-action=open-camera-menu]'); await page.click('[data-action=scan-product]');
+      await page.setInputFiles('#barcodeImageInput', {name: 'ean.png', mimeType: 'image/png', buffer: pngBuffer});
+      await page.waitForSelector('#barcodeResultDialog[open]', {timeout: 15000});
+      assert(/não cadastrado/i.test(await page.textContent('#barcodeResultTitle')), 'título: ' + await page.textContent('#barcodeResultTitle'));
+      await page.click('[data-action=scan-register]');
+      assert(await page.inputValue('#productForm [name=barcode]') === ean, 'código não preenchido');
+      await page.fill('#productForm [name=produto]', 'Café Pilão'); await page.selectOption('#productForm [name=categoria_id]', 'CAT005');
+      await page.click('#productForm [type=submit]'); await page.waitForFunction(() => !document.querySelector('#productDialog').open, null, {timeout: 6000});
+      assert(await page.evaluate(code => State.data.barcodes.some(b => b.barcode === code), ean), 'índice local sem o código');
+      backend.resetRepositoryMemo_(); assert(backend.findProductByBarcode(ean).produto === 'Café Pilão', 'backend sem associação');
+      await noAppDataSinceBoot(page);
+    });
+    await test('T19. foto do mesmo código → produto conhecido (índice local, sem ida ao servidor para buscar)', async () => {
+      const before = await page.evaluate(() => window.__rpcLog.filter(e => e.method === 'findProductByBarcode').length);
+      await page.click('[data-action=open-camera-menu]'); await page.click('[data-action=scan-product]');
+      await page.setInputFiles('#barcodeImageInput', {name: 'ean.png', mimeType: 'image/png', buffer: pngBuffer});
+      await page.waitForSelector('#barcodeResultDialog[open]', {timeout: 15000});
+      assert(/encontrado/i.test(await page.textContent('#barcodeResultTitle')) && /Café Pilão/.test(await page.textContent('#barcodeResultContent')), 'produto não exibido');
+      assert(await page.evaluate(() => window.__rpcLog.filter(e => e.method === 'findProductByBarcode').length) === before, 'buscou no servidor');
+      await page.click('#barcodeResultDialog [data-action=cancel-barcode-import]');
+    });
+    await test('T20. QR NFC-e → consulta pública gratuita → revisão → confirmar importação', async () => {
+      const qrPng = await page.evaluate(async () => { const svg = new ZXingBrowser.BrowserQRCodeSvgWriter().write('https://www.sefaz.rs.gov.br/NFCE/ok?p=43260912345678000190650010000123451123456789|2|1|1|ABC', 360, 360); const img = new Image(); img.src = 'data:image/svg+xml;base64,' + btoa(new XMLSerializer().serializeToString(svg)); await img.decode(); const canvas = document.createElement('canvas'); canvas.width = 400; canvas.height = 400; const c = canvas.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, 400, 400); c.drawImage(img, 20, 20); return canvas.toDataURL('image/png'); });
+      await page.click('[data-action=open-camera-menu]'); await page.click('[data-action=scan-nfce]');
+      await page.setInputFiles('#barcodeImageInput', {name: 'qr.png', mimeType: 'image/png', buffer: Buffer.from(qrPng.split(',')[1], 'base64')});
+      await page.waitForSelector('#ocrReviewDialog[open]', {timeout: 15000});
+      assert(await page.locator('[data-review-item]').count() === 2, 'itens na revisão');
+      const arrozBefore = stockOf('Arroz');
+      await page.selectOption('[data-review-item="0"] [data-review-field=produto_id]', {label: 'Arroz'});
+      await page.selectOption('[data-review-item="1"] [data-review-field=produto_id]', {label: 'Café Pilão'});
+      assert(stockOf('Arroz') === arrozBefore, 'estoque alterado antes da confirmação');
+      await page.click('#confirmImportButton'); await page.waitForSelector('#detailsDialog[open]', {timeout: 8000});
+      assert(stockOf('Arroz') === arrozBefore + 1 && stockOf('Café Pilão') === 2, 'estoque pós-importação incorreto');
+      backend.resetRepositoryMemo_(); assert(backend.readTable_('ALIASES_PRODUTOS').some(a => a.texto_normalizado === 'arroz agulhinha'), 'alias não lembrado');
+      await noAppDataSinceBoot(page); await page.click('#detailsDialog [data-close-dialog=detailsDialog]');
+    });
+  }
+  await test('T21. NFC-e com CAPTCHA → sem contorno, oferece foto/galeria/manual', async () => {
+    await page.evaluate(() => handleNfceQr('https://www.fazenda.sp.gov.br/captcha?p=35260912345678000190650010000123451123456789|2|1'));
+    await page.waitForSelector('[data-action=nfce-to-ocr]', {timeout: 8000});
+    assert(/CAPTCHA/.test(await page.textContent('#nfceStatus')), await page.textContent('#nfceStatus'));
+    await page.click('[data-action=nfce-manual]'); await page.waitForSelector('#ocrReviewDialog[open]');
+    await page.click('#ocrReviewDialog .dialog-actions [data-action=cancel-import]');
+  });
+  await test('T22. OCR (Tesseract simulado) → revisão obrigatória → confirmar', async () => {
+    await page.evaluate(() => { window.__ocrTerminated = 0; window.Tesseract = {createWorker: async () => ({setParameters: async () => {}, recognize: async () => ({data: {confidence: 87, text: 'MERCADO BOM PRECO\nCNPJ 12.345.678/0001-90\n20/09/2026 10:15\n001 FEIJAO CARIOCA 1KG 2 UN X 7,90 15,80\n002 PAPEL ALUMINIO 4,99\nTOTAL R$ 20,79'}}), terminate: async () => { window.__ocrTerminated++; }})}; });
+    await page.setInputFiles('#ocrGalleryInput', {name: 'cupom.png', mimeType: 'image/png', buffer: pngBuffer});
+    await page.waitForSelector('#ocrPrepareDialog[open]'); await page.click('[data-action=ocr-rotate][data-degrees="90"]'); await page.click('[data-action=ocr-run]');
+    await page.waitForSelector('#ocrReviewDialog[open]', {timeout: 8000});
+    const feijao = stockOf('Feijão');
+    assert(await page.inputValue('[data-review-item="0"] [data-review-field=produto_id]') === '' && /Sugestão: Feijão/.test(await page.textContent('[data-review-item="0"] .ocr-match')), 'Feijão deveria ser SUGESTÃO (0,80–0,929), não associação automática');
+    await page.click('[data-review-item="0"] [data-action=review-accept-suggestion]');
+    assert(await page.inputValue('[data-review-item="0"] [data-review-field=produto_id]') === productId('Feijão'), 'sugestão não aplicada');
+    await page.check('[data-review-item="1"] [data-review-field=ignorar]');
+    await page.click('#confirmImportButton'); await page.waitForSelector('#detailsDialog[open]', {timeout: 8000});
+    assert(stockOf('Feijão') === feijao + 2, 'estoque do feijão');
+    await page.click('#detailsDialog [data-close-dialog=detailsDialog]');
+  });
+  await test('T23. cancelar OCR em andamento encerra o worker', async () => {
+    await page.evaluate(() => { Ocr.worker = null; window.Tesseract = {createWorker: async () => ({setParameters: async () => {}, recognize: () => new Promise(() => {}), terminate: async () => { window.__ocrTerminated++; }})}; });
+    const before = await page.evaluate(() => window.__ocrTerminated);
+    await page.setInputFiles('#ocrGalleryInput', {name: 'cupom.png', mimeType: 'image/png', buffer: pngBuffer});
+    await page.waitForSelector('#ocrPrepareDialog[open]'); await page.click('[data-action=ocr-run]'); await page.waitForSelector('#ocrProgressDialog[open]');
+    await page.waitForTimeout(200); await page.click('#ocrProgressDialog [data-action=cancel-ocr]'); await page.waitForTimeout(200);
+    assert(await page.evaluate(() => window.__ocrTerminated) === before + 1 && !(await page.evaluate(() => document.querySelector('#ocrProgressDialog').open)), 'worker não encerrado');
+  });
+  await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
+    const products = await page.evaluate(() => State.data.products.length);
+    await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);
+    backend.invalidateReferenceCache_(); assert(Number(backend.configMap_().ORCAMENTO_MENSAL) === 1500 && await page.evaluate(() => State.data.products.length) === products, 'reset de preferências incorreto');
+  });
+  await test('T25. REDEFINIR TUDO exige "REDEFINIR" e preserva categorias', async () => {
+    const categories = backend.readTable_('CATEGORIAS').length;
+    await page.click('[data-action=open-settings]'); await page.click('[data-action=open-full-reset]'); await page.fill('#resetConfirmationInput', 'redefinir');
+    assert(await page.isDisabled('#confirmFullResetButton'), 'botão habilitado com texto errado');
+    await page.fill('#resetConfirmationInput', 'REDEFINIR'); await page.click('#confirmFullResetButton');
+    await page.click('[data-action=execute-full-reset][data-backup=false]'); await page.waitForFunction(() => State.data.products.length === 0, null, {timeout: 8000});
+    backend.resetRepositoryMemo_(); const health = backend.healthCheck();
+    assert(health.ok && health.contagens.categorias === categories && !health.contagens.produtos && !health.contagens.lista, JSON.stringify(health.contagens) + health.problemas.join(';'));
+    assert(await page.evaluate(() => State.view === 'home' && State.data.categories.length) === categories, 'estado local');
+    await noAppDataSinceBoot(page);
+  });
+  await test('T26. layouts mobile e desktop sem rolagem horizontal', async () => {
+    const problems = [];
+    for (const viewport of [{width: 360, height: 780}, {width: 1280, height: 800}]) {
+      const pg = await openPage(viewport);
+      for (const view of ['home', 'stock', 'list', 'market', 'history']) {
+        await pg.click(`[data-nav=${view}]`, {timeout: 5000}).catch(error => problems.push(`nav ${view}@${viewport.width}: ${error.message.split('\n').slice(0, 8).join(' ')}`)); await pg.waitForTimeout(250);
+        const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        if (overflow > 1) problems.push(`${view}@${viewport.width}: +${overflow}px`);
+        await pg.screenshot({path: path.join(shots, `${view}-${viewport.width}.png`)});
+      }
+      await pg.click('[data-action=open-settings]', {timeout: 5000}).catch(error => problems.push('settings: ' + error.message.split('\n').slice(0, 8).join(' ')));
+      await pg.click('[data-action=run-diagnostics]', {timeout: 5000}).catch(error => problems.push('diag: ' + error.message.split('\n').slice(0, 8).join(' ')));
+      await pg.waitForTimeout(900);
+      await pg.screenshot({path: path.join(shots, `diagnostico-${viewport.width}.png`), fullPage: false});
+      await pg.close();
+    }
+    assert(!problems.length, problems.join(', '));
+  });
+  results.forEach(([s, n, e, ms]) => console.log(`${s}  ${n} (${ms} ms)${e ? '  → ' + e : ''}`));
+  const failed = results.filter(r => r[0] === 'FALHOU').length;
+  console.log(`\nTotal: ${results.length - failed} passaram, ${failed} falharam`);
+  await browser.close(); server.close();
+  process.exit(failed ? 1 : 0);
+})().catch(error => { console.error(error); process.exit(1); });

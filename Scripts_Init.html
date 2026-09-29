@@ -1,7 +1,13 @@
 <script>
+/** Boot: uma única chamada getAppData(). ZXing e Tesseract NÃO são carregados aqui (lazy). A câmera NÃO é acionada. */
 async function boot(){
-  try{State.data=await server('getAppData');renderAll();navigate('home');$('#appShell').classList.remove('is-loading');$('#loadingScreen').remove();}
-  catch(error){$('#loadingScreen').innerHTML=`<div class="brand-mark"><span class="material-symbols-rounded">error</span></div><h2>Não foi possível carregar</h2><p>${esc(error.message)}</p><button class="button" onclick="location.reload()">Tentar novamente</button>`;}
+  const started=performance.now();
+  try{
+    State.data=await server('getAppData',opts({timeout:60000}));
+    State.data.barcodes=State.data.barcodes||[];
+    Perf.record('getAppData',performance.now()-started,State.data.perf);delete State.data.perf;
+    renderAll();navigate('home');$('#appShell').classList.remove('is-loading');$('#loadingScreen').remove();
+  }catch(error){$('#loadingScreen').innerHTML=`<div class="brand-mark"><span class="material-symbols-rounded">error</span></div><h2>Não foi possível carregar</h2><p>${esc(error.message)}</p><button class="button" onclick="location.reload()">Tentar novamente</button>`;}
 }
 boot();
 </script>

@@ -1,89 +1,184 @@
 /**
- * Testes de regressão em uma planilha temporária isolada.
- * Não é executado automaticamente e não toca nos dados da planilha principal.
+ * Testes de regressão em planilhas temporárias isoladas (nunca tocam a planilha principal).
+ * Execute pelo editor: runRegressionTests(). Retorna {passed, failed, results:[{teste,status,duracao_ms,erro}]}.
+ * runHotfixRegressionTests() é mantido como alias.
  */
 function runRegressionTests() {
-  var temporary=SpreadsheetApp.create('CASA_TESTE_'+Date.now()),results=[],started=Date.now();
-  TEST_SPREADSHEET_ID_=temporary.getId();invalidateReferenceCache_();
-  function test(name,callback){var begin=Date.now();try{callback();results.push({teste:name,status:'PASSOU',duracao_ms:Date.now()-begin,erro:''});}catch(error){results.push({teste:name,status:'FALHOU',duracao_ms:Date.now()-begin,erro:error.message});}}
-  try {
-    ensureAppReady_();
-    var marketId='',productId='';
-    test('1. criar mercado',function(){var saved=saveMarket({mercado:'Mercado Teste',observacao:'isolado',favorito:false,usar_como_padrao:false});marketId=saved.mercado_id;assert_(marketId,'ID não gerado.');});
-    test('2. criar mercado favorito',function(){var saved=saveMarket({mercado:'Mercado Favorito',favorito:true,usar_como_padrao:false});assert_(truthy_(saved.favorito),'Favorito não persistido.');});
-    test('3. definir mercado padrão',function(){var saved=saveMarket({mercado_id:marketId,mercado:'Mercado Teste',favorito:false,usar_como_padrao:true});assert_(saved.usar_como_padrao&&String(configMap_().MERCADO_PADRAO)===marketId,'Padrão não persistido.');});
-    test('4. editar mercado e remover padrão',function(){var saved=saveMarket({mercado_id:marketId,mercado:'Mercado Teste Editado',observacao:'editado',favorito:true,usar_como_padrao:false});assert_(saved.mercado==='Mercado Teste Editado','Edição não persistida.');assert_(!saved.usar_como_padrao&&!text_(configMap_().MERCADO_PADRAO),'Mercado padrão não foi limpo.');});
-    test('5. impedir mercado duplicado',function(){var failed=false;try{saveMarket({mercado:'  mercado teste editado  ',favorito:false,usar_como_padrao:false});}catch(error){failed=true;}assert_(failed,'Nome duplicado foi aceito.');});
-    test('6. salvar configurações',function(){var saved=saveSettings({ORCAMENTO_MENSAL:1500,LISTA_AUTOMATICA:true});assert_(number_(saved.ORCAMENTO_MENSAL)===1500&&truthy_(saved.LISTA_AUTOMATICA),'Configurações divergentes.');});
-    test('7. alterar orçamento',function(){var saved=saveSettings({ORCAMENTO_MENSAL:1777.55});assert_(number_(saved.ORCAMENTO_MENSAL)===1777.55,'Orçamento divergente.');});
-    test('8. alterar próxima compra',function(){var saved=saveSettings({PROXIMA_COMPRA:'2026-10-03'});assert_(saved.PROXIMA_COMPRA==='2026-10-03','Data divergente.');});
-    withDocumentLock_(function(){productId=upsertProduct_({produto:'Produto Teste',categoria_id:'CAT013',estoque_atual:2,estoque_minimo:1,estoque_ideal:4,lista_auto:true});});
-    test('9. alterar estoque +1',function(){var result=adjustStock(productId,1,false);assert_(result.estoque_atual===3,'Resultado esperado: 3.');});
-    test('10. alterar estoque -1',function(){var result=adjustStock(productId,-1,false);assert_(result.estoque_atual===2,'Resultado esperado: 2.');});
-    test('11. cinco incrementos rápidos',function(){var result;for(var index=0;index<5;index++)result=adjustStock(productId,1,false);assert_(result.estoque_atual===7,'Incrementos perdidos.');});
-    test('12. + e - alternadamente',function(){var before=number_(findRecord_(TABLES.PRODUCTS,'produto_id',productId).estoque_atual);for(var index=0;index<4;index++){adjustStock(productId,1,false);adjustStock(productId,-1,false);}var after=number_(findRecord_(TABLES.PRODUCTS,'produto_id',productId).estoque_atual);assert_(before===after,'Saldo foi alterado.');});
-    test('13. estoque zerar',function(){var result=adjustStock(productId,0,true);assert_(result.estoque_atual===0,'Estoque não zerado.');});
-    test('14. entrada automática na lista',function(){var pending=readTable_(TABLES.LIST).filter(function(item){return String(item.produto_id)===productId&&upper_(item.status)===LIST_STATUS.PENDING;})[0];assert_(pending&&upper_(pending.origem)===LIST_ORIGIN.LOW_STOCK,'Item automático ausente.');});
-    test('15. saída automática da lista',function(){var result=adjustStock(productId,5,false);assert_(result.saiu_lista,'Item não saiu da lista.');});
-    test('16. erro backend preserva valor',function(){var before=findRecord_(TABLES.PRODUCTS,'produto_id',productId).estoque_atual,failed=false;try{adjustStock('ID_INEXISTENTE',1,false);}catch(error){failed=true;}var after=findRecord_(TABLES.PRODUCTS,'produto_id',productId).estoque_atual;assert_(failed&&before===after,'Erro alterou o estoque.');});
-    test('17. serialização de duas alterações',function(){var before=number_(findRecord_(TABLES.PRODUCTS,'produto_id',productId).estoque_atual);adjustStock(productId,1,false);adjustStock(productId,1,false);var after=number_(findRecord_(TABLES.PRODUCTS,'produto_id',productId).estoque_atual);assert_(after===before+2,'Uma alteração foi perdida.');});
-    test('18. concluir código desconhecido',function(){var scan=recordBarcodeScan({barcode:'7890000000001',barcode_type:'EAN_13'}),done=completeBarcodeImport(scan.importacao_id,productId);assert_(upper_(done.status)==='IMPORTADO'&&number_(done.itens_associados)===1,'Leitura não foi concluída.');});
-    test('19. cancelar importação pendente',function(){var draft=saveImportDraft({tipo:'CUPOM_OCR',origem:'teste',itens_detectados:1}),cancelled=cancelImport(draft.importacao_id);assert_(upper_(cancelled.status)==='CANCELADO','Importação não foi cancelada.');});
-    test('20. preservar data local',function(){assert_(isoDate_(inputDate_('2026-10-03'))==='2026-10-03','Data local sofreu deslocamento de fuso.');});
-    test('healthCheck',function(){var health=healthCheck_();assert_(health.ok,health.problemas.join('; '));});
-  } finally {
-    TEST_SPREADSHEET_ID_='';invalidateReferenceCache_();
-    try{DriveApp.getFileById(temporary.getId()).setTrashed(true);}catch(error){console.warn('Remova manualmente a planilha temporária '+temporary.getId());}
-  }
-  var report={started_at:isoDateTime_(new Date(started)),duration_ms:Date.now()-started,passed:results.filter(function(result){return result.status==='PASSOU';}).length,failed:results.filter(function(result){return result.status==='FALHOU';}).length,results:results};console.log(JSON.stringify(report));return report;
+  var report = {started_at: isoDateTime_(now_()), suites: []}, started = Date.now();
+  report.suites.push(runTestSuite_('PARTE W — regressão obrigatória', regressionSuite_));
+  report.suites.push(runTestSuite_('PARTE A/B/V — linhas residuais, reset e migração', residueSuite_));
+  report.suites.push(runTestSuite_('PARTE X — V2.2 backend', importSuite_));
+  report.results = []; report.suites.forEach(function (suite) { report.results = report.results.concat(suite.results); });
+  report.passed = report.results.filter(function (r) { return r.status === 'PASSOU'; }).length;
+  report.failed = report.results.filter(function (r) { return r.status === 'FALHOU'; }).length;
+  report.duration_ms = Date.now() - started;
+  console.log(JSON.stringify(report));
+  return report;
 }
 
-/** Hotfix: cancelamento de compra e resets, sempre em planilha temporária. */
-function runHotfixRegressionTests() {
-  var temporary=SpreadsheetApp.create('CASA_HOTFIX_TESTE_'+Date.now()),results=[],started=Date.now();
-  TEST_SPREADSHEET_ID_=temporary.getId();invalidateReferenceCache_();
-  function test(name,callback){var begin=Date.now();try{callback();results.push({teste:name,status:'PASSOU',duracao_ms:Date.now()-begin,erro:''});}catch(error){results.push({teste:name,status:'FALHOU',duracao_ms:Date.now()-begin,erro:error.message});}}
-  try {
-    ensureAppReady_();
-    var log=temporary.insertSheet('APP_LOGS');log.getRange(1,1,1,4).setValues([['timestamp','operation','success','duration_ms']]);
-    var market=saveMarket({mercado:'Mercado Hotfix',favorito:true,usar_como_padrao:true}),marketId=market.mercado_id,productId='';
-    withDocumentLock_(function(){productId=upsertProduct_({produto:'Produto Hotfix',categoria_id:'CAT013',estoque_atual:3,estoque_minimo:1,estoque_ideal:4,lista_auto:false});upsertListItem_({produto_id:productId,quantidade:2,prioridade:'NORMAL'});});
-    var initialList=readTable_(TABLES.LIST).length,initialStock=number_(findRecord_(TABLES.PRODUCTS,'produto_id',productId).estoque_atual),sessionId='',firstCancel=null;
-    test('2. estado sem sessão não exige mutação backend',function(){assert_(!readTable_(TABLES.SESSIONS).length&&readTable_(TABLES.LIST).length===initialList,'Estado local inicial divergente.');});
-    test('1. cancelar sessão aberta',function(){var startedSession=startPurchaseSession({mercado_id:marketId,orcamento:300});sessionId=startedSession.session.sessao_compra_id;firstCancel=cancelPurchaseSession(sessionId);assert_(firstCancel.success&&firstCancel.status===SESSION_STATUS.CANCELLED,'Sessão não cancelada.');});
-    test('3. clique duplo é idempotente',function(){var repeated=cancelPurchaseSession(sessionId);assert_(repeated.success&&repeated.already_cancelled,'Segunda chamada não foi tratada como no-op.');});
-    test('4. falha backend não altera dados',function(){var before=readTable_(TABLES.SESSIONS).length,failed=false;try{cancelPurchaseSession('SES_INEXISTENTE');}catch(error){failed=true;}assert_(failed&&readTable_(TABLES.SESSIONS).length===before,'Falha alterou sessões.');});
-    test('5. sessão finalizada é rejeitada',function(){var open=startPurchaseSession({mercado_id:marketId,orcamento:50}).session;updateRecord_(TABLES.SESSIONS,'sessao_compra_id',open.sessao_compra_id,{status:SESSION_STATUS.FINISHED,data_fim:now_()});var failed=false;try{cancelPurchaseSession(open.sessao_compra_id);}catch(error){failed=true;}assert_(failed,'Sessão finalizada foi cancelada.');});
-    test('6. sessão já cancelada permanece cancelada',function(){var current=findRecord_(TABLES.SESSIONS,'sessao_compra_id',sessionId);assert_(upper_(current.status)===SESSION_STATUS.CANCELLED,'Status cancelado foi alterado.');});
-    test('7. lista permanece intacta',function(){assert_(readTable_(TABLES.LIST).length===initialList&&upper_(readTable_(TABLES.LIST)[0].status)===LIST_STATUS.PENDING,'Lista foi alterada pelo cancelamento.');});
-    test('8. estoque permanece intacto',function(){assert_(number_(findRecord_(TABLES.PRODUCTS,'produto_id',productId).estoque_atual)===initialStock,'Estoque foi alterado pelo cancelamento.');});
-    appendObjects_(TABLES.PURCHASES,[{compra_id:uid_('CMP'),sessao_compra_id:sessionId,data_compra:now_(),mercado_id:marketId,mercado_nome:'Mercado Hotfix',produto_id:productId,quantidade:1,preco_unitario:10,valor_total:10}]);
-    var beforePreferences={products:readTable_(TABLES.PRODUCTS).length,markets:readTable_(TABLES.MARKETS).length,purchases:readTable_(TABLES.PURCHASES).length};saveSettings({ORCAMENTO_MENSAL:999,LISTA_AUTOMATICA:false,PREVISAO_ATIVA:true});var preferences=resetPreferencesToDefaults();
-    test('9. reset de preferências preserva produtos',function(){assert_(readTable_(TABLES.PRODUCTS).length===beforePreferences.products,'Produtos foram alterados.');});
-    test('10. reset de preferências preserva mercados',function(){assert_(readTable_(TABLES.MARKETS).length===beforePreferences.markets,'Mercados foram alterados.');});
-    test('11. reset de preferências preserva compras',function(){assert_(readTable_(TABLES.PURCHASES).length===beforePreferences.purchases,'Compras foram alteradas.');});
-    test('12. config volta ao default',function(){var defaults=getDefaultConfig_();assert_(preferences.success&&number_(preferences.config.ORCAMENTO_MENSAL)===defaults.ORCAMENTO_MENSAL&&truthy_(preferences.config.LISTA_AUTOMATICA),'Defaults não restaurados.');});
-    appendObjects_(TABLES.ALIASES,[{alias_id:uid_('ALS'),produto_id:productId,texto_normalizado:'produto hotfix',texto_original:'Produto Hotfix',origem:'TESTE',vezes_utilizado:1,criado_em:now_(),atualizado_em:now_()}]);
-    saveImportDraft({tipo:'CUPOM_OCR',origem:'hotfix',itens_detectados:1});
-    var openForReset=startPurchaseSession({mercado_id:marketId,orcamento:100}).session,categoriesBefore=JSON.stringify(readTable_(TABLES.CATEGORIES).map(publicObject_));cachedReferenceTable_(TABLES.MARKETS);cachedReferenceTable_(TABLES.CONFIG);
-    var invalidFailed=false;try{resetAllDataPreserveCategories({confirmationText:'ERRADO'});}catch(error){invalidFailed=true;}assert_(invalidFailed,'Confirmação inválida foi aceita.');
-    var full=resetAllDataPreserveCategories({confirmationText:'REDEFINIR'});
-    test('13. reset total apaga produtos',function(){assert_(!readTable_(TABLES.PRODUCTS).length,'Produtos restantes.');});
-    test('14. reset total apaga mercados',function(){assert_(!readTable_(TABLES.MARKETS).length,'Mercados restantes.');});
-    test('15. reset total apaga compras',function(){assert_(!readTable_(TABLES.PURCHASES).length,'Compras restantes.');});
-    test('16. reset total apaga movimentações',function(){assert_(!readTable_(TABLES.MOVEMENTS).length,'Movimentações restantes.');});
-    test('17. reset total apaga aliases',function(){assert_(!readTable_(TABLES.ALIASES).length,'Aliases restantes.');});
-    test('18. reset total apaga importações',function(){assert_(!readTable_(TABLES.IMPORTS).length,'Importações restantes.');});
-    test('19. categorias são preservadas após bootstrap',function(){ensureAppReady_();assert_(JSON.stringify(readTable_(TABLES.CATEGORIES).map(publicObject_))===categoriesBefore,'Categorias divergentes após novo bootstrap.');});
-    test('20. configurações são resetadas',function(){var defaults=getDefaultConfig_(),actual=configMap_();assert_(Object.keys(defaults).every(function(key){return String(actual[key])===String(defaults[key]);}),'CONFIG divergente.');});
-    test('21. APP_VERSION é preservada',function(){assert_(String(configMap_().APP_VERSION)===APP.VERSION,'APP_VERSION alterada.');});
-    test('22. execução dupla não quebra',function(){var repeated=resetAllDataPreserveCategories({confirmationText:'REDEFINIR'});assert_(repeated.success&&repeated.health.ok,'Segundo reset falhou.');});
-    test('23. sessão aberta é removida',function(){assert_(openForReset.sessao_compra_id&&!readTable_(TABLES.SESSIONS).length,'Sessão fantasma permaneceu.');});
-    test('24. cache preenchido é invalidado',function(){assert_(!cachedReferenceTable_(TABLES.MARKETS).length&&number_(configMap_().ORCAMENTO_MENSAL)===number_(getDefaultConfig_().ORCAMENTO_MENSAL),'Cache antigo permaneceu.');});
-    test('25. resposta permite bootstrap local mínimo',function(){assert_(full.success&&Array.isArray(full.categories)&&full.config&&full.appVersion===APP.VERSION&&full.health.ok,'Resposta mínima incompleta.');});
-  } finally {
-    TEST_SPREADSHEET_ID_='';invalidateReferenceCache_();
-    try{DriveApp.getFileById(temporary.getId()).setTrashed(true);}catch(error){console.warn('Remova manualmente a planilha temporária '+temporary.getId());}
+function runHotfixRegressionTests() { return runRegressionTests(); }
+
+function runTestSuite_(name, suite) {
+  var temporary = SpreadsheetApp.create('CASA_TESTE_' + Date.now()), results = [];
+  var previous = TEST_SPREADSHEET_ID_;
+  TEST_SPREADSHEET_ID_ = temporary.getId(); SS_MEMO_ = null; resetRepositoryMemo_(); invalidateAllCaches_();
+  function test(label, callback) {
+    var begin = Date.now();
+    try { resetRepositoryMemo_(); callback(); results.push({suite: name, teste: label, status: 'PASSOU', duracao_ms: Date.now() - begin, erro: ''}); }
+    catch (error) { results.push({suite: name, teste: label, status: 'FALHOU', duracao_ms: Date.now() - begin, erro: error.message}); }
   }
-  var report={started_at:isoDateTime_(new Date(started)),duration_ms:Date.now()-started,passed:results.filter(function(result){return result.status==='PASSOU';}).length,failed:results.filter(function(result){return result.status==='FALHOU';}).length,results:results};console.log(JSON.stringify(report));return report;
+  try { setupApp(); suite(test); }
+  catch (error) { results.push({suite: name, teste: 'infraestrutura da suíte', status: 'FALHOU', duracao_ms: 0, erro: error.message}); }
+  finally {
+    invalidateAllCaches_(); TEST_SPREADSHEET_ID_ = previous; SS_MEMO_ = null; resetRepositoryMemo_();
+    try { DriveApp.getFileById(temporary.getId()).setTrashed(true); } catch (error) { console.warn('Remova manualmente a planilha temporária ' + temporary.getId()); }
+  }
+  return {suite: name, passed: results.filter(function (r) { return r.status === 'PASSOU'; }).length, failed: results.filter(function (r) { return r.status === 'FALHOU'; }).length, results: results};
+}
+
+function stockOf_(productId) { resetRepositoryMemo_(); return integer_(findRecord_(TABLES.PRODUCTS, 'produto_id', productId).estoque_atual); }
+function pendingOf_(productId) { resetRepositoryMemo_(); return readTable_(TABLES.LIST, {skipIncomplete: true}).filter(function (item) { return String(item.produto_id) === String(productId) && upper_(item.status) === LIST_STATUS.PENDING; })[0] || null; }
+function countOf_(table) { resetRepositoryMemo_(); return readTable_(table, {skipIncomplete: true}).length; }
+
+function regressionSuite_(test) {
+  var marketId = '', productId = '', manualProductId = '';
+  test('1. criar mercado', function () { var saved = saveMarket({mercado: 'Mercado Teste', observacao: 'isolado', favorito: false, usar_como_padrao: false}); marketId = saved.mercado_id; assert_(marketId && countOf_(TABLES.MARKETS) === 1, 'Mercado não persistido.'); });
+  test('2. mercado favorito', function () { var saved = saveMarket({mercado: 'Mercado Favorito', favorito: true, usar_como_padrao: false}); assert_(saved.favorito === true && truthy_(findRecord_(TABLES.MARKETS, 'mercado_id', saved.mercado_id).favorito), 'Favorito não persistido.'); });
+  test('3. mercado padrão', function () { var saved = saveMarket({mercado_id: marketId, mercado: 'Mercado Teste', favorito: false, usar_como_padrao: true}); invalidateReferenceCache_(TABLES.CONFIG); assert_(saved.usar_como_padrao && String(configMap_().MERCADO_PADRAO) === marketId, 'Padrão não persistido.'); });
+  test('4. editar mercado', function () { var saved = saveMarket({mercado_id: marketId, mercado: 'Mercado Teste Editado', observacao: 'editado', favorito: true, usar_como_padrao: false}); invalidateReferenceCache_(TABLES.CONFIG); assert_(saved.mercado === 'Mercado Teste Editado' && !saved.usar_como_padrao && !text_(configMap_().MERCADO_PADRAO) && countOf_(TABLES.MARKETS) === 2, 'Edição incorreta.'); });
+  test('5. mercado duplicado', function () { var failed = false; try { saveMarket({mercado: '  mercado teste EDITADO ', usar_como_padrao: false}); } catch (error) { failed = /já existe/i.test(error.message); } assert_(failed && countOf_(TABLES.MARKETS) === 2, 'Duplicado aceito.'); });
+  test('6. salvar config', function () { var saved = saveSettings({ORCAMENTO_MENSAL: 1500, LISTA_AUTOMATICA: true, MOSTRAR_PRECOS: false}).config; assert_(number_(saved.ORCAMENTO_MENSAL) === 1500 && saved.LISTA_AUTOMATICA === true && saved.MOSTRAR_PRECOS === false, 'Config divergente.'); });
+  test('7. orçamento', function () { assert_(number_(saveSettings({ORCAMENTO_MENSAL: 1777.55}).config.ORCAMENTO_MENSAL) === 1777.55, 'Orçamento divergente.'); });
+  test('8. próxima compra', function () { assert_(saveSettings({PROXIMA_COMPRA: '2026-10-03'}).config.PROXIMA_COMPRA === '2026-10-03', 'Data divergente.'); var failed = false; try { saveSettings({PROXIMA_COMPRA: '03/10/2026'}); } catch (error) { failed = true; } assert_(failed, 'Data inválida aceita.'); });
+  productId = saveProduct({produto: 'Produto Teste', categoria_id: 'CAT013', estoque_atual: 2, estoque_minimo: 1, estoque_ideal: 4, lista_auto: true}).product.produto_id;
+  manualProductId = saveProduct({produto: 'Produto Manual', categoria_id: 'CAT013', estoque_atual: 5, estoque_minimo: 1, estoque_ideal: 6, lista_auto: true}).product.produto_id;
+  test('9. estoque +1', function () { var movements = countOf_(TABLES.MOVEMENTS), result = adjustStock(productId, 1, false); assert_(result.estoque_atual === 3 && stockOf_(productId) === 3 && countOf_(TABLES.MOVEMENTS) === movements + 1, 'Esperado 3 e uma movimentação.'); assert_(result.perf && result.perf.steps.readProducts != null && !result.products, 'Resposta não é delta com perfil.'); });
+  test('10. estoque -1', function () { var result = adjustStock(productId, -1, false); assert_(result.estoque_atual === 2 && stockOf_(productId) === 2, 'Esperado 2.'); });
+  test('11. +++++ rápido (coalescido em +5, uma movimentação)', function () { var movements = countOf_(TABLES.MOVEMENTS), result = adjustStock(productId, 5, false); assert_(result.estoque_atual === 7 && stockOf_(productId) === 7, 'Esperado 7.'); assert_(countOf_(TABLES.MOVEMENTS) === movements + 1, 'Deveria haver UMA movimentação consolidada.'); var last = readTable_(TABLES.MOVEMENTS).pop(); assert_(number_(last.quantidade) === 5 && last.origem === 'AJUSTE_APP', 'Movimentação consolidada incorreta.'); });
+  test('12. +/- rápido (saldo líquido)', function () { var before = stockOf_(productId); [1, -1, 1, -1, 1].forEach(function (delta) { adjustStock(productId, delta, false); }); assert_(stockOf_(productId) === before + 1, 'Saldo incorreto.'); var noop = adjustStock(productId, 0, false); assert_(noop.estoque_atual === before + 1 && noop.lista_delta.action === 'NONE', 'Delta zero alterou estado.'); });
+  test('13. zerar', function () { var result = adjustStock(productId, 0, true); assert_(result.estoque_atual === 0 && stockOf_(productId) === 0, 'Não zerou.'); });
+  test('14. lista automática entrada', function () { var pending = pendingOf_(productId); assert_(pending && upper_(pending.origem) === LIST_ORIGIN.LOW_STOCK && integer_(pending.quantidade) === 4, 'Item automático ausente ou quantidade errada.'); });
+  test('15. lista automática saída', function () { var result = adjustStock(productId, 5, false); assert_(result.saiu_lista && result.lista_delta.action === 'REMOVED' && !pendingOf_(productId), 'Item não saiu da lista.'); });
+  test('15b. item manual não sai quando estoque sobe', function () { saveListItem({produto_id: manualProductId, quantidade: 2}); adjustStock(manualProductId, 3, false); var pending = pendingOf_(manualProductId); assert_(pending && upper_(pending.origem) === LIST_ORIGIN.MANUAL, 'Item manual foi removido.'); });
+  test('16. erro backend não altera dados', function () { var before = stockOf_(productId), movements = countOf_(TABLES.MOVEMENTS), failed = false; try { adjustStock('PRD_INEXISTENTE', 1, false); } catch (error) { failed = true; } assert_(failed && stockOf_(productId) === before && countOf_(TABLES.MOVEMENTS) === movements, 'Erro alterou dados.'); var archivedFailed = false; setProductArchived(manualProductId, true); try { adjustStock(manualProductId, 1, false); } catch (error) { archivedFailed = true; } setProductArchived(manualProductId, false); assert_(archivedFailed, 'Produto arquivado foi alterado.'); });
+  test('17. concorrência serializada (lock) sem perda', function () { var before = stockOf_(productId); for (var index = 0; index < 4; index++) adjustStock(productId, index % 2 ? -1 : 2, false); assert_(stockOf_(productId) === before + 2, 'Alteração perdida.'); });
+  test('18. healthCheck', function () { var health = healthCheck(); assert_(health.ok, health.problemas.join('; ')); assert_(health.contagens.orfaos === 0, 'Órfãos encontrados.'); });
+  test('19. reset predefinições', function () {
+    var products = countOf_(TABLES.PRODUCTS), markets = countOf_(TABLES.MARKETS), movements = countOf_(TABLES.MOVEMENTS), stock = stockOf_(productId);
+    saveSettings({ORCAMENTO_MENSAL: 999, LISTA_AUTOMATICA: false, PREVISAO_ATIVA: true, MERCADO_PADRAO: marketId});
+    var result = resetPreferencesToDefaults(), defaults = getDefaultConfig_();
+    assert_(result.success && number_(result.config.ORCAMENTO_MENSAL) === defaults.ORCAMENTO_MENSAL && result.config.LISTA_AUTOMATICA === true && result.config.PREVISAO_ATIVA === false && result.config.MERCADO_PADRAO === '', 'Defaults não restaurados.');
+    assert_(countOf_(TABLES.PRODUCTS) === products && countOf_(TABLES.MARKETS) === markets && countOf_(TABLES.MOVEMENTS) === movements && stockOf_(productId) === stock, 'Dados foram alterados.');
+    assert_(result.config.APP_VERSION === APP.VERSION && String(result.config.SCHEMA_VERSION) === APP.SCHEMA_VERSION, 'Versões alteradas.');
+  });
+  test('22. cancelar compra persistida', function () {
+    var stock = stockOf_(productId), list = countOf_(TABLES.LIST), purchases = countOf_(TABLES.PURCHASES), movements = countOf_(TABLES.MOVEMENTS);
+    var session = startPurchaseSession({mercado_id: marketId, orcamento: 300}).session, result = cancelPurchaseSession(session.sessao_compra_id);
+    assert_(result.success && result.status === SESSION_STATUS.CANCELLED && result.data_fim, 'Sessão não cancelada.');
+    var saved = findRecord_(TABLES.SESSIONS, 'sessao_compra_id', session.sessao_compra_id);
+    assert_(upper_(saved.status) === SESSION_STATUS.CANCELLED && safeDate_(saved.data_fim), 'Status/data_fim não gravados.');
+    assert_(stockOf_(productId) === stock && countOf_(TABLES.LIST) === list && countOf_(TABLES.PURCHASES) === purchases && countOf_(TABLES.MOVEMENTS) === movements, 'Cancelamento alterou estoque/lista/compras/movimentações.');
+    var again = cancelPurchaseSession(session.sessao_compra_id); assert_(again.success && again.already_cancelled, 'Clique duplo não é idempotente.');
+  });
+  test('22b. sessão finalizada não é cancelada e não trava', function () { var open = startPurchaseSession({mercado_id: marketId, orcamento: 50}).session; updateRecord_(TABLES.SESSIONS, 'sessao_compra_id', open.sessao_compra_id, {status: SESSION_STATUS.FINISHED}); var result = cancelPurchaseSession(open.sessao_compra_id); assert_(result.success === false && result.code === 'NOT_OPEN' && upper_(findRecord_(TABLES.SESSIONS, 'sessao_compra_id', open.sessao_compra_id).status) === SESSION_STATUS.FINISHED, 'Sessão finalizada alterada ou erro não estruturado.'); });
+  test('23. cancelar sem sessão persistida', function () { var sessions = countOf_(TABLES.SESSIONS), result = cancelPurchaseSession('SES_LOCAL_INEXISTENTE'); assert_(result.success === false && result.code === 'NOT_FOUND' && countOf_(TABLES.SESSIONS) === sessions, 'Cancelamento local deveria ser no-op estruturado.'); });
+  test('finalizar compra devolve delta sem getAppData', function () {
+    adjustStock(productId, 0, true);
+    var pending = pendingOf_(productId), session = startPurchaseSession({mercado_id: marketId, orcamento: 100}).session;
+    var result = finalizePurchase({sessao_compra_id: session.sessao_compra_id, items: [{lista_id: pending.lista_id, produto_id: productId, quantidade: 4, preco_unitario: 2.5}]});
+    assert_(result.valor_total === 10 && result.delta && result.delta.products[0].estoque_atual === 4 && !result.appData, 'Finalização incorreta.');
+    assert_(!pendingOf_(productId), 'Item comprado continua pendente.');
+  });
+  var categoriesBefore = JSON.stringify(readTable_(TABLES.CATEGORIES, {skipIncomplete: true}).map(publicObject_).map(function (c) { delete c.undefined; return c; }));
+  saveImportDraft({tipo: 'OCR', origem: 'teste', itens_detectados: 1, texto_raw: 'CAFE 10,00'});
+  saveProductBarcode(productId, '7891000100103', 'EAN_13');
+  startPurchaseSession({mercado_id: marketId, orcamento: 10});
+  test('20. reset total', function () {
+    var invalid = false; try { resetAllDataPreserveCategories({confirmationText: 'redefinir'}); } catch (error) { invalid = true; }
+    assert_(invalid, 'Confirmação inválida aceita.');
+    var result = resetAllDataPreserveCategories({confirmationText: 'REDEFINIR'}), counts = result.health.contagens;
+    assert_(result.success && result.health.ok, (result.health.problemas || []).join('; '));
+    assert_(counts.categorias > 0 && !counts.produtos && !counts.mercados && !counts.compras && !counts.sessoes && !counts.movimentacoes && !counts.aliases && !counts.importacoes && !counts.lista && !counts.barcodes && !counts.orfaos, 'Contagens pós-reset incorretas: ' + JSON.stringify(counts));
+    invalidateReferenceCache_(); var config = configMap_(), defaults = getDefaultConfig_();
+    assert_(Object.keys(defaults).every(function (key) { return String(serializeValue_(config[key])) === String(defaults[key]); }), 'CONFIG não voltou ao default.');
+    assert_(String(config.APP_VERSION) === APP.VERSION && String(config.SCHEMA_VERSION) === APP.SCHEMA_VERSION, 'Versões não preservadas.');
+    assert_(!cachedReferenceTable_(TABLES.MARKETS).length, 'Cache de mercados não invalidado.');
+    var again = resetAllDataPreserveCategories({confirmationText: 'REDEFINIR'}); assert_(again.success && again.health.ok, 'Segundo reset falhou.');
+  });
+  test('21. preservar categorias', function () { var after = JSON.stringify(readTable_(TABLES.CATEGORIES, {skipIncomplete: true}).map(publicObject_).map(function (c) { delete c.undefined; return c; })); assert_(after === categoriesBefore, 'Categorias divergentes após reset.'); ensureAppReady_(); assert_(countOf_(TABLES.CATEGORIES) === JSON.parse(categoriesBefore).length, 'Bootstrap alterou categorias.'); });
+}
+
+/** PARTE A/B/V: checkboxes legados em ~1000 linhas NÃO podem virar "registro sem ID". */
+function residueSuite_(test) {
+  function injectLegacyCheckboxes() {
+    [[TABLES.PRODUCTS, ['favorito','ativo','lista_auto','recorrente']], [TABLES.CATEGORIES, ['ativo']], [TABLES.MARKETS, ['ativo','favorito']]].forEach(function (entry) {
+      var sh = sheet_(entry[0]), headers = tableHeaders_(entry[0]), rows = sh.getMaxRows() - 1;
+      entry[1].forEach(function (header) { sh.getRange(2, headers.indexOf(header) + 1, rows, 1).insertCheckboxes(); });
+    });
+    SpreadsheetApp.flush(); resetRepositoryMemo_();
+  }
+  var productId = '';
+  test('A1. linha vazia com FALSE não é registro', function () {
+    productId = saveProduct({produto: 'Café', categoria_id: 'CAT005', estoque_atual: 1, estoque_minimo: 0, estoque_ideal: 2}).product.produto_id;
+    injectLegacyCheckboxes();
+    assert_(sheet_(TABLES.PRODUCTS).getLastRow() > 100, 'Simulação de resíduo não reproduziu getLastRow inflado.');
+    var health = healthCheck();
+    assert_(!health.problemas.some(function (p) { return /sem produto_id|sem categoria_id|sem mercado_id/.test(p); }), 'Linhas vazias viraram registros: ' + health.problemas.slice(0, 3).join('; '));
+    assert_(health.contagens.produtos === 1 && health.avisos.length > 0, 'Contagem/aviso incorretos.');
+  });
+  test('A2. append após resíduo usa a última linha REAL', function () { var saved = saveProduct({produto: 'Arroz', categoria_id: 'CAT005', estoque_atual: 1, estoque_minimo: 0, estoque_ideal: 2}).product; var row = findRecord_(TABLES.PRODUCTS, 'produto_id', saved.produto_id)._row; assert_(row === 3, 'Produto gravado na linha ' + row + ' em vez de 3.'); });
+  test('A3. linha parcial sem ID é reportada', function () {
+    var sh = sheet_(TABLES.PRODUCTS), headers = tableHeaders_(TABLES.PRODUCTS), row = rowFromObject_(headers, {produto: 'Feijão', categoria_id: 'CAT005'});
+    sh.getRange(4, 1, 1, headers.length).setValues([row]); resetRepositoryMemo_();
+    var health = healthCheck(); assert_(health.problemas.some(function (p) { return /linha 4 preenchida sem produto_id/.test(p); }), 'Linha parcial não reportada.');
+    sh.getRange(4, 1, 1, headers.length).clearContent(); resetRepositoryMemo_();
+  });
+  test('B. reset total com resíduo preserva só categorias reais', function () {
+    injectLegacyCheckboxes();
+    var before = countOf_(TABLES.CATEGORIES), result = resetAllDataPreserveCategories({confirmationText: 'REDEFINIR'});
+    assert_(result.success && result.health.ok && result.health.contagens.categorias === before && !result.health.contagens.produtos, 'Reset falhou: ' + (result.health.problemas || []).join('; '));
+    assert_(sheet_(TABLES.CATEGORIES).getLastRow() === before + 1, 'Resíduo de checkbox permaneceu em CATEGORIAS (lastRow ' + sheet_(TABLES.CATEGORIES).getLastRow() + ').');
+  });
+  test('V. migração limpa resíduos, é idempotente e não semeia', function () {
+    saveProduct({produto: 'Leite', categoria_id: 'CAT003', estoque_atual: 2, estoque_minimo: 1, estoque_ideal: 3, barcode: '7891000100103', barcode_type: 'EAN_13'});
+    injectLegacyCheckboxes();
+    var first = migrateToLatestVersion(), second = migrateToLatestVersion();
+    assert_(first.ok && second.ok, (first.problemas || []).concat(second.problemas || []).join('; '));
+    assert_(sheet_(TABLES.PRODUCTS).getLastRow() === 2 && !first.avisos.length && !second.migracao.residuos.length, 'Resíduos não removidos ou migração não idempotente.');
+    assert_(countOf_(TABLES.PRODUCTS) === 1 && countOf_(TABLES.BARCODES) === 1, 'Migração alterou dados.');
+  });
+}
+
+function importSuite_(test) {
+  var cafe = saveProduct({produto: 'Café', categoria_id: 'CAT005', estoque_atual: 1, estoque_minimo: 1, estoque_ideal: 3, barcode: '7891000053508', barcode_type: 'EAN_13'}).product;
+  var leite = saveProduct({produto: 'Leite', categoria_id: 'CAT003', estoque_atual: 0, estoque_minimo: 1, estoque_ideal: 6}).product;
+  test('X1. EAN-13 conhecido', function () { var found = findProductByBarcode('7891000053508'); assert_(found && found.produto_id === cafe.produto_id, 'Produto não encontrado pelo código.'); });
+  test('X2. EAN-8 válido associado', function () { var saved = saveProductBarcode(leite.produto_id, '96385074', 'EAN_8'); assert_(saved.barcode === '96385074' && findProductByBarcode('96385074').produto_id === leite.produto_id, 'EAN-8 não associado.'); });
+  test('X3. código desconhecido', function () { assert_(findProductByBarcode('7890000000000') === null, 'Código desconhecido retornou produto.'); });
+  test('X4. dígito verificador inválido é rejeitado', function () { var failed = false; try { saveProductBarcode(leite.produto_id, '7891000053509', 'EAN_13'); } catch (error) { failed = true; } assert_(failed, 'EAN inválido aceito.'); });
+  test('X5. barcode ativo é único', function () { var failed = false; try { saveProductBarcode(leite.produto_id, '7891000053508', 'EAN_13'); } catch (error) { failed = /já está vinculado/.test(error.message); } assert_(failed, 'Código duplicado aceito.'); });
+  test('X6. rascunho de importação não altera estoque', function () { var before = stockOf_(cafe.produto_id); saveImportDraft({tipo: 'OCR', texto_raw: 'CAFE PILAO 500G 1 X 18,90 18,90', itens_detectados: 1}); assert_(stockOf_(cafe.produto_id) === before, 'Rascunho alterou estoque.'); });
+  test('X7. confirmação em batch + alias aprendido', function () {
+    var draft = saveImportDraft({tipo: 'OCR', texto_raw: 'CAFE PILAO TRAD 500G 2 X 18,90 37,80', itens_detectados: 2});
+    var result = confirmImportedPurchase({importacao_id: draft.importacao_id, tipo: 'OCR', estabelecimento: 'Mercado X', data: '2026-09-20', total: 42.29, items: [
+      {description: 'CAFE PILAO TRAD 500G', produto_id: cafe.produto_id, quantity: 2, unit_price: 18.9, total_price: 37.8, remember_alias: true},
+      {description: 'LEITE INTEGRAL 1L', produto_id: leite.produto_id, quantity: 1, unit_price: 4.49, total_price: 4.49, remember_alias: true},
+      {description: 'SACOLA', ignorar: true, quantity: 1, total_price: 0.1}
+    ]});
+    assert_(result.total_itens === 2 && result.aliases_salvos === 2 && stockOf_(cafe.produto_id) === 3 && stockOf_(leite.produto_id) === 1, 'Confirmação incorreta.');
+    assert_(result.delta.products.length === 2 && !result.appData, 'Resposta não é delta.');
+    var imported = findRecord_(TABLES.IMPORTS, 'importacao_id', draft.importacao_id); assert_(upper_(imported.status) === 'IMPORTADO' && imported.sessao_compra_id === result.sessao_compra_id, 'Importação não finalizada.');
+    var alias = readTable_(TABLES.ALIASES).filter(function (a) { return a.texto_normalizado === normalizeProductText_('CAFE PILAO TRAD 500G'); })[0]; assert_(alias && alias.produto_id === cafe.produto_id, 'Alias não salvo.');
+  });
+  test('X8. importação confirmada não pode ser reconfirmada', function () { var draft = saveImportDraft({tipo: 'OCR', itens_detectados: 1}); cancelImport(draft.importacao_id); var failed = false; try { confirmImportedPurchase({importacao_id: draft.importacao_id, tipo: 'OCR', items: [{description: 'x', produto_id: cafe.produto_id, quantity: 1, unit_price: 1}]}); } catch (error) { failed = true; } assert_(failed, 'Importação cancelada foi confirmada.'); });
+  test('X9. item sem associação bloqueia confirmação', function () { var failed = false; try { confirmImportedPurchase({tipo: 'MANUAL', items: [{description: 'desconhecido', quantity: 1, unit_price: 1}]}); } catch (error) { failed = /Associe um produto/.test(error.message); } assert_(failed, 'Item sem produto importado.'); });
+  test('N1. QR NFC-e (URL + chave)', function () { var info = parseNfceQr('https://www.sefaz.rs.gov.br/NFCE/NFCE-COM.aspx?p=43240912345678000190650010000123451123456789|2|1|1|ABCDEF'); assert_(info.is_nfce && info.chave.length === 44 && info.uf === 'RS' && info.modelo === '65' && info.cnpj === '12345678000190', 'QR NFC-e não interpretado.'); });
+  test('N2. QR comum não é NFC-e', function () { var info = parseNfceQr('https://example.com/promo'); assert_(!info.is_nfce, 'QR comum classificado como NFC-e.'); });
+  test('N3. URL não permitida não é consultada', function () { assert_(fetchNfcePublic('https://example.com/?p=43240912345678000190650010000123451123456789').status === 'NOT_ALLOWED' && fetchNfcePublic('http://www.sefaz.rs.gov.br/x').status === 'NOT_ALLOWED', 'URL fora de https://*.gov.br foi aceita.'); });
+  test('N4. página pública estruturada', function () {
+    var html = '<div id="u20" class="txtTopo">SUPERMERCADO EXEMPLO LTDA</div><div class="text">CNPJ: 12.345.678/0001-90</div><table id="tabResult"><tr id="Item + 1"><td><span class="txtTit">CAF&Eacute; PIL&Atilde;O 500G</span><span class="RCod">(C&oacute;digo: 7891000053508 )</span><span class="Rqtd"><strong>Qtde.:</strong>2</span><span class="RUN"><strong>UN: </strong>UN</span><span class="RvlUnit"><strong>Vl. Unit.:</strong>&nbsp;18,90</span></td><td><span class="valor">37,80</span></td></tr></table><span class="totalNumb txtMax">37,80</span><li><strong>Emiss&atilde;o: </strong>20/09/2026 10:15:00</li>';
+    var parsed = parseNfceHtml_(html);
+    assert_(parsed.items.length === 1 && parsed.items[0].description === 'CAFÉ PILÃO 500G' && parsed.items[0].quantity === 2 && parsed.items[0].unit_price === 18.9 && parsed.items[0].barcode === '7891000053508', 'Item não interpretado: ' + JSON.stringify(parsed.items));
+    assert_(parsed.establishment === 'SUPERMERCADO EXEMPLO LTDA' && parsed.cnpj === '12345678000190' && parsed.date === '2026-09-20' && parsed.total === 37.8, 'Cabeçalho não interpretado: ' + JSON.stringify(parsed));
+  });
 }

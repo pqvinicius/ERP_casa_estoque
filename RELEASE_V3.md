@@ -1,3 +1,5 @@
+> **Documento histórico (v3.0), superado por `RELATORIO_V3.2.md`.**
+
 # Relatório da evolução v3
 
 ## Causas raiz corrigidas

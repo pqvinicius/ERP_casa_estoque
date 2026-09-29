@@ -1,0 +1,83 @@
+<script>
+/**
+ * Optimistic UI + coalescing do estoque.
+ * - Cada clique atualiza a tela imediatamente (sem esperar o servidor).
+ * - Cliques no mesmo produto são acumulados por DEBOUNCE_MS; somente o delta líquido é enviado (+++++ → adjustStock(id,+5)).
+ * - Enquanto uma requisição está em voo, novos cliques continuam sendo aceitos e formam o próximo lote.
+ * - Falha: reverte para o último valor confirmado pelo servidor e reconcilia com getStockSnapshot().
+ */
+const StockSync={
+  DEBOUNCE_MS:400,
+  queues:{},
+  queue(id){const product=productById(id);return this.queues[id]||(this.queues[id]={confirmed:number(product?.estoque_atual),pending:0,inFlight:false,timer:null,zero:false});},
+  click(id,delta){
+    const product=productById(id);if(!product)return;
+    const queue=this.queue(id),before=number(product.estoque_atual),after=Math.max(0,before+delta),effective=after-before;
+    if(!effective)return;
+    product.estoque_atual=after;product.stock_status=stockStatus(product);queue.pending+=effective;
+    this.paint(id);
+    clearTimeout(queue.timer);queue.timer=setTimeout(()=>this.flush(id),this.DEBOUNCE_MS);
+  },
+  zero(id){
+    const product=productById(id);if(!product)return;const queue=this.queue(id);
+    clearTimeout(queue.timer);queue.pending=0;queue.zero=true;product.estoque_atual=0;product.stock_status=stockStatus(product);this.paint(id);
+    this.flush(id);
+  },
+  flushAll(){Object.keys(this.queues).forEach(id=>{clearTimeout(this.queues[id].timer);this.flush(id);});},
+  async flush(id){
+    const queue=this.queues[id],product=productById(id);if(!queue||!product||queue.inFlight)return;
+    const setToZero=queue.zero,delta=queue.pending;if(!setToZero&&!delta){this.paint(id);return;}
+    queue.pending=0;queue.zero=false;queue.inFlight=true;this.paint(id);
+    const started=performance.now();
+    try{
+      const result=await server('adjustStock',id,setToZero?0:delta,setToZero,opts({timeout:30000}));
+      queue.confirmed=number(result.estoque_atual);
+      product.estoque_atual=Math.max(0,queue.confirmed+queue.pending);product.stock_status=stockStatus(product);
+      Store.applyListDelta(result.lista_delta);
+      Perf.record('adjustStock',performance.now()-started,result.perf);
+      if(setToZero)toast('Estoque zerado');
+    }catch(error){
+      queue.pending=0;product.estoque_atual=queue.confirmed;product.stock_status=stockStatus(product);
+      toast(`Estoque restaurado para ${queue.confirmed}: ${error.message}`,'error');
+      this.reconcile(id);
+    }finally{
+      queue.inFlight=false;this.paint(id);Store.refreshViews('home','list');
+      if(queue.pending||queue.zero){clearTimeout(queue.timer);queue.timer=setTimeout(()=>this.flush(id),60);}
+    }
+  },
+  /** Após falha/timeout o servidor pode ter aplicado a alteração: lê o valor confirmado. */
+  async reconcile(id){
+    try{
+      const snapshot=await server('getStockSnapshot',id,opts({timeout:20000})),queue=this.queue(id),product=productById(id);
+      if(!product||queue.inFlight||queue.pending)return;
+      queue.confirmed=number(snapshot.estoque_atual);product.estoque_atual=queue.confirmed;product.stock_status=snapshot.stock_status;
+      const existing=State.data.list.find(item=>String(item.produto_id)===String(id));
+      if(snapshot.list_item)Store.upsertListItem(snapshot.list_item);else if(existing&&existing.origem==='ESTOQUE_BAIXO')Store.removeListIds([existing.lista_id]);
+      this.paint(id);Store.refreshViews('home','list');
+    }catch(error){console.warn('Reconciliação do estoque falhou',error);}
+  },
+  /** Atualiza somente os nós do produto (card do estoque, favorito, diálogo de barcode). */
+  paint(id){
+    const product=productById(id);if(!product)return;const queue=this.queues[id],syncing=Boolean(queue&&(queue.inFlight||queue.pending||queue.zero));
+    $$(`[data-product-card="${CSS.escape(String(id))}"]`).forEach(card=>{
+      const value=$('[data-stock-value]',card);if(value)value.textContent=product.estoque_atual;
+      const dot=$('.status-dot',card);if(dot)dot.className=`status-dot ${product.stock_status}`;
+      const label=$('[data-stock-label]',card);if(label)label.textContent={low:'Estoque baixo',warning:'Próximo do mínimo',healthy:'Estoque saudável'}[product.stock_status];
+      card.classList.toggle('syncing',syncing);
+    });
+    $$(`[data-scan-stock-value="${CSS.escape(String(id))}"]`).forEach(node=>node.textContent=product.estoque_atual);
+    const favorite=State.data.favorites.find(item=>String(item.produto_id)===String(id));if(favorite)favorite.estoque_atual=product.estoque_atual;
+  },
+  hasPending(){return Object.values(this.queues).some(queue=>queue.pending||queue.inFlight||queue.zero);}
+};
+
+/** Métricas de latência percebida no cliente (Configurações > Diagnóstico). */
+const Perf={
+  samples:{},
+  record(op,clientMs,serverPerf){const list=this.samples[op]||(this.samples[op]=[]);list.push({client:Math.round(clientMs),server:serverPerf?.total_ms??null,steps:serverPerf?.steps||null});if(list.length>40)list.shift();},
+  summary(op){const values=(this.samples[op]||[]).map(item=>item.client).sort((a,b)=>a-b);const pick=p=>values.length?values[Math.min(values.length-1,Math.floor((values.length-1)*p))]:0;return{amostras:values.length,p50_ms:pick(.5),p95_ms:pick(.95),ultimo:(this.samples[op]||[]).slice(-1)[0]||null};}
+};
+
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')StockSync.flushAll();});
+window.addEventListener('beforeunload',event=>{if(StockSync.hasPending()){StockSync.flushAll();event.preventDefault();event.returnValue='';}});
+</script>
