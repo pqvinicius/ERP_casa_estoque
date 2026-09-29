@@ -87,5 +87,7 @@ function renderProductBarcodes(productId){
 }
 /** Opções de unidade compatíveis com a unidade de comparação do produto (kg→kg/g, L→L/ml, un). */
 function packageUnitOptionsHtml(baseUnit,selected){const options={kg:[['kg','kg'],['g','g']],L:[['L','L'],['ml','ml']],un:[['un','unidades']]}[baseUnit]||[];return options.map(([value,label])=>`<option value="${value}" ${value===selected?'selected':''}>${label}</option>`).join('');}
+/** Asterisco vermelho em todo campo obrigatório (atributo required), sem marcar os opcionais. */
+function markRequiredFields(root=document){$$('.field',root).forEach(field=>field.classList.toggle('required',Boolean($('input[required],select[required],textarea[required]',field))));}
 function renderBadge(){const badge=$('#listBadge'),count=State.data.list.length;badge.textContent=count>99?'99+':count;badge.classList.toggle('hidden',!count);}
 </script>

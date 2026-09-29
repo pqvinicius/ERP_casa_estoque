@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 3.2.3 | 7 | 2026-09-29 | Não | Sim | Cadastro: obrigatórios marcados e autocomplete anti-duplicação |
 | 3.2.2 | 7 | 2026-09-29 | `migrateToLatestVersion()` (recomendado) | Sim | Preço por kg / L / unidade |
 | 3.2.1 | 6 | 2026-09-29 | Não (bootstrap automático) | Sim | Hotfix: boot resiliente a parcial ausente |
 | 3.2.0 | 6 | 2026-09-29 | `migrateToLatestVersion()` | Sim | [PR #1](https://github.com/pqvinicius/ERP_casa_estoque/pull/1) · `RELATORIO_V3.2.md` |
@@ -14,6 +15,18 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [3.2.3] — 2026-09-29 · schema 7
+
+### Adicionado
+- Cadastro de produto: **asterisco vermelho** somente nos campos obrigatórios (Produto, Categoria, Atual, Mínimo, Ideal) e legenda "* obrigatório". A marcação é automática a partir do atributo `required`, então vale para todos os formulários. "Embalagem padrão" só fica obrigatória quando uma unidade de comparação é escolhida.
+- **Autocomplete no nome do produto**: a partir de 2 letras lista até 6 produtos já cadastrados (começa com, contém ou similar ≥ 0,72, ignorando acentos e tamanho da embalagem). Tocar na sugestão abre o produto existente para edição. Nome idêntico a um produto ativo bloqueia o botão Salvar com aviso. Teclado: ↑/↓/Enter/Esc.
+
+### Implantação
+- Atualizar `Config.gs`, `App.html`, `Styles.html`, `Scripts_Render`, `Scripts_Actions`, `Scripts_Init`. Sem migração. Nova versão da implantação.
+
+### Limitação
+- O autocomplete considera produtos ativos; um produto arquivado com o mesmo nome continua sendo tratado pelo backend (restaurar em Configurações › Ver itens arquivados).
 
 ## [3.2.2] — 2026-09-29 · schema 7
 

@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 3.2.2` · `SCHEMA_VERSION 7`.
+- **Versão:** `APP_VERSION 3.2.3` · `SCHEMA_VERSION 7`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
