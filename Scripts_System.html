@@ -1,0 +1,52 @@
+<script>
+let systemResetPending=false;
+
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-action]');if(!button)return;
+  try{
+    if(button.dataset.action==='reset-preferences')await resetPreferences(button);
+    if(button.dataset.action==='open-full-reset')openFullResetDialog();
+    if(button.dataset.action==='confirm-full-reset'){closeDialog('resetAllDialog');showFormError('resetBackupError','');openDialog('resetBackupDialog');}
+    if(button.dataset.action==='execute-full-reset')await executeFullReset(button,button.dataset.backup==='true');
+  }catch(error){console.error(error);}
+});
+
+$('#resetConfirmationInput').addEventListener('input',event=>{$('#confirmFullResetButton').disabled=event.target.value!=='REDEFINIR';});
+
+async function resetPreferences(button){
+  if(systemResetPending)return;systemResetPending=true;
+  try{
+    const ok=await confirmAction('Restaurar as configurações padrão?','Seus produtos, mercados, compras e histórico serão preservados.');if(!ok)return;
+    setButtonLoading(button,true);const result=await server('resetPreferencesToDefaults');State.data.config={...result.config};
+    const budget=number(result.config.ORCAMENTO_MENSAL);State.data.summary.orcamento_mensal=budget;State.data.summary.saldo_orcamento=budget-number(State.data.summary.gasto_mes);State.data.summary.orcamento_percentual=budget?number(State.data.summary.gasto_mes)/budget*100:0;
+    renderHome();renderMarket();renderSettings();toast('Configurações restauradas');
+  }catch(error){toast(error.message,'error');}
+  finally{setButtonLoading(button,false);systemResetPending=false;}
+}
+
+function openFullResetDialog(){if(systemResetPending)return;$('#resetConfirmationInput').value='';$('#confirmFullResetButton').disabled=true;closeDialog('settingsDialog');openDialog('resetAllDialog');}
+
+async function executeFullReset(button,withBackup){
+  if(systemResetPending)return;systemResetPending=true;showFormError('resetBackupError','');setButtonLoading(button,true);
+  try{
+    if(withBackup){const backup=await server('createBackup');toast(`Backup criado: ${backup.name}`);}
+    const result=await server('resetAllDataPreserveCategories',{confirmationText:'REDEFINIR'});
+    await clearClientPersistence();applyFullResetResult(result);closeDialog('resetBackupDialog');toast('Todos os dados foram redefinidos');
+  }catch(error){showFormError('resetBackupError',error.message);toast(error.message,'error');}
+  finally{setButtonLoading(button,false);systemResetPending=false;}
+}
+
+async function clearClientPersistence(){
+  if(typeof cancelOcr==='function')try{await cancelOcr();}catch(error){}if(typeof stopScanner==='function')stopScanner();
+  try{localStorage.clear();}catch(error){}try{sessionStorage.clear();}catch(error){}
+  if(window.caches)try{const keys=await caches.keys();await Promise.all(keys.map(key=>caches.delete(key)));}catch(error){}
+  if(window.indexedDB?.databases)try{const databases=await indexedDB.databases();await Promise.all(databases.filter(item=>item.name).map(item=>new Promise(resolve=>{const request=indexedDB.deleteDatabase(item.name);request.onsuccess=request.onerror=request.onblocked=()=>resolve();})));}catch(error){}
+}
+
+function applyFullResetResult(result){
+  const budget=number(result.config.ORCAMENTO_MENSAL);State.data={version:result.appVersion,generated_at:new Date().toISOString(),products:[],categories:result.categories||[],list:[],markets:[],sessions:[],open_session:null,config:result.config,summary:{produtos_ativos:0,categorias_ativas:(result.categories||[]).filter(item=>bool(item.ativo)).length,estoques_baixos:0,itens_lista:0,gasto_mes:0,orcamento_mensal:budget,orcamento_percentual:0,saldo_orcamento:budget,estimativa_lista:0,ticket_medio:0},favorites:[],alerts:[],analytics:{monthly:[],by_category:[],by_market:[]}};
+  State.view='home';State.category='ALL';State.historyTab='purchases';State.market={items:{}};State.stockSync={};State.importDraft=null;State.pendingOcrItem=null;State.pendingBarcodeImportId=null;State.pendingBarcode=null;State.scannerMode=null;Ocr.references=null;
+  if($('#stockSearch'))$('#stockSearch').value='';if($('#filterLow'))$('#filterLow').checked=false;if($('#filterFavorites'))$('#filterFavorites').checked=false;if($('#stockSort'))$('#stockSort').value='category';
+  renderAll();navigate('home');
+}
+</script>

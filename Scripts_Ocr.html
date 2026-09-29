@@ -1,0 +1,104 @@
+<script>
+const Ocr={worker:null,cancelled:false,references:null,runId:0};
+
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-action]');if(!button)return;
+  try{
+    if(button.dataset.action==='open-ocr'){closeDialog('cameraMenuDialog');$('#ocrImageInput').click();}
+    if(button.dataset.action==='open-ocr-gallery'){closeDialog('cameraMenuDialog');$('#ocrGalleryInput').click();}
+    if(button.dataset.action==='cancel-ocr')await cancelOcr();
+    if(button.dataset.action==='cancel-import')await cancelCurrentImport();
+    if(button.dataset.action==='confirm-import')await confirmOcrImport();
+    if(button.dataset.action==='ocr-new-product')prepareProductFromOcr(number(button.dataset.index));
+  }catch(error){toast(error.message,'error');}
+});
+
+['ocrImageInput','ocrGalleryInput'].forEach(id=>$(`#${id}`).addEventListener('change',async event=>{const file=event.target.files?.[0];event.target.value='';if(file)await startReceiptOcr(file);}));
+$('#ocrProgressDialog').addEventListener('cancel',event=>{event.preventDefault();cancelOcr().catch(error=>console.error(error));});
+$('#ocrReviewDialog').addEventListener('cancel',event=>{event.preventDefault();cancelCurrentImport().catch(error=>toast(error.message,'error'));});
+$('#productDialog').addEventListener('cancel',event=>{if(State.pendingOcrItem==null)return;event.preventDefault();returnToOcrReview();});
+
+async function startReceiptOcr(file){
+  const runId=++Ocr.runId,isCancelled=()=>Ocr.cancelled||runId!==Ocr.runId;Ocr.cancelled=false;openDialog('ocrProgressDialog');updateOcrProgress('Preparando imagem',0);
+  try{
+    const canvas=await preprocessReceiptImage(file);if(isCancelled())return;
+    updateOcrProgress('Carregando OCR',.08);await loadScriptOnce('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js','Tesseract');if(isCancelled())return;
+    if(!Ocr.worker){const worker=await Tesseract.createWorker('por',1,{logger:message=>{if(message.status==='recognizing text'&&!isCancelled())updateOcrProgress('Lendo cupom',.12+number(message.progress)*.78);}});if(isCancelled()){await worker.terminate();return;}Ocr.worker=worker;}
+    if(isCancelled())return;updateOcrProgress('Lendo cupom',.12);
+    const result=await Ocr.worker.recognize(canvas);if(isCancelled())return;
+    updateOcrProgress('Interpretando itens',.94);const parsed=parseBrazilianReceipt(result.data.text);await enrichReceiptMatches(parsed);
+    const draft=await server('saveImportDraft',{tipo:'CUPOM_OCR',origem:file.name,texto_raw:result.data.text,itens_detectados:parsed.items.length});
+    parsed.importacao_id=draft.importacao_id;State.importDraft=parsed;updateOcrProgress('Pronto',1);closeDialog('ocrProgressDialog');renderOcrReview();openDialog('ocrReviewDialog');
+  }catch(error){closeDialog('ocrProgressDialog');if(isCancelled())return;try{await server('saveImportDraft',{tipo:'CUPOM_OCR',origem:file.name,status:'ERRO',erro:error.message,itens_detectados:0});}catch(logError){}toast(`OCR não concluído: ${error.message}`,'error');}
+}
+
+async function preprocessReceiptImage(file){
+  const bitmap=await createImageBitmap(file),max=1800,scale=Math.min(1,max/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement('canvas');canvas.width=Math.round(bitmap.width*scale);canvas.height=Math.round(bitmap.height*scale);const context=canvas.getContext('2d',{willReadFrequently:true});context.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close?.();
+  const image=context.getImageData(0,0,canvas.width,canvas.height),pixels=image.data;let average=0;
+  for(let index=0;index<pixels.length;index+=4)average+=(pixels[index]*.299+pixels[index+1]*.587+pixels[index+2]*.114);average/=pixels.length/4;
+  const threshold=Math.max(125,Math.min(205,average*.88));
+  for(let index=0;index<pixels.length;index+=4){const gray=pixels[index]*.299+pixels[index+1]*.587+pixels[index+2]*.114,contrasted=Math.max(0,Math.min(255,(gray-128)*1.35+128)),value=contrasted>threshold?255:0;pixels[index]=pixels[index+1]=pixels[index+2]=value;}
+  context.putImageData(image,0,0);return canvas;
+}
+
+function parseBrazilianReceipt(text){
+  const lines=String(text||'').split(/\r?\n/).map(line=>line.replace(/\s+/g,' ').trim()).filter(Boolean),joined=lines.join('\n');
+  const cnpj=(joined.match(/\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/)||[])[0]||'';
+  const rawDate=(joined.match(/\b(\d{2})[\/.-](\d{2})[\/.-](\d{2,4})\b/)||[]),date=rawDate.length?`${rawDate[3].length===2?'20'+rawDate[3]:rawDate[3]}-${rawDate[2]}-${rawDate[1]}`:'';
+  let total=0;lines.forEach(line=>{if(/(?:total\s*(?:a\s*pagar|da\s*compra)?|valor\s*total)/i.test(line)){const values=line.match(/\d+[.,]\d{2}/g);if(values?.length)total=parseBrNumber(values[values.length-1]);}});
+  const ignored=/cnpj|cpf|subtotal|total|troco|dinheiro|cart[aã]o|tribut|desconto|operador|caixa|cupom|nota fiscal|chave de acesso/i,items=[];
+  lines.forEach(line=>{
+    if(ignored.test(line))return;let match=line.match(/^(.{3,}?)\s+(\d+(?:[.,]\d{1,3})?)\s*[xX]\s*(?:R\$\s*)?(\d+[.,]\d{2})\s+(?:R\$\s*)?(\d+[.,]\d{2})$/);
+    if(match){items.push({raw_text:line,description:match[1].trim(),quantity:parseBrNumber(match[2]),unit_price:parseBrNumber(match[3]),total_price:parseBrNumber(match[4]),confidence:.92});return;}
+    match=line.match(/^(.{4,}?)\s+(?:R\$\s*)?(\d+[.,]\d{2})$/);
+    if(match&&!/^\d/.test(match[1].trim()))items.push({raw_text:line,description:match[1].trim(),quantity:1,unit_price:parseBrNumber(match[2]),total_price:parseBrNumber(match[2]),confidence:.64});
+  });
+  const establishment=lines.find(line=>line.length>3&&!/cnpj|cpf|documento|nota fiscal/i.test(line))||'';
+  if(!total&&items.length)total=items.reduce((sum,item)=>sum+number(item.total_price),0);
+  return {estabelecimento:establishment,cnpj,data:date,total:Math.round(total*100)/100,items};
+}
+
+function parseBrNumber(value){const text=String(value||'').replace(/R\$/gi,'').replace(/\s/g,'');if(text.includes(','))return number(text.replace(/\./g,'').replace(',','.'));return number(text);}
+
+async function enrichReceiptMatches(receipt){
+  if(!Ocr.references)Ocr.references=await server('getImportReferenceData');
+  receipt.items.forEach(item=>{const match=matchProductLocally(item.description,'',Ocr.references);item.confidence_match=match.confidence;item.suggestion=match.product_id;item.product_id=match.confidence>=.9?match.product_id:'';item.match_reason=match.reason;item.ignorar=false;});
+}
+
+function normalizeProductText(value){return String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\b\d+(?:[.,]\d+)?\s*(?:kg|g|mg|l|ml|un|und|unid|pct|cx)\b/g,' ').replace(/\b(?:trad|tradicional|integral|produto|item)\b/g,' ').replace(/[^a-z0-9\s]/g,' ').replace(/\s+/g,' ').trim();}
+function matchProductLocally(description,barcode,references){
+  if(barcode){const exact=references.products.find(product=>product.barcode===barcode)||references.aliases.find(alias=>alias.barcode===barcode);if(exact)return{product_id:exact.produto_id,confidence:1,reason:'barcode exato'};}
+  const normalized=normalizeProductText(description),alias=references.aliases.find(item=>item.texto_normalizado===normalized);if(alias)return{product_id:alias.produto_id,confidence:1,reason:'alias conhecido'};
+  const exactName=references.products.find(product=>normalizeProductText(product.produto)===normalized);if(exactName)return{product_id:exactName.produto_id,confidence:.98,reason:'nome normalizado'};
+  let best={product_id:'',confidence:0,reason:'sem associação'};references.products.forEach(product=>{const candidate=normalizeProductText(product.produto),confidence=Math.max(tokenSimilarity(normalized,candidate),levenshteinSimilarity(normalized,candidate));if(confidence>best.confidence)best={product_id:product.produto_id,confidence,reason:'similaridade textual'};});return best.confidence>=.7?best:{product_id:'',confidence:best.confidence,reason:'baixa confiança'};
+}
+function tokenSimilarity(a,b){const left=new Set(a.split(' ').filter(Boolean)),right=new Set(b.split(' ').filter(Boolean)),intersection=[...left].filter(token=>right.has(token)).length,union=new Set([...left,...right]).size;return union?intersection/union:0;}
+function levenshteinSimilarity(a,b){if(!a&&!b)return 1;const rows=Array.from({length:a.length+1},()=>Array(b.length+1).fill(0));for(let i=0;i<=a.length;i++)rows[i][0]=i;for(let j=0;j<=b.length;j++)rows[0][j]=j;for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)rows[i][j]=Math.min(rows[i-1][j]+1,rows[i][j-1]+1,rows[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return 1-rows[a.length][b.length]/Math.max(a.length,b.length,1);}
+
+function renderOcrReview(){
+  const draft=State.importDraft;if(!draft)return;$('#ocrReviewTitle').textContent=`${draft.items.length} itens encontrados`;$('#ocrEstablishment').value=draft.estabelecimento||'';$('#ocrDate').value=draft.data||'';$('#ocrTotal').value=number(draft.total).toFixed(2);$('#ocrMarket').innerHTML='<option value="">Não associar</option>'+State.data.markets.map(m=>`<option value="${esc(m.mercado_id)}">${esc(m.mercado)}</option>`).join('');$('#ocrMarket').value=draft.mercado_id||'';
+  $('#ocrReviewItems').innerHTML=draft.items.map((item,index)=>ocrItemHtml(item,index)).join('')||emptyState('find_in_page','Nenhum item reconhecido','Tente outra foto ou faça o lançamento manual.');showFormError('ocrReviewError','');
+}
+function ocrItemHtml(item,index){
+  const options='<option value="">Produto não identificado</option>'+State.data.products.map(product=>`<option value="${esc(product.produto_id)}" ${String(product.produto_id)===String(item.product_id)?'selected':''}>${esc(product.produto)}</option>`).join('');
+  const suggestion=item.suggestion?State.data.products.find(product=>String(product.produto_id)===String(item.suggestion)):null,match=item.product_id?`Associado automaticamente (${Math.round(item.confidence_match*100)}%)`:suggestion?`Sugestão: ${suggestion.produto} (${Math.round(item.confidence_match*100)}%)`:'Produto não identificado';
+  return `<article class="ocr-item" data-ocr-item="${index}"><label class="field"><span>Descrição</span><input data-ocr-field="description" value="${esc(item.description)}"></label><div class="form-grid three"><label class="field"><span>Qtd.</span><input data-ocr-field="quantity" type="number" min="0" step="0.001" value="${number(item.quantity)}"></label><label class="field"><span>Unitário</span><input data-ocr-field="unit_price" type="number" min="0" step="0.01" value="${number(item.unit_price)}"></label><label class="field"><span>Total</span><input data-ocr-field="total_price" type="number" min="0" step="0.01" value="${number(item.total_price)}"></label></div><label class="field"><span>Produto associado</span><select data-ocr-field="product_id">${options}</select></label><div class="ocr-match">${esc(match)}</div><div class="row"><label class="meta"><input data-ocr-field="ignorar" type="checkbox" ${item.ignorar?'checked':''}> Ignorar item</label><button class="text-button" data-action="ocr-new-product" data-index="${index}">Cadastrar novo produto</button></div></article>`;
+}
+
+function collectOcrReview(){
+  const draft=State.importDraft;draft.estabelecimento=$('#ocrEstablishment').value;draft.data=$('#ocrDate').value;draft.total=number($('#ocrTotal').value);draft.mercado_id=$('#ocrMarket').value;
+  $$('[data-ocr-item]').forEach(card=>{const item=draft.items[number(card.dataset.ocrItem)];$$('[data-ocr-field]',card).forEach(field=>{item[field.dataset.ocrField]=field.type==='checkbox'?field.checked:field.type==='number'?number(field.value):field.value;});});return draft;
+}
+
+async function confirmOcrImport(){
+  const draft=collectOcrReview(),button=$('#confirmImportButton');showFormError('ocrReviewError','');setButtonLoading(button,true);
+  try{const result=await server('confirmImport',{importacao_id:draft.importacao_id,estabelecimento:draft.estabelecimento,mercado_id:draft.mercado_id,data:draft.data,total:draft.total,items:draft.items});State.data=await server('getAppData');State.importDraft=null;Ocr.references=null;renderAll();closeDialog('ocrReviewDialog');toast(`${result.total_itens} itens importados`);showPurchaseSummary({mercado:result.mercado,valor_total:result.valor_total,total_itens:result.total_itens,saldo:0,maiores_itens:[],variacoes:[]});}
+  catch(error){showFormError('ocrReviewError',error.message);toast(error.message,'error');}
+  finally{setButtonLoading(button,false);}
+}
+async function cancelCurrentImport(){const id=State.importDraft?.importacao_id;if(id)await server('cancelImport',id);State.importDraft=null;closeDialog('ocrReviewDialog');}
+async function cancelOcr(){Ocr.cancelled=true;Ocr.runId++;closeDialog('ocrProgressDialog');if(Ocr.worker){const worker=Ocr.worker;Ocr.worker=null;await worker.terminate();}}
+function prepareProductFromOcr(index){collectOcrReview();State.pendingOcrItem=index;const item=State.importDraft.items[index];closeDialog('ocrReviewDialog');openProduct();$('#productForm [name=produto]').value=item.description;}
+function returnToOcrReview(){closeDialog('productDialog');State.pendingOcrItem=null;if(State.importDraft){renderOcrReview();openDialog('ocrReviewDialog');}}
+function updateOcrProgress(phase,progress){$('#ocrPhase').textContent=phase;$('#ocrProgressText').textContent=`${Math.round(progress*100)}%`;$('#ocrProgressBar').style.width=`${Math.round(progress*100)}%`;}
+</script>
