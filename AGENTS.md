@@ -22,4 +22,5 @@ Uma alteração só está concluída quando:
 4. `healthCheck()` não introduz novos problemas;
 5. os fluxos afetados funcionam em viewport mobile e desktop;
 6. não há texto com codificação corrompida;
-7. o README é atualizado se a arquitetura ou instalação mudar.
+7. o README é atualizado se a arquitetura ou instalação mudar;
+8. o `CHANGELOG.md` recebe uma entrada da versão (o que mudou, migração e implantação necessárias) e `APP.VERSION`/`APP.SCHEMA_VERSION` são incrementados quando aplicável.
