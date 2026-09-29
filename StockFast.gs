@@ -90,7 +90,7 @@ function stockMutationResponse_(product, stock, listMutation) {
   listMutation = listMutation || {action: 'NONE', item: null};
   var item = listMutation.item ? publicObject_(listMutation.item) : null;
   return {
-    produto_id: String(product.produto_id), estoque_atual: stock, stock_status: stockStatus_(stock, product.estoque_minimo),
+    produto_id: String(product.produto_id), estoque_atual: stock, stock_status: stockStatus_(stock, product.estoque_minimo, product.estoque_ideal),
     lista_delta: {action: listMutation.action, item: item, removed_id: listMutation.removed_id || ''},
     version: isoDateTime_(product.atualizado_em), updated_at: isoDateTime_(now_()),
     entrou_lista: listMutation.action === 'ADDED', saiu_lista: listMutation.action === 'REMOVED', list_item: item
@@ -102,5 +102,5 @@ function stockSnapshot_(productId) {
   productId = assertId_(productId, 'Produto');
   var product = findRecord_(TABLES.PRODUCTS, 'produto_id', productId); assert_(product, 'Produto não encontrado.');
   var pending = readTable_(TABLES.LIST, {skipIncomplete: true}).filter(function (item) { return String(item.produto_id) === productId && upper_(item.status) === LIST_STATUS.PENDING; })[0];
-  return {produto_id: productId, estoque_atual: integer_(product.estoque_atual, 0), stock_status: stockStatus_(product.estoque_atual, product.estoque_minimo), version: isoDateTime_(product.atualizado_em), list_item: pending ? publicObject_(pending) : null};
+  return {produto_id: productId, estoque_atual: integer_(product.estoque_atual, 0), stock_status: stockStatus_(product.estoque_atual, product.estoque_minimo, product.estoque_ideal), version: isoDateTime_(product.atualizado_em), list_item: pending ? publicObject_(pending) : null};
 }

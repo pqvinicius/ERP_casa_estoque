@@ -315,6 +315,24 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert(await page.textContent('#productDialogTitle') === 'Editar produto' && await page.inputValue('#productNameInput') === 'Arroz' && !(await page.isDisabled('#productForm [type=submit]')), 'não abriu o produto existente');
     await page.click('#productDialog [data-close-dialog=productDialog]');
   });
+  await test('T30. aba Sugestões: próximos do mínimo, fora da lista, adicionar com 1 toque', async () => {
+    const id = productId('Detergente');
+    backend.saveProduct(Object.assign(backend.publicObject_(backend.findRecord_('PRODUTOS', 'produto_id', id)), {produto_id: id, estoque_atual: 3, estoque_minimo: 2, estoque_ideal: 6, lista_auto: true}));
+    await page.evaluate(pid => { const p = productById(pid); Object.assign(p, {estoque_atual: 3, estoque_minimo: 2, estoque_ideal: 6}); p.stock_status = stockStatus(p); State.data.list = State.data.list.filter(i => i.produto_id !== pid); }, id);
+    await page.click('[data-nav=list]'); await page.click('[data-list-tab=suggestions]');
+    const card = `#suggestionList [data-product-card="${id}"]`;
+    await page.waitForSelector(card, {timeout: 3000});
+    assert(/Faltam 1 para o mínimo/.test(await page.textContent(card)) && await page.textContent(`${card} [data-action=add-suggestion]`) === 'add_shopping_cart3', 'sugestão/quantidade: ' + await page.textContent(card));
+    assert(await page.evaluate(pid => productById(pid).stock_status, id) === 'warning', 'status deveria ser "próximo do mínimo"');
+    await page.click(`${card} [data-action=add-suggestion]`);
+    await page.waitForFunction(pid => State.data.list.some(i => i.produto_id === pid), id, {timeout: 5000});
+    assert(!(await page.$(card)), 'continua em Sugestões após adicionar');
+    backend.resetRepositoryMemo_(); const item = backend.readTable_('LISTA_COMPRAS').find(i => i.produto_id === id && i.status === 'PENDENTE');
+    assert(item && item.origem === 'MANUAL' && Number(item.quantidade) === 3, 'item no backend: ' + JSON.stringify(item && {origem: item.origem, q: item.quantidade}));
+    await page.click('[data-list-tab=list]');
+    assert(/estoque 3 \/ mín\. 2/.test(await page.textContent('#shoppingList')), 'lista sem estoque/mínimo');
+    await noAppDataSinceBoot(page);
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);

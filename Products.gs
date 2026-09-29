@@ -78,7 +78,7 @@ function decorateProduct_(product, categories) {
   copy.estoque_atual = integer_(product.estoque_atual); copy.estoque_minimo = integer_(product.estoque_minimo); copy.estoque_ideal = integer_(product.estoque_ideal);
   copy.ultimo_preco = number_(product.ultimo_preco); copy.preco_medio = number_(product.preco_medio);
   copy.favorito = truthy_(product.favorito); copy.lista_auto = truthy_(product.lista_auto); copy.recorrente = truthy_(product.recorrente); copy.ativo = truthy_(product.ativo);
-  copy.stock_status = stockStatus_(copy.estoque_atual, copy.estoque_minimo);
+  copy.stock_status = stockStatus_(copy.estoque_atual, copy.estoque_minimo, copy.estoque_ideal);
   copy.unidade_comparacao = text_(product.unidade_comparacao); copy.conteudo_padrao = number_(product.conteudo_padrao, 0) || '';
   copy.ultimo_preco_unidade = number_(product.ultimo_preco_unidade, 0) || '';
   return copy;

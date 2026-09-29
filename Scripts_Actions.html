@@ -29,6 +29,7 @@ document.addEventListener('click',async event=>{
   }
   const nav=event.target.closest('[data-nav]');if(nav){navigate(nav.dataset.nav);return;}
   const category=event.target.closest('[data-category]');if(category){State.category=category.dataset.category;renderStock();return;}
+  const listTab=event.target.closest('[data-list-tab]');if(listTab){State.listTab=listTab.dataset.listTab;renderShoppingList();return;}
   const historyTab=event.target.closest('[data-history-tab]');if(historyTab){State.historyTab=historyTab.dataset.historyTab;renderHistory();return;}
   const button=event.target.closest('[data-action]');if(!button)return;
   const {action,id}=button.dataset;
@@ -47,6 +48,7 @@ document.addEventListener('click',async event=>{
     if(action==='edit-list-item')openListItem(listById(id));
     if(action==='quick-purchase')openQuickPurchase(id?listById(id):null);
     if(action==='remove-list')await removeListItem(button,id);
+    if(action==='add-suggestion')await addSuggestionToList(button,id,number(button.dataset.quantity));
     if(action==='cancel-session')await cancelCurrentPurchase(button);
     if(action==='finish-purchase')await finishPurchase(button);
     if(action==='purchase-details')await showPurchaseDetails(id);
@@ -213,6 +215,12 @@ async function submitListItem(form){
   form.elements.produto_id.disabled=false;const payload=formObject(form);
   try{const item=await runMutation(form.querySelector('[type=submit]'),'saveListItem',[payload]);Store.upsertListItem(item);closeDialog('listDialog');Store.refreshViews('home','list','market');toast('Lista atualizada');}
   finally{if(payload.lista_id)form.elements.produto_id.disabled=true;}
+}
+
+/** Aceita uma sugestão: vira item MANUAL (não sai sozinho da lista quando o estoque sobe). */
+async function addSuggestionToList(button,id,quantity){
+  const item=await runMutation(button,'saveListItem',[{produto_id:id,quantidade:Math.max(1,quantity),prioridade:'NORMAL',observacao:'Sugestão: próximo do mínimo'}]);
+  Store.upsertListItem(item);Store.refreshViews('home','list','market');toast(`${productById(id)?.produto||'Produto'} adicionado à lista`);
 }
 
 async function removeListItem(button,id){

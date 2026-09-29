@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 3.2.3` · `SCHEMA_VERSION 7`.
+- **Versão:** `APP_VERSION 3.2.4` · `SCHEMA_VERSION 7`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -136,6 +136,8 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 
 - Produto ativo com `lista_auto` entra na lista quando `estoque_atual <= estoque_minimo`, com quantidade `max(1, ideal − atual)`; sai quando o estoque volta acima do mínimo (itens `MANUAL` nunca saem automaticamente).
 - A lista é sincronizada **por produto** a cada ajuste; a sincronização global (recorrência/previsão) roda no máximo uma vez por dia e após compras.
+- **Próximo do mínimo** (bolinha amarela): estoque até `mínimo + max(1, ⌈25% × (ideal − mínimo)⌉)`. Ex.: mín. 2 / ideal 6 → alerta com estoque 3.
+- **Lista › Sugestões**: produtos próximos do mínimo (ou abaixo do mínimo com lista automática desligada) que ainda não estão na lista. Nada entra sozinho; "Adicionar" cria item manual com quantidade `ideal − atual`.
 - Previsões ficam desligadas por padrão e exigem ≥ 3 compras.
 - Produtos, categorias e mercados com histórico são arquivados, nunca excluídos.
 - **Cancelar compra**: sessão só local → cancelamento local (sem chamada). Sessão persistida → `cancelPurchaseSession(sessionId)` altera somente `status = CANCELADA` e `data_fim`; não mexe em estoque, compras, movimentações nem lista. Estados inválidos devolvem `{success:false, code}` e o app sai do modo mercado — nunca fica em loading.
