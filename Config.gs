@@ -1,7 +1,7 @@
 var APP = Object.freeze({
   NAME: 'Casa — Estoque e Compras',
-  VERSION: '3.2.1',
-  SCHEMA_VERSION: '6',
+  VERSION: '3.2.2',
+  SCHEMA_VERSION: '7',
   LOCK_TIMEOUT_MS: 20000,
   FAST_LOCK_TIMEOUT_MS: 10000,
   TIME_ZONE: 'America/Sao_Paulo'
@@ -17,10 +17,10 @@ var TABLES = Object.freeze({
 });
 
 var SCHEMAS = Object.freeze({
-  PRODUTOS: ['produto_id','produto','categoria_id','estoque_atual','estoque_minimo','estoque_ideal','favorito','ativo','lista_auto','ultima_compra','ultimo_preco','preco_medio','unidade_padrao','observacao','recorrente','intervalo_dias','barcode','barcode_type','marca','descricao_embalagem','criado_em','atualizado_em'],
+  PRODUTOS: ['produto_id','produto','categoria_id','estoque_atual','estoque_minimo','estoque_ideal','favorito','ativo','lista_auto','ultima_compra','ultimo_preco','preco_medio','unidade_padrao','observacao','recorrente','intervalo_dias','barcode','barcode_type','marca','descricao_embalagem','criado_em','atualizado_em','unidade_comparacao','conteudo_padrao','ultimo_preco_unidade'],
   CATEGORIAS: ['categoria_id','categoria','icone','ordem','ativo'],
   LISTA_COMPRAS: ['lista_id','produto_id','quantidade','origem','status','data_adicao','prioridade','observacao'],
-  COMPRAS: ['compra_id','sessao_compra_id','data_compra','mercado_id','mercado_nome','produto_id','quantidade','preco_unitario','valor_total','preco_anterior','variacao_preco_pct','observacao'],
+  COMPRAS: ['compra_id','sessao_compra_id','data_compra','mercado_id','mercado_nome','produto_id','quantidade','preco_unitario','valor_total','preco_anterior','variacao_preco_pct','observacao','conteudo_embalagem','unidade_comparacao','preco_por_unidade'],
   SESSOES_COMPRA: ['sessao_compra_id','data_inicio','data_fim','mercado_id','mercado_nome','orcamento','valor_total','total_itens','status'],
   MOVIMENTACOES: ['movimentacao_id','data_hora','produto_id','tipo','quantidade','estoque_antes','estoque_depois','origem','referencia_id','observacao'],
   MERCADOS: ['mercado_id','mercado','ativo','favorito','observacao','criado_em','atualizado_em'],

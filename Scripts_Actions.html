@@ -65,6 +65,9 @@ document.addEventListener('click',async event=>{
 
 document.addEventListener('input',event=>{
   if(['stockSearch','filterLow','filterFavorites','stockSort'].includes(event.target.id))renderStock();
+  if(event.target.matches('#productForm [name=produto],#productForm [name=descricao_embalagem]'))suggestPackageFromName(event.target.form);
+  if(event.target.matches('#productForm [name=embalagem_qtd],#productForm [name=embalagem_unidade]'))event.target.form.dataset.packageTouched='1';
+  if(event.target.matches('#quickPurchaseForm input'))updateQuickUnitPrice();
   if(event.target.matches('.market-quantity,.market-price')){
     const draft=currentMarketItem(event.target.dataset.id);
     if(event.target.classList.contains('market-quantity'))draft.quantity=Math.max(1,number(event.target.value));
@@ -76,7 +79,29 @@ document.addEventListener('input',event=>{
 document.addEventListener('change',event=>{
   if(event.target.matches('.market-check')){currentMarketItem(event.target.dataset.id).selected=event.target.checked;updateMarketLive();}
   if(event.target.matches('#productForm [name=recorrente]'))$('.recurrence-field').classList.toggle('hidden',!event.target.checked);
+  if(event.target.matches('#productForm [name=embalagem_unidade]'))event.target.form.dataset.packageTouched='1';
+  if(event.target.matches('#quickPurchaseForm [name=produto_id]'))fillQuickPackage();
+  if(event.target.matches('#quickPurchaseForm select'))updateQuickUnitPrice();
 });
+
+/** Sugere a embalagem a partir do nome ("Arroz 5kg", "Papel 12 rolos") enquanto o usuário não editar o campo. */
+function suggestPackageFromName(form){
+  if(form.dataset.packageTouched)return;const size=parsePackageSize(`${form.elements.produto.value} ${form.elements.descricao_embalagem.value}`);
+  const pack=size?packageFormValues(size.amount,size.unit):{amount:'',unit:''};form.elements.embalagem_qtd.value=pack.amount;form.elements.embalagem_unidade.value=pack.unit;
+}
+
+/** Compra rápida: embalagem desta compra, pré-preenchida com o padrão do produto. */
+function fillQuickPackage(){
+  const form=$('#quickPurchaseForm'),product=productById(form.elements.produto_id.value),unit=product?.unidade_comparacao;
+  $('.package-fields',form).classList.toggle('hidden',!unit);
+  const pack=packageFormValues(product?.conteudo_padrao,unit);form.elements.embalagem_unidade.innerHTML=packageUnitOptionsHtml(unit,pack.unit);form.elements.embalagem_qtd.value=pack.amount;
+  updateQuickUnitPrice();
+}
+function quickPackage(){const form=$('#quickPurchaseForm');return form.elements.embalagem_unidade.value?toBaseUnit(form.elements.embalagem_qtd.value,form.elements.embalagem_unidade.value):null;}
+function updateQuickUnitPrice(){
+  const form=$('#quickPurchaseForm'),pack=quickPackage(),qty=number(form.elements.quantidade.value),price=number(form.elements.preco_unitario.value);
+  const value=pack?unitPriceOf(qty*price,qty,pack.amount):null;$('#quickUnitPrice').textContent=value?`≈ ${formatUnitPrice(value,pack.unit)} (${formatPackage(pack.amount,pack.unit)} por embalagem)`:'';
+}
 
 /**
  * Somente formulários da aplicação são interceptados. NUNCA chamar preventDefault() em <form method="dialog">
@@ -102,7 +127,8 @@ document.addEventListener('submit',async event=>{
 function openProduct(product){
   const form=$('#productForm');form.reset();
   const values=product||{estoque_atual:0,estoque_minimo:1,estoque_ideal:2,unidade_padrao:'unidade',lista_auto:true};
-  setFormValues(form,{...values,barcode:'',barcode_type:''});$('#productDialogTitle').textContent=product?'Editar produto':'Novo produto';
+  const pack=packageFormValues(values.conteudo_padrao,values.unidade_comparacao);
+  setFormValues(form,{...values,barcode:'',barcode_type:'',embalagem_qtd:pack.amount,embalagem_unidade:pack.unit});form.dataset.packageTouched=product?.unidade_comparacao?'1':'';$('#productDialogTitle').textContent=product?'Editar produto':'Novo produto';
   $('#archiveProductButton').classList.toggle('hidden',!product);$('#productDetailsButton').classList.toggle('hidden',!product);
   $('.recurrence-field').classList.toggle('hidden',!bool(values.recorrente));renderProductBarcodes(product?.produto_id);openDialog('productDialog');
 }
@@ -110,6 +136,9 @@ function openProduct(product){
 async function submitProduct(form){
   const payload=formObject(form);payload.favorito=form.elements.favorito.checked;payload.lista_auto=form.elements.lista_auto.checked;payload.recorrente=form.elements.recorrente.checked;
   if(number(payload.estoque_ideal)<number(payload.estoque_minimo)){toast('O estoque ideal deve ser maior ou igual ao mínimo.','error');return;}
+  const pack=payload.embalagem_unidade?toBaseUnit(payload.embalagem_qtd,payload.embalagem_unidade):null;
+  if(payload.embalagem_unidade&&!pack){toast('Informe o conteúdo da embalagem (ex.: 5 kg, 500 g, 12 unidades).','error');return;}
+  payload.unidade_comparacao=pack?pack.unit:'';payload.conteudo_padrao=pack?pack.amount:'';delete payload.embalagem_qtd;delete payload.embalagem_unidade;
   if(payload.barcode){const code=normalizeBarcode(payload.barcode);if(isGs1Format(payload.barcode_type,code)&&!isValidGs1(code)){toast('Código de barras inválido (dígito verificador).','error');return;}payload.barcode=code;}
   const queue=StockSync.queues[payload.produto_id];if(queue&&(queue.inFlight||queue.pending)){toast('Aguarde o ajuste de estoque em andamento terminar.','error');return;}
   const result=await runMutation(form.querySelector('[type=submit]'),'saveProduct',[payload]);
@@ -158,11 +187,12 @@ function openQuickPurchase(item){
   form.elements.produto_id.innerHTML=State.data.products.map(product=>`<option value="${esc(product.produto_id)}">${esc(product.produto)}</option>`).join('');
   form.elements.mercado_id.innerHTML='<option value="">Não informar</option>'+State.data.markets.map(market=>`<option value="${esc(market.mercado_id)}">${esc(market.mercado)}</option>`).join('');
   const product=item?productById(item.produto_id):State.data.products[0];
-  setFormValues(form,{lista_id:item?.lista_id||'',produto_id:product?.produto_id||'',quantidade:item?.quantidade||1,preco_unitario:product?.ultimo_preco||0,mercado_id:State.data.config.MERCADO_PADRAO||'',data_compra:todayIso(),observacao:item?.observacao||''});form.elements.produto_id.disabled=Boolean(item);openDialog('quickPurchaseDialog');
+  setFormValues(form,{lista_id:item?.lista_id||'',produto_id:product?.produto_id||'',quantidade:item?.quantidade||1,preco_unitario:product?.ultimo_preco||0,mercado_id:State.data.config.MERCADO_PADRAO||'',data_compra:todayIso(),observacao:item?.observacao||''});form.elements.produto_id.disabled=Boolean(item);fillQuickPackage();openDialog('quickPurchaseDialog');
 }
 
 async function submitQuickPurchase(form){
-  form.elements.produto_id.disabled=false;const payload=formObject(form);
+  form.elements.produto_id.disabled=false;const payload=formObject(form),pack=quickPackage();
+  delete payload.embalagem_qtd;delete payload.embalagem_unidade;if(pack){payload.conteudo_embalagem=pack.amount;payload.unidade_comparacao=pack.unit;}
   try{
     const result=await runMutation($('#saveQuickPurchaseButton'),'recordQuickPurchase',[payload],{errorBox:'quickPurchaseError'});
     Store.upsertProduct(result.product);if(result.lista_id)Store.removeListIds([result.lista_id]);Store.applyListDelta(result.lista_delta);
@@ -292,10 +322,22 @@ function showPurchaseSummary(result){
 }
 
 /* ------------------------------ Consultas ------------------------------ */
+/** Detalhes de preço. Com unidade de comparação, tudo é em R$/kg, R$/L ou R$/un (benchmark justo entre embalagens). */
 async function showProductDetails(id){
   if(!id)return;setBusy(true);
-  try{const data=await server('getProductDetails',id,opts({timeout:30000})),s=data.stats;$('#detailsTitle').textContent=data.product.produto;
-    $('#detailsContent').innerHTML=`<div class="kpi-grid"><div class="kpi"><small>Último</small><b>${money(s.ultimo)}</b></div><div class="kpi"><small>Anterior</small><b>${money(s.anterior)}</b></div><div class="kpi"><small>Média</small><b>${money(s.medio)}</b></div><div class="kpi"><small>Mediana</small><b>${money(s.mediana)}</b></div><div class="kpi"><small>Mínimo</small><b>${money(s.minimo)}</b></div><div class="kpi"><small>Máximo</small><b>${money(s.maximo)}</b></div><div class="kpi"><small>P25</small><b>${money(s.p25)}</b></div><div class="kpi"><small>P75</small><b>${money(s.p75)}</b></div></div><div class="alert" style="margin-top:10px"><span class="material-symbols-rounded">sell</span>${esc(s.classificacao)} · ${s.observacoes} observações</div>${chartCard('Evolução do preço',data.history.map(i=>({label:formatDate(i.data_compra),value:i.preco_unitario})))}${data.markets.length?`<div class="section-heading"><h3>Comparação factual por mercado</h3></div>${data.markets.map(m=>`<div class="manage-row"><span>${esc(m.market)} <small class="muted">(${m.samples} observações)</small></span><b>${money(m.last)}</b></div>`).join('')}`:''}${data.forecast.eligible?`<div class="chart-card"><h3>Indicadores aproximados de consumo</h3><p class="meta">${esc(data.forecast.warning)} Intervalo mediano: ${data.forecast.median_interval} dias · Cobertura aproximada: ${data.forecast.approximate_coverage_days} dias · Sugestão atual: ${data.forecast.suggested}</p></div>`:''}`;
+  try{
+    const data=await server('getProductDetails',id,opts({timeout:30000})),s=data.stats,cmp=data.comparacao||{},unit=cmp.por_unidade?cmp.unidade:'';
+    const fmt=value=>unit?formatUnitPrice(value,unit)||'—':money(value),suffix=unit?` <small class="muted">/${esc(unit)}</small>`:'';
+    const variation=s.variacao===''?'':`<div class="alert"><span class="material-symbols-rounded">${number(s.variacao)>0?'trending_up':'trending_down'}</span>${number(s.variacao)>0?'↑':'↓'} ${Math.abs(number(s.variacao)).toFixed(1)}% vs compra anterior${unit?' (por '+esc(unit)+')':''}</div>`;
+    const recent=data.history.slice().reverse().slice(0,8).map(i=>`<div class="manage-row"><span>${esc(i.mercado_nome||'Sem mercado')}<br><small class="muted">${formatDate(i.data_compra)} · ${number(i.quantidade)} × ${money(i.preco_unitario)}${i.conteudo_embalagem?` · emb. ${esc(formatPackage(i.conteudo_embalagem,i.unidade_comparacao))}`:''}</small></span><b>${unit&&i.preco_por_unidade?`${esc(formatUnitPrice(i.preco_por_unidade,unit))}${i.preco_unidade_estimado?'*':''}`:money(i.preco_unitario)}</b></div>`).join('');
+    $('#detailsTitle').textContent=data.product.produto;
+    $('#detailsContent').innerHTML=`${unit?`<p class="meta">Comparação por <b>${esc(unit)}</b>${cmp.conteudo_padrao?` · embalagem padrão ${esc(formatPackage(cmp.conteudo_padrao,unit))}`:''}${cmp.estimados?` · * ${cmp.estimados} compra(s) antiga(s) estimada(s) pela embalagem padrão`:''}</p>`:'<p class="meta">Defina a embalagem padrão no cadastro para comparar por kg, L ou unidade.</p>'}
+      <div class="kpi-grid"><div class="kpi"><small>Último</small><b>${fmt(s.ultimo)}</b></div><div class="kpi"><small>Mediana</small><b>${fmt(s.mediana)}</b></div><div class="kpi"><small>P25</small><b>${fmt(s.p25)}</b></div><div class="kpi"><small>P75</small><b>${fmt(s.p75)}</b></div><div class="kpi"><small>Mínimo</small><b>${fmt(s.minimo)}</b></div><div class="kpi"><small>Máximo</small><b>${fmt(s.maximo)}</b></div></div>
+      <div class="alert" style="margin-top:10px"><span class="material-symbols-rounded">sell</span>${esc(s.classificacao)} · ${s.observacoes} observações</div>${variation}
+      ${chartCard(unit?`Evolução do preço por ${unit}`:'Evolução do preço',data.history.filter(i=>unit?number(i.preco_por_unidade)>0:number(i.preco_unitario)>0).map(i=>({label:formatDate(i.data_compra),value:unit?i.preco_por_unidade:i.preco_unitario})))}
+      ${data.markets.length?`<div class="section-heading"><h3>Por mercado${suffix}</h3></div>${data.markets.map(m=>`<div class="manage-row"><span>${esc(m.market)} <small class="muted">(${m.samples} obs. · melhor ${fmt(m.best)})</small></span><b>${fmt(m.last)}</b></div>`).join('')}<p class="meta">Último preço observado em cada mercado; não é uma comparação de cesta.</p>`:''}
+      ${recent?`<div class="section-heading"><h3>Últimas compras</h3></div>${recent}`:''}
+      ${data.forecast.eligible?`<div class="chart-card"><h3>Indicadores aproximados de consumo</h3><p class="meta">${esc(data.forecast.warning)} Intervalo mediano: ${data.forecast.median_interval} dias · Cobertura aproximada: ${data.forecast.approximate_coverage_days} dias · Sugestão atual: ${data.forecast.suggested}</p></div>`:''}`;
     closeDialog('productDialog');openDialog('detailsDialog');
   }catch(error){toast(error.message,'error');}finally{setBusy(false);}
 }

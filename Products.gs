@@ -16,6 +16,7 @@ function upsertProduct_(payload) {
   assert_(!products.some(function (product) {
     return String(product.produto_id) !== id && truthy_(product.ativo) && normalizeName_(product.produto) === normalizeName_(name);
   }), 'Já existe um produto ativo com esse nome.');
+  var packageUnit = normalizeProductUnit_(payload.unidade_comparacao, payload.conteudo_padrao);
   var barcode = normalizeBarcode_(payload.barcode);
   if (barcode) assertBarcodeAvailable_(barcode, id);
   var changes = {
@@ -24,7 +25,8 @@ function upsertProduct_(payload) {
     lista_auto: payload.lista_auto !== false && ['false','0'].indexOf(String(payload.lista_auto).toLowerCase()) < 0,
     unidade_padrao: text_(payload.unidade_padrao) || 'unidade', observacao: text_(payload.observacao),
     recorrente: truthy_(payload.recorrente), intervalo_dias: truthy_(payload.recorrente) ? Math.max(1, integer_(payload.intervalo_dias, 30)) : '',
-    marca: text_(payload.marca), descricao_embalagem: text_(payload.descricao_embalagem), atualizado_em: now_()
+    marca: text_(payload.marca), descricao_embalagem: text_(payload.descricao_embalagem),
+    unidade_comparacao: packageUnit.unit, conteudo_padrao: packageUnit.amount, atualizado_em: now_()
   };
   var product, previousStock;
   if (id) {
@@ -37,7 +39,7 @@ function upsertProduct_(payload) {
   } else {
     id = uid_('PRD'); previousStock = 0;
     product = changes; product.produto_id = id; product.criado_em = now_();
-    product.ultima_compra = ''; product.ultimo_preco = ''; product.preco_medio = '';
+    product.ultima_compra = ''; product.ultimo_preco = ''; product.preco_medio = ''; product.ultimo_preco_unidade = '';
     appendObjects_(TABLES.PRODUCTS, [product]);
     if (stock) appendLog_(TABLES.MOVEMENTS, [movementRecord_(id, 'ENTRADA', stock, 0, stock, 'CADASTRO', '', 'Estoque inicial')]);
   }
@@ -77,6 +79,8 @@ function decorateProduct_(product, categories) {
   copy.ultimo_preco = number_(product.ultimo_preco); copy.preco_medio = number_(product.preco_medio);
   copy.favorito = truthy_(product.favorito); copy.lista_auto = truthy_(product.lista_auto); copy.recorrente = truthy_(product.recorrente); copy.ativo = truthy_(product.ativo);
   copy.stock_status = stockStatus_(copy.estoque_atual, copy.estoque_minimo);
+  copy.unidade_comparacao = text_(product.unidade_comparacao); copy.conteudo_padrao = number_(product.conteudo_padrao, 0) || '';
+  copy.ultimo_preco_unidade = number_(product.ultimo_preco_unidade, 0) || '';
   return copy;
 }
 

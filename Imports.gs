@@ -79,7 +79,7 @@ function validateImportedPurchase_(payload) {
     var quantity = number_(item.quantity != null ? item.quantity : item.quantidade, 1), unit = number_(item.unit_price != null ? item.unit_price : item.preco_unitario, 0), total = number_(item.total_price != null ? item.total_price : item.valor_total, 0);
     assert_(quantity > 0 && quantity < 10000, 'Quantidade inválida em "' + text_(item.description) + '".');
     assert_(unit >= 0 && total >= 0, 'Preço inválido em "' + text_(item.description) + '".');
-    return {produto_id: text_(item.produto_id || item.product_id), quantidade: quantity, preco_unitario: unit, valor_total: total, description: text_(item.description || item.raw_text).slice(0, 300), remember_alias: item.remember_alias !== false, confidence: Math.max(0, Math.min(1, number_(item.confidence_match != null ? item.confidence_match : item.confidence, 1))), observacao: 'Importado'};
+    return {produto_id: text_(item.produto_id || item.product_id), quantidade: quantity, preco_unitario: unit, valor_total: total, description: text_(item.description || item.raw_text).slice(0, 300), conteudo_embalagem: number_(item.conteudo_embalagem, 0) || '', unidade_comparacao: text_(item.unidade_comparacao), remember_alias: item.remember_alias !== false, confidence: Math.max(0, Math.min(1, number_(item.confidence_match != null ? item.confidence_match : item.confidence, 1))), observacao: 'Importado'};
   });
   assert_(items.length, 'Nenhum item selecionado para importar.');
   items.forEach(function (item) { assert_(item.produto_id, 'Associe um produto a "' + item.description + '" ou marque como ignorado.'); });

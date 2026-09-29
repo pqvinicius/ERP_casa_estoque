@@ -276,6 +276,28 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     await page.waitForTimeout(200); await page.click('#ocrProgressDialog [data-action=cancel-ocr]'); await page.waitForTimeout(200);
     assert(await page.evaluate(() => window.__ocrTerminated) === before + 1 && !(await page.evaluate(() => document.querySelector('#ocrProgressDialog').open)), 'worker não encerrado');
   });
+  await test('T28. preço por kg/unidade: sugestão pelo nome, compra rápida e detalhes', async () => {
+    await page.click('[data-nav=stock]'); await page.click('.fab');
+    await page.fill('#productForm [name=produto]', 'Papel higiênico Neve 12 rolos');
+    assert(await page.inputValue('#productForm [name=embalagem_qtd]') === '12' && await page.inputValue('#productForm [name=embalagem_unidade]') === 'un', 'embalagem não sugerida pelo nome');
+    await page.selectOption('#productForm [name=categoria_id]', 'CAT009'); await page.click('#productForm [type=submit]');
+    await page.waitForFunction(() => !document.querySelector('#productDialog').open, null, {timeout: 6000});
+    const papel = await page.evaluate(() => State.data.products.find(p => p.produto.startsWith('Papel higiênico Neve')));
+    assert(papel.unidade_comparacao === 'un' && Number(papel.conteudo_padrao) === 12, 'produto sem unidade: ' + JSON.stringify(papel));
+    await page.evaluate(id => openQuickPurchase({produto_id: id, lista_id: '', quantidade: 1}), papel.produto_id);
+    await page.fill('#quickPurchaseForm [name=preco_unitario]', '22.90');
+    assert(/1,91\/un/.test(await page.textContent('#quickUnitPrice')), 'R$/un ao vivo: ' + await page.textContent('#quickUnitPrice'));
+    await page.click('#saveQuickPurchaseButton'); await page.waitForFunction(() => !document.querySelector('#quickPurchaseDialog').open, null, {timeout: 6000});
+    backend.resetRepositoryMemo_(); const purchase = backend.readTable_('COMPRAS').filter(p => p.produto_id === papel.produto_id).pop();
+    assert(Number(purchase.preco_por_unidade) === 1.91 && purchase.unidade_comparacao === 'un', 'compra sem preço por unidade');
+    await page.click('[data-nav=stock]'); await page.fill('#stockSearch', 'Papel higiênico Neve');
+    assert(/1,91\/un/.test(await page.textContent(`[data-product-card="${papel.produto_id}"]`)), 'cartão sem R$/un');
+    await page.fill('#stockSearch', '');
+    await page.evaluate(id => showProductDetails(id), papel.produto_id); await page.waitForSelector('#detailsDialog[open]', {timeout: 6000});
+    const details = await page.textContent('#detailsContent');
+    assert(/Comparação por un/.test(details) && /1,91\/un/.test(details), 'detalhes sem comparação por unidade');
+    await page.click('#detailsDialog [data-close-dialog=detailsDialog]');
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);

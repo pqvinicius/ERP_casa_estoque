@@ -162,5 +162,25 @@ function parseNfceQr(raw){
   return info;
 }
 
-if(typeof module!=='undefined')module.exports={MATCH_THRESHOLDS,parseBrNumber,normalizeProductText,normalizeBarcode,isValidGs1,inferBarcodeFormat,jaroWinkler,levenshteinSimilarity,tokenSimilarity,similarityScore,matchProduct,matchMarket,parseReceiptText,fromNfceStructured,parseNfceQr};
+/* ------------------------------ Embalagem e preço por unidade ------------------------------ */
+/** Mesmo algoritmo de parsePackageSize_() no backend (Units.gs). Retorna {amount, unit:'kg'|'L'|'un'} ou null. */
+function toBaseUnit(amount,unit){amount=Number(amount);unit=String(unit||'').toLowerCase();if(!(amount>0))return null;if(unit==='g'||unit==='gr')return {amount:amount/1000,unit:'kg'};if(unit==='mg')return {amount:amount/1000000,unit:'kg'};if(unit==='kg')return {amount,unit:'kg'};if(unit==='ml')return {amount:amount/1000,unit:'L'};if(unit==='l'||unit==='lt')return {amount,unit:'L'};if(unit==='un')return {amount,unit:'un'};return null;}
+function parsePackageSize(text){
+  const value=String(text||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,' ').trim().replace(/,/g,'.');if(!value)return null;
+  const multi=value.match(/(\d+)\s*x\s*(\d+(?:\.\d+)?)\s*(kg|gr|g|mg|ml|lt|l)\b/);if(multi){const inner=toBaseUnit(multi[2],multi[3]);if(inner)return {amount:Math.round(inner.amount*Number(multi[1])*10000)/10000,unit:inner.unit};}
+  const measure=value.match(/(\d+(?:\.\d+)?)\s*(kg|gr|g|mg|ml|lt|l)\b/);if(measure)return toBaseUnit(measure[1],measure[2]);
+  const count=value.match(/\bl\s*(\d+)\s*p\s*\d+\b/)||value.match(/\b(\d+)\s*(?:un|und|unid|unidades|rolos?|rl|folhas|saches?|capsulas|caps)\b/)||value.match(/\bc\s*\/\s*(\d+)\b/)||value.match(/\b(?:cx|pct|pc|fd|leve)\s*(\d+)\b/);
+  if(count&&Number(count[1])>0)return {amount:Number(count[1]),unit:'un'};
+  return null;
+}
+/** Texto digitado na revisão ("5 kg", "500g", "12") → base; número puro assume a unidade do produto. */
+function parsePackageInput(text,productUnit){const size=parsePackageSize(text);if(size)return size;const amount=Number(String(text||'').replace(',','.').trim());return amount>0&&productUnit?{amount,unit:productUnit}:null;}
+/** Exibição amigável: 0,5 kg → "500 g"; 12 un → "12 un". */
+function formatPackage(amount,unit){amount=Number(amount);if(!(amount>0)||!unit)return '';const fmt=value=>Number(value.toFixed(3)).toLocaleString('pt-BR');if(unit==='kg'&&amount<1)return `${fmt(amount*1000)} g`;if(unit==='L'&&amount<1)return `${fmt(amount*1000)} ml`;return `${fmt(amount)} ${unit}`;}
+/** Campos do formulário (quantidade + unidade exibida) a partir da unidade base. */
+function packageFormValues(amount,unit){amount=Number(amount);if(!(amount>0)||!unit)return {amount:'',unit:''};if(unit==='kg'&&amount<1)return {amount:Math.round(amount*1000*1000)/1000,unit:'g'};if(unit==='L'&&amount<1)return {amount:Math.round(amount*1000*1000)/1000,unit:'ml'};return {amount,unit};}
+function unitPriceOf(total,quantity,content){total=Number(total);quantity=Number(quantity);content=Number(content);return total>0&&quantity>0&&content>0?Math.round(total/(quantity*content)*100)/100:null;}
+function formatUnitPrice(value,unit){if(!(Number(value)>0)||!unit)return '';return `${Number(value).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}/${unit}`;}
+
+if(typeof module!=='undefined')module.exports={MATCH_THRESHOLDS,parseBrNumber,normalizeProductText,normalizeBarcode,isValidGs1,inferBarcodeFormat,jaroWinkler,levenshteinSimilarity,tokenSimilarity,similarityScore,matchProduct,matchMarket,parseReceiptText,fromNfceStructured,parseNfceQr,parsePackageSize,parsePackageInput,formatPackage,packageFormValues,unitPriceOf,formatUnitPrice,toBaseUnit};
 </script>

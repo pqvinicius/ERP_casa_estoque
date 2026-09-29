@@ -53,7 +53,11 @@ function preparePurchaseItems_(items, context) {
     var before = Math.max(0, number_(product.estoque_atual, 0)), after = before + quantity, purchaseId = uid_('CMP');
     product.estoque_atual = after; product.ultima_compra = when; product.atualizado_em = timestamp;
     if (unit > 0) { history = history.concat(unit); prices[String(product.produto_id)] = history; product.ultimo_preco = unit; product.preco_medio = roundMoney_(mean_(history)); }
-    purchases.push({compra_id: purchaseId, sessao_compra_id: sessionId, data_compra: when, mercado_id: context.marketId || '', mercado_nome: context.marketName || '', produto_id: product.produto_id, quantidade: quantity, preco_unitario: unit, valor_total: itemTotal, preco_anterior: previous || '', variacao_preco_pct: unit > 0 && previous > 0 ? roundMoney_((unit - previous) / previous * 100) : '', observacao: text_(item.observacao)});
+    var comparison = text_(product.unidade_comparacao), requestedUnit = text_(item.unidade_comparacao);
+    var content = comparison && number_(item.conteudo_embalagem, 0) > 0 && (!requestedUnit || requestedUnit === comparison) ? number_(item.conteudo_embalagem, 0) : number_(product.conteudo_padrao, 0);
+    var perUnit = comparison ? unitPrice_(itemTotal, quantity, content) : null;
+    if (perUnit != null) product.ultimo_preco_unidade = perUnit;
+    purchases.push({conteudo_embalagem: perUnit != null ? content : '', unidade_comparacao: perUnit != null ? comparison : '', preco_por_unidade: perUnit != null ? perUnit : '',compra_id: purchaseId, sessao_compra_id: sessionId, data_compra: when, mercado_id: context.marketId || '', mercado_nome: context.marketName || '', produto_id: product.produto_id, quantidade: quantity, preco_unitario: unit, valor_total: itemTotal, preco_anterior: previous || '', variacao_preco_pct: unit > 0 && previous > 0 ? roundMoney_((unit - previous) / previous * 100) : '', observacao: text_(item.observacao)});
     movements.push(movementRecord_(product.produto_id, 'ENTRADA', quantity, before, after, context.origin, purchaseId, text_(item.observacao)));
     if (!seen[product.produto_id]) { touched.push({product: product, before: before}); seen[product.produto_id] = true; }
     total += itemTotal;
@@ -76,7 +80,7 @@ function finalizePurchase_(payload) {
     assert_(listItem, 'Item pendente não encontrado na lista (produto ' + productId + ').');
     listItems.push(listItem);
   });
-  var prepared = preparePurchaseItems_(payload.items.map(function (item) { return {produto_id: item.produto_id, quantidade: Math.max(1, integer_(item.quantidade, 1)), preco_unitario: item.preco_unitario, observacao: item.observacao}; }), {
+  var prepared = preparePurchaseItems_(payload.items.map(function (item) { return {produto_id: item.produto_id, quantidade: Math.max(1, integer_(item.quantidade, 1)), preco_unitario: item.preco_unitario, observacao: item.observacao, conteudo_embalagem: item.conteudo_embalagem, unidade_comparacao: item.unidade_comparacao}; }), {
     products: products, prices: priceHistoryIndex_(readTable_(TABLES.PURCHASES, {skipIncomplete: true})), sessionId: sessionId, marketId: session.mercado_id, marketName: session.mercado_nome, origin: 'COMPRA'
   });
   listItems.forEach(function (item) { item.status = LIST_STATUS.PURCHASED; });
@@ -109,7 +113,7 @@ function recordQuickPurchase_(payload) {
   var marketId = text_(payload.mercado_id), marketName = 'Compra rápida';
   if (marketId) { var market = cachedReferenceTable_(TABLES.MARKETS).filter(function (m) { return String(m.mercado_id) === marketId; })[0]; assert_(market && truthy_(market.ativo), 'Mercado selecionado não está ativo.'); marketName = market.mercado; }
   var purchaseDate = inputDate_(payload.data_compra) || now_(), sessionId = uid_('SES');
-  var prepared = preparePurchaseItems_([{produto_id: productId, quantidade: quantity, preco_unitario: payload.preco_unitario, observacao: text_(payload.observacao) || 'Compra rápida'}], {
+  var prepared = preparePurchaseItems_([{produto_id: productId, quantidade: quantity, preco_unitario: payload.preco_unitario, observacao: text_(payload.observacao) || 'Compra rápida', conteudo_embalagem: payload.conteudo_embalagem, unidade_comparacao: payload.unidade_comparacao}], {
     products: products, prices: priceHistoryIndex_(readTable_(TABLES.PURCHASES, {skipIncomplete: true})), sessionId: sessionId, marketId: marketId, marketName: marketName, origin: 'COMPRA_RAPIDA', date: purchaseDate
   });
   var session = {sessao_compra_id: sessionId, data_inicio: purchaseDate, data_fim: now_(), mercado_id: marketId, mercado_nome: marketName, orcamento: 0, valor_total: prepared.total, total_itens: 1, status: SESSION_STATUS.FINISHED};
@@ -120,5 +124,5 @@ function recordQuickPurchase_(payload) {
   try { uow.commit(); } catch (error) { throw new Error('A compra rápida foi revertida. ' + error.message); }
   var listDelta = publicListDelta_(syncSmartListForProduct_(entry.product, entry.before, true), entry.product);
   var product = entry.product;
-  return {success: true, produto_id: productId, estoque_atual: number_(product.estoque_atual), ultimo_preco: number_(product.ultimo_preco), preco_medio: number_(product.preco_medio), stock_status: stockStatus_(product.estoque_atual, product.estoque_minimo), lista_id: listId, lista_status: listItem ? LIST_STATUS.PURCHASED : '', valor_total: prepared.total, updated_at: isoDateTime_(now_()), session: publicObject_(session), lista_delta: listDelta, product: decorateProduct_(product, categoryMap_())};
+  return {success: true, produto_id: productId, preco_por_unidade: prepared.purchases[0].preco_por_unidade, unidade_comparacao: prepared.purchases[0].unidade_comparacao, estoque_atual: number_(product.estoque_atual), ultimo_preco: number_(product.ultimo_preco), preco_medio: number_(product.preco_medio), stock_status: stockStatus_(product.estoque_atual, product.estoque_minimo), lista_id: listId, lista_status: listItem ? LIST_STATUS.PURCHASED : '', valor_total: prepared.total, updated_at: isoDateTime_(now_()), session: publicObject_(session), lista_delta: listDelta, product: decorateProduct_(product, categoryMap_())};
 }

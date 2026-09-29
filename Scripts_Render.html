@@ -26,7 +26,8 @@ function renderStock(){
 
 function productCard(p){
   const status={low:'Estoque baixo',warning:'Próximo do mínimo',healthy:'Estoque saudável'}[p.stock_status];
-  const price=bool(State.data.config.MOSTRAR_PRECOS)&&p.ultimo_preco?` · último ${money(p.ultimo_preco)}`:'';
+  const perUnit=p.ultimo_preco_unidade&&p.unidade_comparacao?` (${formatUnitPrice(p.ultimo_preco_unidade,p.unidade_comparacao)})`:'';
+  const price=bool(State.data.config.MOSTRAR_PRECOS)&&p.ultimo_preco?` · último ${money(p.ultimo_preco)}${perUnit}`:'';
   return `<article class="product-card" data-product-card="${esc(p.produto_id)}"><div class="row"><button class="product-main text-button" data-action="edit-product" data-id="${esc(p.produto_id)}"><span class="category-icon"><span class="material-symbols-rounded">${esc(p.categoria_icone)}</span></span><span class="product-copy"><b>${esc(p.produto)}</b><span class="meta"><i class="status-dot ${p.stock_status}"></i> <span data-stock-label>${status}</span> · mín. ${p.estoque_minimo} / ideal ${p.estoque_ideal}${price}</span></span></button><div class="product-actions"><button class="zero-button" data-action="zero-stock" data-id="${esc(p.produto_id)}">Zerou</button><div class="quantity-control"><button data-action="stock" data-id="${esc(p.produto_id)}" data-delta="-1" aria-label="Diminuir">−</button><strong data-stock-value>${p.estoque_atual}</strong><button data-action="stock" data-id="${esc(p.produto_id)}" data-delta="1" aria-label="Aumentar">+</button></div></div></div></article>`;
 }
 
@@ -84,5 +85,7 @@ function renderProductBarcodes(productId){
   const box=$('#productBarcodes');if(!box)return;const codes=(State.data.barcodes||[]).filter(item=>productId&&String(item.produto_id)===String(productId));
   box.innerHTML=codes.length?codes.map(code=>`<span class="chip barcode-chip">${esc(code.barcode)} <small>${esc(code.barcode_type||'')}</small><button type="button" class="text-button" data-action="remove-barcode" data-id="${esc(code.barcode_id)}" aria-label="Desvincular código">×</button></span>`).join(''):'<p class="meta">Nenhum código vinculado.</p>';
 }
+/** Opções de unidade compatíveis com a unidade de comparação do produto (kg→kg/g, L→L/ml, un). */
+function packageUnitOptionsHtml(baseUnit,selected){const options={kg:[['kg','kg'],['g','g']],L:[['L','L'],['ml','ml']],un:[['un','unidades']]}[baseUnit]||[];return options.map(([value,label])=>`<option value="${value}" ${value===selected?'selected':''}>${label}</option>`).join('');}
 function renderBadge(){const badge=$('#listBadge'),count=State.data.list.length;badge.textContent=count>99?'99+':count;badge.classList.toggle('hidden',!count);}
 </script>
