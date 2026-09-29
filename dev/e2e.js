@@ -298,6 +298,23 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert(/Comparação por un/.test(details) && /1,91\/un/.test(details), 'detalhes sem comparação por unidade');
     await page.click('#detailsDialog [data-close-dialog=detailsDialog]');
   });
+  await test('T29. cadastro: * só nos obrigatórios e autocomplete evita duplicado', async () => {
+    await page.click('[data-nav=stock]'); await page.click('.fab');
+    const marks = await page.evaluate(() => [...document.querySelectorAll('#productForm .field')].map(f => [f.textContent.trim().split('\n')[0].slice(0, 20), f.classList.contains('required')]));
+    const required = marks.filter(m => m[1]).map(m => m[0]).join('|');
+    assert(/Produto/.test(required) && /Categoria/.test(required) && /Atual/.test(required) && !/Marca|Observa|Embalagem padrão|Adicionar código/.test(required), 'obrigatórios: ' + required);
+    await page.selectOption('#productForm [name=embalagem_unidade]', 'kg');
+    assert(await page.evaluate(() => document.querySelector('[name=embalagem_qtd]').closest('.field').classList.contains('required')), 'embalagem não ficou obrigatória com unidade escolhida');
+    await page.selectOption('#productForm [name=embalagem_unidade]', '');
+    await page.fill('#productNameInput', ''); await page.type('#productNameInput', 'arr');
+    await page.waitForSelector('#productSuggestions:not(.hidden)', {timeout: 3000});
+    assert(/Arroz/.test(await page.textContent('#productSuggestions')), 'sem sugestão para "arr"');
+    await page.fill('#productNameInput', 'ARROZ'); await page.dispatchEvent('#productNameInput', 'input');
+    assert(await page.isDisabled('#productForm [type=submit]') && /Já existe/.test(await page.textContent('#productDuplicate')), 'duplicado exato não bloqueado');
+    await page.click('#productSuggestions [data-action=suggest-product]');
+    assert(await page.textContent('#productDialogTitle') === 'Editar produto' && await page.inputValue('#productNameInput') === 'Arroz' && !(await page.isDisabled('#productForm [type=submit]')), 'não abriu o produto existente');
+    await page.click('#productDialog [data-close-dialog=productDialog]');
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);
