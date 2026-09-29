@@ -47,7 +47,11 @@ function runPerformanceBenchmark(iterations) {
       measure('saveSettings', function () { saveSettings({ORCAMENTO_MENSAL: 1000 + n}); });
       var session = startPurchaseSession({mercado_id: market.mercado_id, orcamento: 10}).session;
       measure('cancelPurchaseSession', function () { cancelPurchaseSession(session.sessao_compra_id); });
-      if (n < 3) { measure('healthCheck', function () { healthCheck(); }); measure('getAppData', function () { resetRepositoryMemo_(); getAppData(); }); }
+      var item = saveListItem({produto_id: 'PRD_B' + (n % 40), quantidade: 1});
+      var open = startPurchaseSession({mercado_id: market.mercado_id, orcamento: 50}).session;
+      measure('finalizePurchase (1 item)', function () { finalizePurchase({sessao_compra_id: open.sessao_compra_id, items: [{lista_id: item.lista_id, produto_id: item.produto_id, quantidade: 1, preco_unitario: 9.9}]}); });
+      measure('getAppData', function () { resetRepositoryMemo_(); getAppData(); });
+      if (n < 3) measure('healthCheck', function () { healthCheck(); });
     }
   } finally {
     invalidateAllCaches_(); TEST_SPREADSHEET_ID_ = previous; SS_MEMO_ = null; resetRepositoryMemo_();

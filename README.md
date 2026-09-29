@@ -6,6 +6,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
 - **Versão:** `APP_VERSION 3.2.0` · `SCHEMA_VERSION 6`.
+- **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
 > Este projeto é **Apps Script**: não há build nem servidor próprio. Os arquivos deste repositório são copiados (ou enviados via `clasp`) para o projeto de script vinculado à planilha. A pasta `dev/` contém apenas ferramentas de teste locais em Node e **não** vai para o Apps Script (`.claspignore`).
@@ -46,6 +47,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 | `Styles.html` | Design system responsivo (mobile com navegação inferior; desktop com barra lateral) |
 | `Scripts_Core.html` | Estado, `server()` **com timeout obrigatório**, `Store` (aplicação de deltas e resumo local) |
 | `Scripts_Render.html` | Renderização das telas |
+| `Scripts_Perf.html` | Baseline de performance (P50/P95 persistidos no aparelho, gate v3.2) |
 | `Scripts_Stock.html` | UI otimista + **coalescing** do estoque (`StockSync`), rollback e reconciliação |
 | `Scripts_Actions.html` | Eventos e fluxos (produtos, lista, mercado, compras, configurações) |
 | `Scripts_System.html` | Redefinições e limpeza do estado local |
@@ -109,7 +111,7 @@ Com `clasp`: `clasp push` já respeita o `.claspignore` (ignora `dev/` e `*.md`)
 
 ## 4. Atualização de uma instalação existente (migração)
 
-1. Substitua/crie os arquivos: novos nesta versão → `Barcodes.gs`, `Nfce.gs`, `Scripts_Stock`, `Scripts_Diagnostics`, `Scripts_ImportCore`, `Scripts_Camera`, `Scripts_Review`.
+1. Substitua/crie os arquivos: novos nesta versão → `Barcodes.gs`, `Nfce.gs`, `Scripts_Perf`, `Scripts_Stock`, `Scripts_Diagnostics`, `Scripts_ImportCore`, `Scripts_Camera`, `Scripts_Review`.
 2. Execute **`migrateToLatestVersion()`** uma vez. Ela é idempotente e **não semeia dados**:
    - cria `PRODUTO_BARCODES` e colunas novas (`ALIASES_PRODUTOS.confidence`, `IMPORTACOES.estabelecimento/cnpj`, `CONFIG.SCHEMA_VERSION`), preservando linhas e colunas existentes;
    - **remove os checkboxes aplicados a ~1000 linhas vazias** e limpa as linhas residuais (causa dos falsos "registro sem ID");
@@ -168,7 +170,7 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido |
 | `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
 | `node dev/run-frontend-tests.js` | parser PT-BR, matching e thresholds, QR NFC-e, GS1 |
-| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 26 cenários no Chromium (Playwright) com latência RPC simulada de 700 ms |
+| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 27 cenários no Chromium (Playwright) com latência RPC simulada de 700 ms |
 | `node dev/benchmark.js <versão_anterior>` | custo por operação (chamadas ao Sheets e células) — não mede tempo real |
 
 Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.

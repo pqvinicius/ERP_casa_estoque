@@ -1,0 +1,65 @@
+<script>
+/**
+ * Baseline de performance real (gate de produção).
+ * Amostras persistidas no localStorage DESTE aparelho (sem nenhuma escrita extra no servidor).
+ * Por amostra: tempo percebido no cliente (c), tempo do servidor (s), etapas do servidor (st).
+ * transporte = c − s (overhead do google.script.run + rede), usado para separar gargalo de código × plataforma.
+ */
+const Perf={
+  KEY:'casa.perf.v1',MAX:300,MIN_SAMPLES:20,data:null,timer:null,
+  /** Metas do gate v3.2. metric: client | server | ui. */
+  GATES:[
+    {op:'ui_stock',label:'UI otimista (clique → pintura)',metric:'client',p95:300},
+    {op:'adjustStock',label:'adjustStock',metric:'client',p50:1000,p95:2500},
+    {op:'saveMarket',label:'saveMarket',metric:'client',p95:2500},
+    {op:'saveSettings',label:'saveSettings',metric:'client',p95:2500},
+    {op:'finalizePurchase',label:'finalizePurchase',metric:'client',p95:2500},
+    {op:'boot',label:'Boot (abrir → tela pronta)',metric:'client',p50:2000,p95:4000},
+    {op:'getAppData',label:'getAppData (chamada)',metric:'client'}
+  ],
+  load(){if(this.data)return this.data;try{this.data=JSON.parse(localStorage.getItem(this.KEY)||'{}')||{};}catch(error){this.data={};}return this.data;},
+  save(){try{localStorage.setItem(this.KEY,JSON.stringify(this.data||{}));}catch(error){}},
+  saveSoon(){clearTimeout(this.timer);this.timer=setTimeout(()=>this.save(),800);},
+  record(op,clientMs,serverPerf){
+    const data=this.load(),list=data[op]||(data[op]=[]),steps={};
+    Object.entries(serverPerf?.steps||{}).forEach(([step,ms])=>{steps[step]=Math.round(Number(ms)||0);});
+    list.push({t:Date.now(),c:Math.round(clientMs),s:serverPerf?.total_ms==null?null:Math.round(serverPerf.total_ms),st:Object.keys(steps).length?steps:null});
+    if(list.length>this.MAX)list.splice(0,list.length-this.MAX);
+    this.saveSoon();
+  },
+  /** Tempo do clique (event.timeStamp) até o próximo frame pintado. */
+  recordUi(op,eventTimeStamp){
+    const start=Number(eventTimeStamp)>0?eventTimeStamp:performance.now();
+    requestAnimationFrame(()=>requestAnimationFrame(()=>this.record(op,performance.now()-start,null)));
+  },
+  percentile(values,p){const sorted=values.filter(Number.isFinite).sort((a,b)=>a-b);if(!sorted.length)return null;const index=(sorted.length-1)*p,low=Math.floor(index),high=Math.ceil(index);return Math.round(sorted[low]+(sorted[high]-sorted[low])*(index-low));},
+  dist(values){return {p50:this.percentile(values,.5),p95:this.percentile(values,.95),max:values.length?Math.max(...values):null};},
+  stats(op){
+    const list=this.load()[op]||[],client=list.map(item=>item.c),server=list.filter(item=>item.s!=null).map(item=>item.s),transport=list.filter(item=>item.s!=null).map(item=>item.c-item.s),steps={};
+    list.forEach(item=>Object.entries(item.st||{}).forEach(([step,ms])=>{(steps[step]=steps[step]||[]).push(ms);}));
+    const stepStats={};Object.keys(steps).forEach(step=>{stepStats[step]=this.dist(steps[step]);});
+    return {n:list.length,since:list.length?list[0].t:null,client:this.dist(client),server:this.dist(server),transport:this.dist(transport),steps:stepStats};
+  },
+  /** Avaliação do gate: OK | ACIMA | INSUFICIENTE (n < MIN_SAMPLES). */
+  evaluate(gate){
+    const stats=this.stats(gate.op),value=stats[gate.metric==='server'?'server':'client'];
+    if(!gate.p50&&!gate.p95)return {stats,status:'INFO'};
+    if(stats.n<this.MIN_SAMPLES)return {stats,status:'INSUFICIENTE'};
+    const ok=(!gate.p50||value.p50<gate.p50)&&(!gate.p95||value.p95<gate.p95);
+    return {stats,status:ok?'OK':'ACIMA'};
+  },
+  report(){
+    const lines=['# Baseline de performance — Casa v'+(State.data?.version||''),'',`Aparelho: ${navigator.userAgent}`,`Gerado em: ${new Date().toISOString()}`,'','| Operação | n | P50 cliente | P95 cliente | P50 servidor | P95 servidor | P50 transporte | Meta | Status |','|---|---|---|---|---|---|---|---|---|'];
+    const fmt=value=>value==null?'—':`${value} ms`;
+    this.GATES.forEach(gate=>{const {stats,status}=this.evaluate(gate);lines.push(`| ${gate.label} | ${stats.n} | ${fmt(stats.client.p50)} | ${fmt(stats.client.p95)} | ${fmt(stats.server.p50)} | ${fmt(stats.server.p95)} | ${fmt(stats.transport.p50)} | ${[gate.p50&&`P50<${gate.p50}`,gate.p95&&`P95<${gate.p95}`].filter(Boolean).join(' ')||'—'} | ${status} |`);});
+    const steps=this.stats('adjustStock').steps;
+    lines.push('','## adjustStock por etapa (servidor)','','| Etapa | P50 | P95 | máx |','|---|---|---|---|');
+    Object.entries(steps).forEach(([step,value])=>lines.push(`| ${step} | ${fmt(value.p50)} | ${fmt(value.p95)} | ${fmt(value.max)} |`));
+    const transport=this.stats('adjustStock').transport;lines.push(`| transporte (google.script.run) | ${fmt(transport.p50)} | ${fmt(transport.p95)} | ${fmt(transport.max)} |`);
+    return lines.join('\n');
+  },
+  clear(){this.data={};this.save();},
+  /** Legado usado por telas antigas. */
+  summary(op){const stats=this.stats(op);return {amostras:stats.n,p50_ms:stats.client.p50||0,p95_ms:stats.client.p95||0};}
+};
+</script>

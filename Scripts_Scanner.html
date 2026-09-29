@@ -15,7 +15,7 @@ document.addEventListener('click',async event=>{
     if(action==='scan-for-product')openScanner('assign');
     if(action==='review-scan-item')openScanner('review');
     if(action==='scanner-start-live')await startLiveScanner();
-    if(action==='scan-stock'){StockSync.click(button.dataset.id,number(button.dataset.delta));}
+    if(action==='scan-stock'){StockSync.click(button.dataset.id,number(button.dataset.delta),event.timeStamp);}
     if(action==='scan-add-list'){setButtonLoading(button,true);try{const item=await server('saveListItem',{produto_id:button.dataset.id,quantidade:1,prioridade:'NORMAL'});Store.upsertListItem(item);Store.refreshViews('home','list','market');toast('Produto adicionado à lista');closeDialog('barcodeResultDialog');}finally{setButtonLoading(button,false);}}
     if(action==='scan-edit'){closeDialog('barcodeResultDialog');openProduct(productById(button.dataset.id));}
     if(action==='scan-register'){const pending=State.pendingBarcode;closeDialog('barcodeResultDialog');openProduct();$('#productForm [name=barcode]').value=pending?.value||'';$('#productForm [name=barcode_type]').value=pending?.format&&pending.format!=='QR_CODE'?pending.format:'';}

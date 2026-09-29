@@ -37,7 +37,7 @@ document.addEventListener('click',async event=>{
     if(action==='toggle-stock-filters')$('#stockFilters').classList.toggle('hidden');
     if(action==='open-product')openProduct();
     if(action==='edit-product')openProduct(productById(id));
-    if(action==='stock')StockSync.click(id,number(button.dataset.delta));
+    if(action==='stock')StockSync.click(id,number(button.dataset.delta),event.timeStamp);
     if(action==='zero-stock'){const ok=await confirmAction('Zerar estoque?','A alteração será registrada no histórico de movimentações.','Zerar');if(ok)StockSync.zero(id);}
     if(action==='archive-product')await archiveProduct(button);
     if(action==='remove-barcode')await removeBarcode(button,id);
