@@ -1,12 +1,24 @@
 <script>
 /** Boot: uma única chamada getAppData(). ZXing e Tesseract NÃO são carregados aqui (lazy). A câmera NÃO é acionada. */
+
+/** Símbolo global → parcial que o define. Detecta arquivo ausente, vazio ou desatualizado no projeto Apps Script. */
+const REQUIRED_MODULES={Store:'Scripts_Core',renderAll:'Scripts_Render',Perf:'Scripts_Perf',StockSync:'Scripts_Stock',runMutation:'Scripts_Actions',applyFullResetResult:'Scripts_System',renderDiagnosticsSummary:'Scripts_Diagnostics',parseReceiptText:'Scripts_ImportCore',ScannerService:'Scripts_Camera',handleScanResult:'Scripts_Scanner',runReceiptOcr:'Scripts_Ocr',ImportPipeline:'Scripts_Review'};
+function isDefined(name){try{return new Function(`return typeof ${name}!=='undefined'`)();}catch(error){return false;}}
+function missingPartials(){return [...new Set((window.__missingPartials||[]).concat(PERF_MISSING?['Scripts_Perf']:[],Object.entries(REQUIRED_MODULES).filter(([name])=>!isDefined(name)).map(([,file])=>file)))];}
+
+/** Telemetria nunca bloqueia o app: sem Scripts_Perf, métricas viram no-op. */
+const PERF_MISSING=!isDefined('Perf');
+if(PERF_MISSING)window.Perf={KEY:'casa.perf.v1',MIN_SAMPLES:20,GATES:[],record(){},recordUi(){},stats(){return {n:0,client:{},server:{},transport:{},steps:{}};},evaluate(){return {stats:this.stats(),status:'INFO'};},report(){return 'Scripts_Perf ausente: métricas desativadas.';},clear(){},save(){},summary(){return {amostras:0,p50_ms:0,p95_ms:0};}};
+
 async function boot(){
-  const started=performance.now();
+  const started=performance.now(),missing=missingPartials(),blocking=missing.filter(file=>file!=='Scripts_Perf');
+  if(blocking.length){document.getElementById('loadingScreen').innerHTML=`<div class="brand-mark"><span class="material-symbols-rounded">error</span></div><h2>Instalação incompleta</h2><p>Crie ou atualize no projeto Apps Script: <b>${blocking.join(', ')}</b>, confira os includes do <b>Index.html</b> e publique uma nova versão.</p><button class="button" onclick="location.reload()">Tentar novamente</button>`;return;}
   try{
     State.data=await server('getAppData',opts({timeout:60000}));
     State.data.barcodes=State.data.barcodes||[];
     const serverPerf=State.data.perf;Perf.record('getAppData',performance.now()-started,serverPerf);delete State.data.perf;
     renderAll();navigate('home');$('#appShell').classList.remove('is-loading');$('#loadingScreen').remove();
+    if(missing.length)toast(`Atualize no Apps Script: ${missing.join(', ')} (e o Index.html). Métricas desativadas.`,'error');
     requestAnimationFrame(()=>requestAnimationFrame(()=>Perf.record('boot',performance.now(),serverPerf)));
   }catch(error){$('#loadingScreen').innerHTML=`<div class="brand-mark"><span class="material-symbols-rounded">error</span></div><h2>Não foi possível carregar</h2><p>${esc(error.message)}</p><button class="button" onclick="location.reload()">Tentar novamente</button>`;}
 }

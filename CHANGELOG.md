@@ -7,11 +7,23 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 3.2.1 | 6 | 2026-09-29 | Não (bootstrap automático) | Sim | Hotfix: boot resiliente a parcial ausente |
 | 3.2.0 | 6 | 2026-09-29 | `migrateToLatestVersion()` | Sim | [PR #1](https://github.com/pqvinicius/ERP_casa_estoque/pull/1) · `RELATORIO_V3.2.md` |
 | 3.0.1 | — | anterior | `migrateToLatestVersion()` | Sim | `HOTFIX_CANCEL_RESET.md` (histórico) |
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [3.2.1] — 2026-09-29 · schema 6
+
+### Corrigido
+- **"Não foi possível carregar — Perf is not defined"** após atualizar os arquivos: o `Scripts_Init` novo rodava sem o parcial `Scripts_Perf` (Index.html antigo no projeto ou `Scripts_Perf` vazio). Métricas passaram a ser opcionais: sem `Scripts_Perf` o app abre normalmente, com métricas desativadas e aviso.
+
+### Adicionado
+- `include()` não derruba mais a página quando um parcial não existe; o boot verifica os módulos obrigatórios e mostra **"Instalação incompleta"** com o nome exato do arquivo faltante/desatualizado.
+
+### Implantação
+- Atualizar `code.gs`, `Config.gs`, `Scripts_Init` e conferir `Index.html` (deve conter `include('Scripts_Perf')`) e `Scripts_Perf`. Nova versão da implantação. Sem migração (o bootstrap atualiza `APP_VERSION` sozinho).
 
 ## [3.2.0] — 2026-09-29 · schema 6
 
