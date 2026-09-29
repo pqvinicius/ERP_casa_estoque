@@ -1,4 +1,5 @@
 <script>
+/** Redefinições. O backend revalida a confirmação "REDEFINIR"; o cliente reconstrói o estado sem getAppData(). */
 let systemResetPending=false;
 
 document.addEventListener('click',async event=>{
@@ -6,7 +7,7 @@ document.addEventListener('click',async event=>{
   try{
     if(button.dataset.action==='reset-preferences')await resetPreferences(button);
     if(button.dataset.action==='open-full-reset')openFullResetDialog();
-    if(button.dataset.action==='confirm-full-reset'){closeDialog('resetAllDialog');showFormError('resetBackupError','');openDialog('resetBackupDialog');}
+    if(button.dataset.action==='confirm-full-reset'){if($('#resetConfirmationInput').value!=='REDEFINIR')return;closeDialog('resetAllDialog');showFormError('resetBackupError','');openDialog('resetBackupDialog');}
     if(button.dataset.action==='execute-full-reset')await executeFullReset(button,button.dataset.backup==='true');
   }catch(error){console.error(error);}
 });
@@ -16,10 +17,9 @@ $('#resetConfirmationInput').addEventListener('input',event=>{$('#confirmFullRes
 async function resetPreferences(button){
   if(systemResetPending)return;systemResetPending=true;
   try{
-    const ok=await confirmAction('Restaurar as configurações padrão?','Seus produtos, mercados, compras e histórico serão preservados.');if(!ok)return;
-    setButtonLoading(button,true);const result=await server('resetPreferencesToDefaults');State.data.config={...result.config};
-    const budget=number(result.config.ORCAMENTO_MENSAL);State.data.summary.orcamento_mensal=budget;State.data.summary.saldo_orcamento=budget-number(State.data.summary.gasto_mes);State.data.summary.orcamento_percentual=budget?number(State.data.summary.gasto_mes)/budget*100:0;
-    renderHome();renderMarket();renderSettings();toast('Configurações restauradas');
+    const ok=await confirmAction('Restaurar as configurações padrão?','Categorias, produtos, mercados, estoque, compras e histórico serão preservados.','Restaurar');if(!ok)return;
+    setButtonLoading(button,true);const result=await server('resetPreferencesToDefaults',opts({timeout:30000}));
+    State.data.config={...State.data.config,...result.config};Store.refreshViews('home','market','stock');renderSettings();toast('Configurações restauradas');
   }catch(error){toast(error.message,'error');}
   finally{setButtonLoading(button,false);systemResetPending=false;}
 }
@@ -29,8 +29,9 @@ function openFullResetDialog(){if(systemResetPending)return;$('#resetConfirmatio
 async function executeFullReset(button,withBackup){
   if(systemResetPending)return;systemResetPending=true;showFormError('resetBackupError','');setButtonLoading(button,true);
   try{
-    if(withBackup){const backup=await server('createBackup');toast(`Backup criado: ${backup.name}`);}
-    const result=await server('resetAllDataPreserveCategories',{confirmationText:'REDEFINIR'});
+    if(StockSync.hasPending())StockSync.flushAll();
+    if(withBackup){const backup=await server('createBackup',opts({timeout:120000}));toast(`Backup criado: ${backup.name}`);}
+    const result=await server('resetAllDataPreserveCategories',{confirmationText:'REDEFINIR'},opts({timeout:120000}));
     await clearClientPersistence();applyFullResetResult(result);closeDialog('resetBackupDialog');toast('Todos os dados foram redefinidos');
   }catch(error){showFormError('resetBackupError',error.message);toast(error.message,'error');}
   finally{setButtonLoading(button,false);systemResetPending=false;}
@@ -44,8 +45,10 @@ async function clearClientPersistence(){
 }
 
 function applyFullResetResult(result){
-  const budget=number(result.config.ORCAMENTO_MENSAL);State.data={version:result.appVersion,generated_at:new Date().toISOString(),products:[],categories:result.categories||[],list:[],markets:[],sessions:[],open_session:null,config:result.config,summary:{produtos_ativos:0,categorias_ativas:(result.categories||[]).filter(item=>bool(item.ativo)).length,estoques_baixos:0,itens_lista:0,gasto_mes:0,orcamento_mensal:budget,orcamento_percentual:0,saldo_orcamento:budget,estimativa_lista:0,ticket_medio:0},favorites:[],alerts:[],analytics:{monthly:[],by_category:[],by_market:[]}};
-  State.view='home';State.category='ALL';State.historyTab='purchases';State.market={items:{}};State.stockSync={};State.importDraft=null;State.pendingOcrItem=null;State.pendingBarcodeImportId=null;State.pendingBarcode=null;State.scannerMode=null;Ocr.references=null;
+  const budget=number(result.config.ORCAMENTO_MENSAL),categories=result.categories||[];
+  State.data={version:result.appVersion,schema_version:result.schemaVersion,generated_at:new Date().toISOString(),products:[],categories,list:[],markets:[],barcodes:[],sessions:[],open_session:null,config:result.config,summary:{produtos_ativos:0,categorias_ativas:categories.length,estoques_baixos:0,itens_lista:0,gasto_mes:0,orcamento_mensal:budget,orcamento_percentual:0,saldo_orcamento:budget,estimativa_lista:0,ticket_medio:0},favorites:[],alerts:[],analytics:{monthly:[],by_category:[],by_market:[]}};
+  State.view='home';State.category='ALL';State.historyTab='purchases';State.market={items:{}};State.importDraft=null;State.pendingOcrItem=null;State.pendingBarcodeImportId=null;State.pendingBarcode=null;State.aliases=null;State.nfceContext=null;
+  Object.keys(StockSync.queues).forEach(id=>clearTimeout(StockSync.queues[id].timer));StockSync.queues={};
   if($('#stockSearch'))$('#stockSearch').value='';if($('#filterLow'))$('#filterLow').checked=false;if($('#filterFavorites'))$('#filterFavorites').checked=false;if($('#stockSort'))$('#stockSort').value='category';
   renderAll();navigate('home');
 }

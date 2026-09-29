@@ -1,0 +1,140 @@
+<script>
+/**
+ * Diagnóstico de capacidade da câmera e ScannerService.
+ * Regra: getUserMedia() SOMENTE após gesto explícito do usuário; nunca no carregamento.
+ * "Permissão negada" só é exibida com evidência (estado 'denied' ou prompt realmente respondido).
+ */
+const CAMERA_STATUS_MESSAGES={
+  AVAILABLE:'Câmera ao vivo disponível.',
+  API_UNAVAILABLE:'Este navegador não oferece câmera ao vivo. Use “Tirar foto” ou “Escolher imagem”.',
+  INSECURE_CONTEXT:'A câmera ao vivo exige HTTPS. Use “Tirar foto” ou “Escolher imagem”.',
+  BLOCKED_BY_EMBEDDING:'Câmera ao vivo não está disponível neste contexto. Use “Tirar foto” ou “Escolher imagem”.',
+  USER_DENIED:'O acesso à câmera está bloqueado para este site no navegador. Libere nas configurações do site ou use a foto.',
+  NO_CAMERA:'Nenhuma câmera foi encontrada neste aparelho. Use “Escolher imagem”.',
+  CAMERA_BUSY:'A câmera está em uso por outro aplicativo. Feche-o ou use a foto.',
+  CONSTRAINT_ERROR:'A câmera não aceitou a configuração solicitada. Use a foto.',
+  UNKNOWN:'Não foi possível abrir a câmera ao vivo. Use “Tirar foto” ou “Escolher imagem”.'
+};
+
+function cameraPolicyAllows(){
+  try{const policy=document.permissionsPolicy||document.featurePolicy;if(policy&&typeof policy.allowsFeature==='function')return policy.allowsFeature('camera');}catch(error){}
+  return null;
+}
+async function cameraPermissionState(){
+  try{if(!navigator.permissions?.query)return 'unknown';const status=await navigator.permissions.query({name:'camera'});return status.state;}catch(error){return 'unknown';}
+}
+function browserInfo(){
+  const ua=navigator.userAgent||'',brand=(navigator.userAgentData?.brands||[]).map(item=>item.brand).filter(name=>!/not.?a.?brand/i.test(name)).join(', ');
+  const browser=brand||(/Edg\//.test(ua)?'Edge':/SamsungBrowser/.test(ua)?'Samsung Internet':/Firefox\//.test(ua)?'Firefox':/CriOS|Chrome\//.test(ua)?'Chrome':/Safari\//.test(ua)?'Safari':'Desconhecido');
+  return {browser,platform:navigator.userAgentData?.platform||navigator.platform||'',mobile:Boolean(navigator.userAgentData?.mobile??/Android|iPhone|iPad/i.test(ua))};
+}
+
+/** Classifica uma exceção de getUserMedia com base em evidências, não só no nome. */
+function classifyCameraError(error,context){
+  const name=error?.name||'',message=String(error?.message||error||'');
+  if(/NotAllowedError|SecurityError|PermissionDeniedError/.test(name)){
+    if(context.policy===false||/permissions? policy|feature policy|not allowed in this document|disallowed by permissions|iframe/i.test(message))return 'BLOCKED_BY_EMBEDDING';
+    if(context.permissionBefore==='denied'||context.permissionAfter==='denied'&&!context.inIframe)return 'USER_DENIED';
+    if(context.permissionBefore==='prompt'&&context.elapsed>600)return 'USER_DENIED';
+    if(context.inIframe&&context.elapsed<=600)return 'BLOCKED_BY_EMBEDDING';
+    return context.permissionAfter==='denied'?'USER_DENIED':'UNKNOWN';
+  }
+  if(/NotFoundError|DevicesNotFoundError/.test(name))return 'NO_CAMERA';
+  if(/NotReadableError|TrackStartError|AbortError/.test(name))return 'CAMERA_BUSY';
+  if(/OverconstrainedError|ConstraintNotSatisfiedError/.test(name))return 'CONSTRAINT_ERROR';
+  if(/TypeError/.test(name)&&!navigator.mediaDevices?.getUserMedia)return 'API_UNAVAILABLE';
+  return 'UNKNOWN';
+}
+
+/**
+ * diagnoseCameraCapability({probe}) — probe=false não toca na câmera (seguro para a tela de Diagnóstico).
+ * probe=true (somente após clique) tenta getUserMedia e devolve {status, stream?}.
+ */
+async function diagnoseCameraCapability(options={}){
+  let inIframe=true;try{inIframe=window.self!==window.top;}catch(error){inIframe=true;}
+  const report={secureContext:window.isSecureContext===true,mediaDevices:Boolean(navigator.mediaDevices),getUserMedia:Boolean(navigator.mediaDevices?.getUserMedia),inIframe,policy:cameraPolicyAllows(),permission:await cameraPermissionState(),barcodeDetector:'BarcodeDetector' in window,...browserInfo(),exceptionName:'',exceptionMessage:'',status:'UNKNOWN',probed:false};
+  if(!report.secureContext)report.status='INSECURE_CONTEXT';
+  else if(!report.mediaDevices||!report.getUserMedia)report.status='API_UNAVAILABLE';
+  else if(report.policy===false)report.status='BLOCKED_BY_EMBEDDING';
+  else if(report.permission==='denied'&&!report.inIframe)report.status='USER_DENIED';
+  else report.status='AVAILABLE';
+  if(options.probe&&report.status==='AVAILABLE'){
+    report.probed=true;const started=performance.now();
+    try{
+      let stream;
+      try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});}
+      catch(error){if(!/Overconstrained|ConstraintNotSatisfied/.test(error?.name))throw error;stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});}
+      report.stream=stream;report.status='AVAILABLE';
+    }catch(error){
+      report.exceptionName=error?.name||'';report.exceptionMessage=String(error?.message||error);
+      report.status=classifyCameraError(error,{policy:report.policy,inIframe:report.inIframe,permissionBefore:report.permission,permissionAfter:await cameraPermissionState(),elapsed:performance.now()-started});
+    }
+  }
+  report.message=CAMERA_STATUS_MESSAGES[report.status];
+  if(report.probed)State.camera={status:report.status,at:Date.now(),exception:report.exceptionName};
+  return report;
+}
+
+/* ------------------------------ ScannerService ------------------------------ */
+const ZXING_URL='https://cdn.jsdelivr.net/npm/@zxing/browser@0.2.1/umd/zxing-browser.min.js';
+const LazyScripts={};
+function loadScriptOnce(url,globalName){
+  if(globalName&&window[globalName])return Promise.resolve(window[globalName]);if(LazyScripts[url])return LazyScripts[url];
+  LazyScripts[url]=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=url;script.async=true;script.crossOrigin='anonymous';script.onload=()=>resolve(globalName?window[globalName]:true);script.onerror=()=>{delete LazyScripts[url];script.remove();reject(new Error('Não foi possível carregar a biblioteca gratuita. Verifique a conexão.'));};document.head.appendChild(script);});
+  return LazyScripts[url];
+}
+
+const ScannerService={
+  NATIVE_FORMATS:{product:['ean_13','ean_8','upc_a','upc_e','code_128','qr_code'],nfce:['qr_code']},
+  formatName(format){const value=String(format||'').toUpperCase().replace(/-/g,'_');return {EAN13:'EAN_13',EAN8:'EAN_8',UPCA:'UPC_A',UPCE:'UPC_E',CODE128:'CODE_128',QRCODE:'QR_CODE'}[value.replace(/_/g,'')]||value;},
+  async nativeDetector(mode){
+    if(!('BarcodeDetector' in window))return null;
+    try{const supported=await BarcodeDetector.getSupportedFormats(),formats=this.NATIVE_FORMATS[mode==='nfce'?'nfce':'product'].filter(format=>supported.includes(format));return formats.length?new BarcodeDetector({formats}):null;}catch(error){return null;}
+  },
+  async zxingReader(mode){
+    await loadScriptOnce(ZXING_URL,'ZXingBrowser');
+    const reader=new ZXingBrowser.BrowserMultiFormatReader(),F=ZXingBrowser.BarcodeFormat;
+    try{reader.possibleFormats=mode==='nfce'?[F.QR_CODE]:[F.EAN_13,F.EAN_8,F.UPC_A,F.UPC_E,F.CODE_128,F.QR_CODE];}catch(error){}
+    return reader;
+  },
+  zxingFormat(result){const raw=result?.getBarcodeFormat?.();return this.formatName(window.ZXingBrowser?.BarcodeFormat?.[raw]||raw);},
+  /** ImageScanner: funciona mesmo quando getUserMedia está bloqueado (input file com capture). */
+  async scanImage(file,mode){
+    const bitmap=await createImageBitmap(file),attempts=[];
+    const detector=await this.nativeDetector(mode);
+    if(detector){try{const results=await detector.detect(bitmap);if(results.length){bitmap.close?.();return{value:results[0].rawValue,format:this.formatName(results[0].format),engine:'BarcodeDetector'};}}catch(error){attempts.push(error.message);}}
+    const reader=await this.zxingReader(mode);
+    for(const variant of [{max:1600,rotate:0},{max:1000,rotate:0},{max:1600,rotate:90},{max:2400,rotate:0}]){
+      const canvas=drawImageVariant(bitmap,variant.max,variant.rotate);
+      try{const result=reader.decodeFromCanvas(canvas);if(result){bitmap.close?.();return{value:result.getText(),format:this.zxingFormat(result),engine:'ZXing'};}}catch(error){attempts.push(error?.name||'NotFound');}
+    }
+    bitmap.close?.();return null;
+  },
+  /** LiveCameraScanner: recebe um stream já autorizado por gesto do usuário. */
+  /** Cria o controlador ANTES de qualquer await: fechar o scanner durante o carregamento sempre desliga a câmera. */
+  createLive(stream,video){
+    return {stream,video,frame:null,controls:null,stopped:false,stop(){this.stopped=true;if(this.frame)cancelAnimationFrame(this.frame);this.frame=null;try{this.controls?.stop();}catch(error){}this.controls=null;this.stream?.getTracks().forEach(track=>track.stop());this.stream=null;if(this.video){this.video.pause();this.video.srcObject=null;}}};
+  },
+  async startLive(scanner,mode,onResult,onStatus){
+    const video=scanner.video;video.srcObject=scanner.stream;await video.play().catch(()=>{});if(scanner.stopped)return scanner;
+    const detector=await this.nativeDetector(mode);
+    if(detector){
+      onStatus('Aponte a câmera para o código');
+      const loop=async()=>{if(scanner.stopped)return;try{const results=await detector.detect(video);if(results.length&&!scanner.stopped){onResult({value:results[0].rawValue,format:this.formatName(results[0].format),engine:'BarcodeDetector'});return;}}catch(error){}scanner.frame=requestAnimationFrame(loop);};
+      scanner.frame=requestAnimationFrame(loop);return scanner;
+    }
+    onStatus('Carregando leitor gratuito (ZXing)…');
+    const reader=await this.zxingReader(mode);if(scanner.stopped)return scanner;
+    onStatus('Aponte a câmera para o código');
+    const controls=await reader.decodeFromVideoElement(video,(result)=>{if(result&&!scanner.stopped)onResult({value:result.getText(),format:this.zxingFormat(result),engine:'ZXing'});});
+    if(scanner.stopped){try{controls.stop();}catch(error){}}else scanner.controls=controls;
+    return scanner;
+  }
+};
+
+function drawImageVariant(bitmap,max,rotate){
+  const scale=Math.min(1,max/Math.max(bitmap.width,bitmap.height)),width=Math.round(bitmap.width*scale),height=Math.round(bitmap.height*scale),canvas=document.createElement('canvas'),turned=rotate%180!==0;
+  canvas.width=turned?height:width;canvas.height=turned?width:height;const context=canvas.getContext('2d',{willReadFrequently:true});
+  context.translate(canvas.width/2,canvas.height/2);context.rotate(rotate*Math.PI/180);context.drawImage(bitmap,-width/2,-height/2,width,height);return canvas;
+}
+</script>

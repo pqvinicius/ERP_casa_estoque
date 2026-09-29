@@ -1,123 +1,191 @@
+/** Produtos, categorias e mercados. Todas as funções *_ de mutação devem rodar dentro de withDocumentLock_. */
+
 function upsertProduct_(payload) {
-  payload=payload||{};
-  var name=text_(payload.produto);
-  assert_(name,'Informe o nome do produto.');
-  var categoryId=assertId_(payload.categoria_id,'Categoria');
-  var category=findRecord_(TABLES.CATEGORIES,'categoria_id',categoryId);
-  assert_(category && truthy_(category.ativo),'Selecione uma categoria ativa.');
-  var stock=Math.max(0,integer_(payload.estoque_atual,0));
-  var minimum=Math.max(0,integer_(payload.estoque_minimo,0));
-  var ideal=Math.max(0,integer_(payload.estoque_ideal,0));
-  assert_(ideal>=minimum,'O estoque ideal deve ser maior ou igual ao mínimo.');
-  var id=text_(payload.produto_id);
-  var allProducts=readTable_(TABLES.PRODUCTS);
-  var duplicate=allProducts.filter(function(product){
-    return String(product.produto_id)!==id && truthy_(product.ativo) && normalizeName_(product.produto)===normalizeName_(name);
-  })[0];
-  assert_(!duplicate,'Já existe um produto ativo com esse nome.');
-  var barcode=text_(payload.barcode).replace(/\s+/g,'');
-  if(barcode){
-    var barcodeDuplicate=allProducts.filter(function(product){return String(product.produto_id)!==id && text_(product.barcode)===barcode;})[0];
-    assert_(!barcodeDuplicate,'Este código de barras já está vinculado a '+barcodeDuplicate.produto+'.');
-  }
-  var changes={
-    produto:name,categoria_id:categoryId,estoque_atual:stock,estoque_minimo:minimum,estoque_ideal:ideal,
-    favorito:truthy_(payload.favorito),ativo:true,lista_auto:payload.lista_auto!==false && !['false','0'].includes(String(payload.lista_auto).toLowerCase()),
-    unidade_padrao:text_(payload.unidade_padrao)||'unidade',observacao:text_(payload.observacao),
-    recorrente:truthy_(payload.recorrente),intervalo_dias:truthy_(payload.recorrente)?Math.max(1,integer_(payload.intervalo_dias,30)):'',
-    barcode:barcode,barcode_type:text_(payload.barcode_type),marca:text_(payload.marca),descricao_embalagem:text_(payload.descricao_embalagem),atualizado_em:now_()
+  payload = payload || {};
+  var name = text_(payload.produto);
+  assert_(name, 'Informe o nome do produto.');
+  var categoryId = assertId_(payload.categoria_id, 'Categoria');
+  var category = readTable_(TABLES.CATEGORIES, {skipIncomplete: true}).filter(function (item) { return String(item.categoria_id) === categoryId; })[0];
+  assert_(category && truthy_(category.ativo), 'Selecione uma categoria ativa.');
+  var stock = Math.max(0, integer_(payload.estoque_atual, 0));
+  var minimum = Math.max(0, integer_(payload.estoque_minimo, 0));
+  var ideal = Math.max(0, integer_(payload.estoque_ideal, 0));
+  assert_(ideal >= minimum, 'O estoque ideal deve ser maior ou igual ao mínimo.');
+  var id = text_(payload.produto_id);
+  var products = readTable_(TABLES.PRODUCTS, {skipIncomplete: true});
+  assert_(!products.some(function (product) {
+    return String(product.produto_id) !== id && truthy_(product.ativo) && normalizeName_(product.produto) === normalizeName_(name);
+  }), 'Já existe um produto ativo com esse nome.');
+  var barcode = normalizeBarcode_(payload.barcode);
+  if (barcode) assertBarcodeAvailable_(barcode, id);
+  var changes = {
+    produto: name, categoria_id: categoryId, estoque_atual: stock, estoque_minimo: minimum, estoque_ideal: ideal,
+    favorito: truthy_(payload.favorito), ativo: true,
+    lista_auto: payload.lista_auto !== false && ['false','0'].indexOf(String(payload.lista_auto).toLowerCase()) < 0,
+    unidade_padrao: text_(payload.unidade_padrao) || 'unidade', observacao: text_(payload.observacao),
+    recorrente: truthy_(payload.recorrente), intervalo_dias: truthy_(payload.recorrente) ? Math.max(1, integer_(payload.intervalo_dias, 30)) : '',
+    marca: text_(payload.marca), descricao_embalagem: text_(payload.descricao_embalagem), atualizado_em: now_()
   };
-  if(id){
-    var old=findRecord_(TABLES.PRODUCTS,'produto_id',id);
-    assert_(old,'Produto não encontrado.');
-    updateRecord_(TABLES.PRODUCTS,'produto_id',id,changes);
-    if(number_(old.estoque_atual)!==stock) appendMovement_(id,'AJUSTE',Math.abs(stock-number_(old.estoque_atual)),number_(old.estoque_atual),stock,'EDICAO_PRODUTO','',text_(payload.observacao));
-    return id;
+  var product, previousStock;
+  if (id) {
+    product = products.filter(function (item) { return String(item.produto_id) === id; })[0];
+    assert_(product, 'Produto não encontrado.');
+    previousStock = integer_(product.estoque_atual, 0);
+    Object.keys(changes).forEach(function (key) { product[key] = changes[key]; });
+    writeRecords_(TABLES.PRODUCTS, [product]);
+    if (previousStock !== stock) appendLog_(TABLES.MOVEMENTS, [movementRecord_(id, stock > previousStock ? 'ENTRADA' : 'SAIDA', Math.abs(stock - previousStock), previousStock, stock, 'EDICAO_PRODUTO', '', text_(payload.observacao))]);
+  } else {
+    id = uid_('PRD'); previousStock = 0;
+    product = changes; product.produto_id = id; product.criado_em = now_();
+    product.ultima_compra = ''; product.ultimo_preco = ''; product.preco_medio = '';
+    appendObjects_(TABLES.PRODUCTS, [product]);
+    if (stock) appendLog_(TABLES.MOVEMENTS, [movementRecord_(id, 'ENTRADA', stock, 0, stock, 'CADASTRO', '', 'Estoque inicial')]);
   }
-  id=uid_('PRD');
-  changes.produto_id=id;
-  changes.criado_em=now_();
-  changes.ultima_compra=''; changes.ultimo_preco=''; changes.preco_medio='';
-  appendObjects_(TABLES.PRODUCTS,[changes]);
-  if(stock) appendMovement_(id,'ENTRADA',stock,0,stock,'CADASTRO','','Estoque inicial');
-  return id;
+  if (barcode) ensureProductBarcode_(id, barcode, payload.barcode_type);
+  var listMutation = syncSmartListForProduct_(product, previousStock, true);
+  return {product: decorateProduct_(product, categoryMap_()), lista_delta: publicListDelta_(listMutation, product), barcodes: barcodesForProduct_(id)};
 }
 
-function adjustStock_(productId, delta, setToZero) {
-  productId=assertId_(productId,'Produto');
-  var products=readTable_(TABLES.PRODUCTS), originalProducts=products.map(function(item){return Object.assign({},item);});
-  var movements=readTable_(TABLES.MOVEMENTS), originalMovements=movements.map(function(item){return Object.assign({},item);});
-  var target=null, movement=null;
-  products.forEach(function(product){
-    if(String(product.produto_id)===productId){
-      target=product;
-      var before=Math.max(0,integer_(product.estoque_atual,0));
-      var after=setToZero?0:Math.max(0,before+integer_(delta,0));
-      product.estoque_atual=after; product.atualizado_em=now_();
-      if(before!==after) movement={movimentacao_id:uid_('MOV'),data_hora:now_(),produto_id:productId,tipo:after>before?'ENTRADA':'SAIDA',quantidade:Math.abs(after-before),estoque_antes:before,estoque_depois:after,origem:setToZero?'ZEROU':'AJUSTE_APP',referencia_id:'',observacao:''};
-    }
-  });
-  assert_(target && truthy_(target.ativo),'Produto ativo não encontrado.');
-  if(!movement) return;
-  movements.push(movement);
-  try { replaceTableRows_(TABLES.PRODUCTS,products); replaceTableRows_(TABLES.MOVEMENTS,movements); }
-  catch(error){
-    try { replaceTableRows_(TABLES.PRODUCTS,originalProducts); replaceTableRows_(TABLES.MOVEMENTS,originalMovements); } catch(rollbackError) { console.error('Rollback do estoque falhou: '+rollbackError.message); }
-    throw new Error('O estoque não foi alterado. Detalhe: '+error.message);
-  }
+function movementRecord_(productId, type, quantity, before, after, origin, referenceId, note) {
+  return {movimentacao_id: uid_('MOV'), data_hora: now_(), produto_id: productId, tipo: type, quantidade: quantity, estoque_antes: before, estoque_depois: after, origem: origin, referencia_id: referenceId || '', observacao: note || ''};
 }
 
-function appendMovement_(productId,type,quantity,before,after,origin,referenceId,note) {
-  appendObjects_(TABLES.MOVEMENTS,[{
-    movimentacao_id:uid_('MOV'),data_hora:now_(),produto_id:productId,tipo:type,quantidade:quantity,
-    estoque_antes:before,estoque_depois:after,origem:origin,referencia_id:referenceId||'',observacao:note||''
-  }]);
+function appendMovement_(productId, type, quantity, before, after, origin, referenceId, note) {
+  appendLog_(TABLES.MOVEMENTS, [movementRecord_(productId, type, quantity, before, after, origin, referenceId, note)]);
 }
+
+function setProductArchived_(productId, archived) {
+  productId = assertId_(productId, 'Produto');
+  var products = readTable_(TABLES.PRODUCTS, {skipIncomplete: true});
+  var product = products.filter(function (item) { return String(item.produto_id) === productId; })[0];
+  assert_(product, 'Produto não encontrado.');
+  if (!archived) assert_(!products.some(function (item) {
+    return String(item.produto_id) !== productId && truthy_(item.ativo) && normalizeName_(item.produto) === normalizeName_(product.produto);
+  }), 'Já existe um produto ativo com esse nome.');
+  product.ativo = !archived; product.atualizado_em = now_();
+  writeRecords_(TABLES.PRODUCTS, [product]);
+  var removed = archived ? removePendingForProduct_(productId) : [];
+  var listMutation = archived ? {action: 'NONE', item: null} : syncSmartListForProduct_(product, null, true);
+  return {produto_id: productId, ativo: !archived, product: archived ? null : decorateProduct_(product, categoryMap_()), removed_list_ids: removed, lista_delta: publicListDelta_(listMutation, product)};
+}
+
+function decorateProduct_(product, categories) {
+  var copy = publicObject_(product), cat = categories[String(product.categoria_id)];
+  copy.produto_id = String(product.produto_id);
+  copy.categoria = cat ? cat.categoria : 'Outros'; copy.categoria_icone = cat && cat.icone ? cat.icone : 'category';
+  copy.estoque_atual = integer_(product.estoque_atual); copy.estoque_minimo = integer_(product.estoque_minimo); copy.estoque_ideal = integer_(product.estoque_ideal);
+  copy.ultimo_preco = number_(product.ultimo_preco); copy.preco_medio = number_(product.preco_medio);
+  copy.favorito = truthy_(product.favorito); copy.lista_auto = truthy_(product.lista_auto); copy.recorrente = truthy_(product.recorrente); copy.ativo = truthy_(product.ativo);
+  copy.stock_status = stockStatus_(copy.estoque_atual, copy.estoque_minimo);
+  return copy;
+}
+
+function decorateListItem_(item, product, categories) {
+  var copy = publicObject_(item), cat = product ? categories[String(product.categoria_id)] : null;
+  copy.produto = product ? product.produto : 'Produto arquivado'; copy.categoria = cat ? cat.categoria : 'Outros';
+  copy.categoria_id = product ? product.categoria_id : ''; copy.ultimo_preco = product ? number_(product.ultimo_preco) : 0;
+  copy.quantidade = integer_(item.quantidade, 1);
+  copy.valor_estimado = roundMoney_(copy.quantidade * copy.ultimo_preco);
+  return copy;
+}
+
+function publicListDelta_(mutation, product) {
+  mutation = mutation || {action: 'NONE', item: null};
+  return {action: mutation.action, item: mutation.item ? decorateListItem_(mutation.item, product, categoryMap_()) : null, removed_id: mutation.removed_id || ''};
+}
+
+function categoryMap_() {
+  var map = {}; cachedReferenceTable_(TABLES.CATEGORIES).forEach(function (category) { map[String(category.categoria_id)] = category; }); return map;
+}
+
+/* ------------------------------ Categorias ------------------------------ */
 
 function upsertCategory_(payload) {
-  payload=payload||{}; var name=text_(payload.categoria); assert_(name,'Informe o nome da categoria.');
-  var id=text_(payload.categoria_id), all=readTable_(TABLES.CATEGORIES);
-  assert_(!all.some(function(c){return String(c.categoria_id)!==id && truthy_(c.ativo) && normalizeName_(c.categoria)===normalizeName_(name);}), 'Já existe uma categoria ativa com esse nome.');
-  if(id){ updateRecord_(TABLES.CATEGORIES,'categoria_id',id,{categoria:name,icone:text_(payload.icone)||'category',ativo:true});invalidateReferenceCache_(TABLES.CATEGORIES);return id; }
-  id=uid_('CAT');
-  appendObjects_(TABLES.CATEGORIES,[{categoria_id:id,categoria:name,icone:text_(payload.icone)||'category',ordem:all.length+1,ativo:true}]);
-  invalidateReferenceCache_(TABLES.CATEGORIES);return id;
+  payload = payload || {}; var name = text_(payload.categoria); assert_(name, 'Informe o nome da categoria.');
+  var id = text_(payload.categoria_id), all = readTable_(TABLES.CATEGORIES, {skipIncomplete: true});
+  assert_(!all.some(function (c) { return String(c.categoria_id) !== id && truthy_(c.ativo) && normalizeName_(c.categoria) === normalizeName_(name); }), 'Já existe uma categoria ativa com esse nome.');
+  var record;
+  if (id) {
+    record = all.filter(function (c) { return String(c.categoria_id) === id; })[0]; assert_(record, 'Categoria não encontrada.');
+    record.categoria = name; record.icone = text_(payload.icone) || record.icone || 'category'; record.ativo = true;
+    writeRecords_(TABLES.CATEGORIES, [record]);
+  } else {
+    record = {categoria_id: uid_('CAT'), categoria: name, icone: text_(payload.icone) || 'category', ordem: all.length + 1, ativo: true};
+    appendObjects_(TABLES.CATEGORIES, [record]);
+  }
+  invalidateReferenceCache_(TABLES.CATEGORIES);
+  return publicObject_(record);
 }
 
 function reorderCategories_(categoryIds) {
-  assert_(Array.isArray(categoryIds),'Ordem de categorias inválida.');
-  var rank={}; categoryIds.forEach(function(id,index){rank[String(id)]=index+1;});
-  var records=readTable_(TABLES.CATEGORIES);
-  records.forEach(function(category){if(rank[String(category.categoria_id)]) category.ordem=rank[String(category.categoria_id)];});
-  replaceTableRows_(TABLES.CATEGORIES,records);
+  assert_(Array.isArray(categoryIds), 'Ordem de categorias inválida.');
+  var rank = {}; categoryIds.forEach(function (id, index) { rank[String(id)] = index + 1; });
+  var records = readTable_(TABLES.CATEGORIES, {skipIncomplete: true}), changed = [];
+  records.forEach(function (category) { var next = rank[String(category.categoria_id)]; if (next && number_(category.ordem) !== next) { category.ordem = next; changed.push(category); } });
+  writeRecords_(TABLES.CATEGORIES, changed);
   invalidateReferenceCache_(TABLES.CATEGORIES);
+  return records.filter(function (category) { return truthy_(category.ativo); }).sort(function (a, b) { return number_(a.ordem) - number_(b.ordem); }).map(publicObject_);
 }
 
-function validateCategoryArchive_(categoryId, archived) {
-  if(!archived) return;
-  var inUse=readTable_(TABLES.PRODUCTS).some(function(product){return truthy_(product.ativo) && String(product.categoria_id)===String(categoryId);});
-  assert_(!inUse,'Arquive ou mova os produtos ativos desta categoria primeiro.');
+function setCategoryArchived_(categoryId, archived) {
+  categoryId = assertId_(categoryId, 'Categoria');
+  if (archived) assert_(!readTable_(TABLES.PRODUCTS, {skipIncomplete: true}).some(function (product) { return truthy_(product.ativo) && String(product.categoria_id) === categoryId; }), 'Arquive ou mova os produtos ativos desta categoria primeiro.');
+  var all = readTable_(TABLES.CATEGORIES, {skipIncomplete: true}), category = all.filter(function (item) { return String(item.categoria_id) === categoryId; })[0];
+  assert_(category, 'Categoria não encontrada.');
+  if (!archived) assert_(!all.some(function (item) { return String(item.categoria_id) !== categoryId && truthy_(item.ativo) && normalizeName_(item.categoria) === normalizeName_(category.categoria); }), 'Já existe uma categoria ativa com esse nome.');
+  category.ativo = !archived; writeRecords_(TABLES.CATEGORIES, [category]);
+  invalidateReferenceCache_(TABLES.CATEGORIES);
+  return publicObject_(category);
 }
 
+/* ------------------------------ Mercados ------------------------------ */
+
+/** Escreve somente a linha do mercado e, se necessário, a linha MERCADO_PADRAO de CONFIG. */
 function upsertMarket_(payload) {
-  payload=payload||{}; var name=text_(payload.mercado); assert_(name,'Informe o nome do mercado.');
-  var id=text_(payload.mercado_id), all=readTable_(TABLES.MARKETS),originalMarkets=all.map(function(market){return Object.assign({},market);}),originalConfig=readTable_(TABLES.CONFIG),currentDefault=text_(configMap_().MERCADO_PADRAO);
-  assert_(!all.some(function(m){return String(m.mercado_id)!==id && normalizeName_(m.mercado)===normalizeName_(name);}), 'Já existe um mercado com esse nome, inclusive entre os arquivados.');
-  var timestamp=now_(),changes={mercado:name,ativo:true,favorito:truthy_(payload.favorito),observacao:text_(payload.observacao),atualizado_em:timestamp};
-  if(id){
-    var current=all.filter(function(m){return String(m.mercado_id)===id;})[0];assert_(current,'Mercado não encontrado.');
-    Object.keys(changes).forEach(function(key){current[key]=changes[key];});
-    if(!current.criado_em) current.criado_em=timestamp;
-    changes=current;
-  } else {id=uid_('MRC');changes.mercado_id=id;changes.criado_em=timestamp;all.push(changes);}
-  try {
-    replaceTableRows_(TABLES.MARKETS,all);invalidateReferenceCache_(TABLES.MARKETS);
-    if(truthy_(payload.usar_como_padrao)) upsertConfigBatch_({MERCADO_PADRAO:id},false);
-    else if(currentDefault===id) upsertConfigBatch_({MERCADO_PADRAO:''},false);
-  } catch(error) {
-    try{replaceTableRows_(TABLES.MARKETS,originalMarkets);replaceTableRows_(TABLES.CONFIG,originalConfig);invalidateReferenceCache_();}catch(rollbackError){console.error('Rollback de mercado falhou: '+rollbackError.message);}
-    throw new Error('O mercado não foi salvo. '+error.message);
+  payload = payload || {}; var name = text_(payload.mercado); assert_(name, 'Informe o nome do mercado.');
+  var id = text_(payload.mercado_id), all = readTable_(TABLES.MARKETS, {skipIncomplete: true});
+  assert_(!all.some(function (m) { return String(m.mercado_id) !== id && normalizeName_(m.mercado) === normalizeName_(name); }), 'Já existe um mercado com esse nome, inclusive entre os arquivados.');
+  var timestamp = now_(), record, original = null, uow = createUnitOfWork_();
+  var changes = {mercado: name, ativo: true, favorito: truthy_(payload.favorito), observacao: text_(payload.observacao), atualizado_em: timestamp};
+  if (id) {
+    record = all.filter(function (m) { return String(m.mercado_id) === id; })[0]; assert_(record, 'Mercado não encontrado.');
+    original = Object.assign({}, record);
+    Object.keys(changes).forEach(function (key) { record[key] = changes[key]; });
+    if (!record.criado_em) record.criado_em = timestamp;
+    uow.update(TABLES.MARKETS, record);
+  } else {
+    id = uid_('MRC'); record = changes; record.mercado_id = id; record.criado_em = timestamp;
+    uow.append(TABLES.MARKETS, [record]);
   }
-  var saved=publicObject_(changes);saved.usar_como_padrao=String(configMap_().MERCADO_PADRAO)===id;
+  try { uow.commit(); } catch (error) { throw new Error('O mercado não foi salvo. ' + error.message); }
+  invalidateReferenceCache_(TABLES.MARKETS);
+  var currentDefault = text_(configMap_().MERCADO_PADRAO), config = null;
+  try {
+    if (truthy_(payload.usar_como_padrao) && currentDefault !== id) config = upsertConfigBatch_({MERCADO_PADRAO: id}, false);
+    else if (!truthy_(payload.usar_como_padrao) && currentDefault === id) config = upsertConfigBatch_({MERCADO_PADRAO: ''}, false);
+  } catch (error) {
+    try {
+      if (original) writeRecords_(TABLES.MARKETS, [original]);
+      else sheet_(TABLES.MARKETS).getRange(record._row, 1, 1, tableHeaders_(TABLES.MARKETS).length).clearContent();
+      invalidateReferenceCache_(TABLES.MARKETS);
+    } catch (rollbackError) { console.error('Rollback de mercado falhou: ' + rollbackError.message); }
+    throw new Error('O mercado não foi salvo. ' + error.message);
+  }
+  var saved = publicObject_(record);
+  saved.favorito = truthy_(record.favorito); saved.ativo = true;
+  saved.usar_como_padrao = config ? String(config.MERCADO_PADRAO) === id : currentDefault === id;
   return saved;
+}
+
+function setMarketArchived_(marketId, archived) {
+  marketId = assertId_(marketId, 'Mercado');
+  if (archived) assert_(!readTable_(TABLES.SESSIONS, {skipIncomplete: true}).some(function (session) { return String(session.mercado_id) === marketId && upper_(session.status) === SESSION_STATUS.OPEN; }), 'Cancele ou finalize a sessão aberta deste mercado antes de arquivá-lo.');
+  var all = readTable_(TABLES.MARKETS, {skipIncomplete: true}), market = all.filter(function (item) { return String(item.mercado_id) === marketId; })[0];
+  assert_(market, 'Mercado não encontrado.');
+  if (!archived) assert_(!all.some(function (item) { return String(item.mercado_id) !== marketId && truthy_(item.ativo) && normalizeName_(item.mercado) === normalizeName_(market.mercado); }), 'Já existe um mercado ativo com esse nome.');
+  market.ativo = !archived; market.atualizado_em = now_(); writeRecords_(TABLES.MARKETS, [market]);
+  invalidateReferenceCache_(TABLES.MARKETS);
+  var clearedDefault = false;
+  if (archived && String(configMap_().MERCADO_PADRAO) === marketId) { upsertConfigBatch_({MERCADO_PADRAO: ''}, false); clearedDefault = true; }
+  return {market: publicObject_(market), mercado_padrao_removido: clearedDefault};
 }

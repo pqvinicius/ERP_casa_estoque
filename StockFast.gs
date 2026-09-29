@@ -1,76 +1,106 @@
-/** Caminho crítico de baixa latência para os botões +, − e Zerou. */
+/**
+ * Caminho crítico dos botões +, − e Zerou.
+ * Uma leitura de PRODUTOS, uma escrita da linha do produto, leitura/escrita da lista SOMENTE quando o estoque
+ * cruza ou está abaixo do mínimo, e uma única movimentação consolidada (o frontend agrupa cliques).
+ * Não chama getAppData(), analytics nem sincronização global.
+ */
 function adjustStockFast_(productId, delta, setToZero) {
-  productId=assertId_(productId,'Produto');
-  var lock=LockService.getDocumentLock();
-  assert_(lock.tryLock(5000),'Outro ajuste está sendo salvo. Tente novamente.');
-  try {
-    var productSheet=sheet_(TABLES.PRODUCTS),headers=tableHeaders_(TABLES.PRODUCTS),columns=headerMap_(headers);
-    var row=findRowInColumn_(productSheet,columns.produto_id,productId);
-    assert_(row,'Produto não encontrado.');
-    var values=productSheet.getRange(row,1,1,headers.length).getValues()[0];
-    var product=objectFromRow_(headers,values,row);
-    assert_(truthy_(product.ativo),'Produto arquivado não pode ter estoque alterado.');
-    var before=Math.max(0,integer_(product.estoque_atual,0)),beforeUpdated=product.atualizado_em;
-    var requested=setToZero?0:before+integer_(delta,0),after=Math.max(0,requested);
-    if(after===before) return stockMutationResponse_(product,before,{pending:null,entered:false,left:false});
-
-    product.estoque_atual=after;product.atualizado_em=now_();
-    var listMutation=null;
+  productId = assertId_(productId, 'Produto');
+  delta = integer_(delta, 0);
+  assert_(Math.abs(delta) <= 100000, 'Ajuste de estoque inválido.');
+  var perf = perf_('adjustStock'), result = null;
+  withDocumentLock_(function () {
+    var products = readTable_(TABLES.PRODUCTS); perf.mark('readProducts');
+    var product = products.filter(function (item) { return String(item.produto_id) === productId; })[0]; perf.mark('findProduct');
+    assert_(product, 'Produto não encontrado.');
+    assert_(truthy_(product.ativo), 'Produto arquivado não pode ter estoque alterado.');
+    var before = Math.max(0, integer_(product.estoque_atual, 0)), after = setToZero ? 0 : Math.max(0, before + delta);
+    if (after === before) { result = stockMutationResponse_(product, before, {action: 'NONE', item: null}); return; }
+    var original = Object.assign({}, product);
+    product.estoque_atual = after; product.atualizado_em = now_();
+    writeRecords_(TABLES.PRODUCTS, [product]); perf.mark('writeStock');
+    var listMutation = null;
     try {
-      productSheet.getRange(row,columns.estoque_atual).setValue(after);
-      productSheet.getRange(row,columns.atualizado_em).setValue(product.atualizado_em);
-      listMutation=measureExecution_('syncListItem',function(){return syncLowStockItemFast_(product);});
-      appendMovement_(productId,after>before?'ENTRADA':'SAIDA',Math.abs(after-before),before,after,setToZero?'ZEROU':'AJUSTE_APP','','');
-    } catch(error) {
-      try {
-        productSheet.getRange(row,columns.estoque_atual).setValue(before);
-        productSheet.getRange(row,columns.atualizado_em).setValue(beforeUpdated||'');
-        rollbackListMutation_(listMutation);
-      } catch(rollbackError) { console.error('Rollback do ajuste falhou: '+rollbackError.message); }
-      throw new Error('Não foi possível persistir o estoque. '+error.message);
+      listMutation = syncSmartListForProduct_(product, before); perf.mark('syncSmartList');
+      appendLog_(TABLES.MOVEMENTS, [{
+        movimentacao_id: uid_('MOV'), data_hora: now_(), produto_id: productId, tipo: after > before ? 'ENTRADA' : 'SAIDA',
+        quantidade: Math.abs(after - before), estoque_antes: before, estoque_depois: after,
+        origem: setToZero ? 'ZEROU' : 'AJUSTE_APP', referencia_id: '', observacao: Math.abs(delta) > 1 ? 'Ajuste agrupado (' + (delta > 0 ? '+' : '') + delta + ')' : ''
+      }]); perf.mark('writeMovement');
+    } catch (error) {
+      try { writeRecords_(TABLES.PRODUCTS, [original]); rollbackListMutation_(listMutation); }
+      catch (rollbackError) { console.error('Rollback do ajuste falhou: ' + rollbackError.message); }
+      throw new Error('Não foi possível persistir o estoque. ' + error.message);
     }
-    return stockMutationResponse_(product,after,listMutation);
-  } finally { lock.releaseLock(); }
+    result = stockMutationResponse_(product, after, listMutation);
+  }, APP.FAST_LOCK_TIMEOUT_MS, perf);
+  perf.mark('unlockFlush');
+  result.perf = perf.done();
+  return result;
 }
 
-function syncLowStockItemFast_(product) {
-  var config=configMap_(),sheet=sheet_(TABLES.LIST),headers=tableHeaders_(TABLES.LIST),columns=headerMap_(headers);
-  var rows=readTable_(TABLES.LIST),pending=rows.filter(function(item){return String(item.produto_id)===String(product.produto_id)&&upper_(item.status)===LIST_STATUS.PENDING;})[0]||null;
-  var original=pending?Object.assign({},pending):null,stock=integer_(product.estoque_atual),minimum=integer_(product.estoque_minimo),ideal=Math.max(minimum,integer_(product.estoque_ideal));
-  if(!truthy_(config.LISTA_AUTOMATICA)) return {pending:pending,entered:false,left:false,rollback:null};
-  if(stock<=minimum && truthy_(product.lista_auto)){
-    var quantity=Math.max(1,ideal-stock);
-    if(!pending){
-      pending={lista_id:uid_('LST'),produto_id:product.produto_id,quantidade:quantity,origem:LIST_ORIGIN.LOW_STOCK,status:LIST_STATUS.PENDING,data_adicao:now_(),prioridade:'ALTA',observacao:'Adicionado automaticamente por estoque baixo'};
-      var appendRow=sheet.getLastRow()+1;sheet.getRange(appendRow,1,1,headers.length).setValues([rowFromObject_(headers,pending)]);pending._row=appendRow;
-      return {pending:pending,entered:true,left:false,rollback:{type:'append',row:appendRow}};
+/**
+ * Lista inteligente incremental: avalia SOMENTE o produto alterado.
+ * Só lê LISTA_COMPRAS quando o estoque atual ou anterior está no mínimo ou abaixo dele.
+ * force=true (edição/arquivamento do produto) sempre avalia o item pendente.
+ * Deve ser chamado dentro do lock.
+ */
+function syncSmartListForProduct_(product, previousStock, force) {
+  var config = configMap_();
+  if (!truthy_(config.LISTA_AUTOMATICA)) return {action: 'NONE', item: null};
+  var stock = integer_(product.estoque_atual, 0), minimum = Math.max(0, integer_(product.estoque_minimo, 0));
+  var ideal = Math.max(minimum, integer_(product.estoque_ideal, minimum)), before = previousStock == null ? stock : integer_(previousStock, 0);
+  var isLow = truthy_(product.ativo) && truthy_(product.lista_auto) && stock <= minimum;
+  if (!force && !isLow && before > minimum) return {action: 'NONE', item: null};
+  var pending = readTable_(TABLES.LIST, {skipIncomplete: true}).filter(function (item) {
+    return String(item.produto_id) === String(product.produto_id) && upper_(item.status) === LIST_STATUS.PENDING;
+  })[0] || null;
+  var original = pending ? Object.assign({}, pending) : null;
+  if (isLow) {
+    var quantity = Math.max(1, ideal - stock);
+    if (!pending) {
+      pending = {lista_id: uid_('LST'), produto_id: product.produto_id, quantidade: quantity, origem: LIST_ORIGIN.LOW_STOCK, status: LIST_STATUS.PENDING, data_adicao: now_(), prioridade: 'ALTA', observacao: 'Adicionado automaticamente por estoque baixo'};
+      appendObjects_(TABLES.LIST, [pending]);
+      return {action: 'ADDED', item: pending, rollback: {type: 'append', row: pending._row}};
     }
-    if(upper_(pending.origem)!==LIST_ORIGIN.MANUAL){
-      pending.quantidade=quantity;pending.origem=LIST_ORIGIN.LOW_STOCK;pending.prioridade='ALTA';pending.observacao='Adicionado automaticamente por estoque baixo';
-      sheet.getRange(pending._row,1,1,headers.length).setValues([rowFromObject_(headers,pending)]);
-      return {pending:pending,entered:false,left:false,rollback:{type:'update',record:original}};
+    if (upper_(pending.origem) !== LIST_ORIGIN.MANUAL && (integer_(pending.quantidade) !== quantity || upper_(pending.origem) !== LIST_ORIGIN.LOW_STOCK)) {
+      pending.quantidade = quantity; pending.origem = LIST_ORIGIN.LOW_STOCK; pending.prioridade = 'ALTA'; pending.observacao = 'Adicionado automaticamente por estoque baixo';
+      writeRecords_(TABLES.LIST, [pending]);
+      return {action: 'UPDATED', item: pending, rollback: {type: 'update', record: original}};
     }
-    return {pending:pending,entered:false,left:false,rollback:null};
+    return {action: 'NONE', item: pending};
   }
-  if(pending && upper_(pending.origem)===LIST_ORIGIN.LOW_STOCK){
-    pending.status=LIST_STATUS.REMOVED;sheet.getRange(pending._row,columns.status).setValue(LIST_STATUS.REMOVED);
-    return {pending:null,entered:false,left:true,rollback:{type:'update',record:original}};
+  if (pending && upper_(pending.origem) === LIST_ORIGIN.LOW_STOCK) {
+    pending.status = LIST_STATUS.REMOVED;
+    writeRecords_(TABLES.LIST, [pending]);
+    return {action: 'REMOVED', item: null, removed_id: String(pending.lista_id), rollback: {type: 'update', record: original}};
   }
-  return {pending:pending,entered:false,left:false,rollback:null};
+  return {action: 'NONE', item: pending};
 }
 
 function rollbackListMutation_(mutation) {
-  if(!mutation||!mutation.rollback)return;
-  var sheet=sheet_(TABLES.LIST),headers=tableHeaders_(TABLES.LIST),rollback=mutation.rollback;
-  if(rollback.type==='append') sheet.getRange(rollback.row,1,1,headers.length).clearContent();
-  if(rollback.type==='update') sheet.getRange(rollback.record._row,1,1,headers.length).setValues([rowFromObject_(headers,rollback.record)]);
+  if (!mutation || !mutation.rollback) return;
+  var rollback = mutation.rollback;
+  if (rollback.type === 'append') sheet_(TABLES.LIST).getRange(rollback.row, 1, 1, tableHeaders_(TABLES.LIST).length).clearContent();
+  if (rollback.type === 'update') writeRecords_(TABLES.LIST, [rollback.record]);
 }
 
-function stockMutationResponse_(product,stock,listMutation) {
-  var status=stock<=integer_(product.estoque_minimo)?'low':stock<=integer_(product.estoque_minimo)+1?'warning':'healthy';
-  return {produto_id:String(product.produto_id),estoque_atual:stock,stock_status:status,entrou_lista:Boolean(listMutation.entered),saiu_lista:Boolean(listMutation.left),quantidade_lista:listMutation.pending?integer_(listMutation.pending.quantidade,1):0,list_item:listMutation.pending?publicObject_(listMutation.pending):null};
+/** Resposta mínima: nunca o payload do aplicativo. */
+function stockMutationResponse_(product, stock, listMutation) {
+  listMutation = listMutation || {action: 'NONE', item: null};
+  var item = listMutation.item ? publicObject_(listMutation.item) : null;
+  return {
+    produto_id: String(product.produto_id), estoque_atual: stock, stock_status: stockStatus_(stock, product.estoque_minimo),
+    lista_delta: {action: listMutation.action, item: item, removed_id: listMutation.removed_id || ''},
+    version: isoDateTime_(product.atualizado_em), updated_at: isoDateTime_(now_()),
+    entrou_lista: listMutation.action === 'ADDED', saiu_lista: listMutation.action === 'REMOVED', list_item: item
+  };
 }
 
-function headerMap_(headers) {var map={};headers.forEach(function(header,index){map[header]=index+1;});return map;}
-function objectFromRow_(headers,row,rowNumber){var object={_row:rowNumber};headers.forEach(function(header,index){object[header]=row[index];});return object;}
-function findRowInColumn_(sheet,column,id){if(!column||sheet.getLastRow()<2)return null;var values=sheet.getRange(2,column,sheet.getLastRow()-1,1).getValues();for(var index=0;index<values.length;index++){if(String(values[index][0])===String(id))return index+2;}return null;}
+/** Reconciliação após falha de rede: leitura sem lock do estoque confirmado e do item pendente. */
+function stockSnapshot_(productId) {
+  productId = assertId_(productId, 'Produto');
+  var product = findRecord_(TABLES.PRODUCTS, 'produto_id', productId); assert_(product, 'Produto não encontrado.');
+  var pending = readTable_(TABLES.LIST, {skipIncomplete: true}).filter(function (item) { return String(item.produto_id) === productId && upper_(item.status) === LIST_STATUS.PENDING; })[0];
+  return {produto_id: productId, estoque_atual: integer_(product.estoque_atual, 0), stock_status: stockStatus_(product.estoque_atual, product.estoque_minimo), version: isoDateTime_(product.atualizado_em), list_item: pending ? publicObject_(pending) : null};
+}

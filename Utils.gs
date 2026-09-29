@@ -1,7 +1,13 @@
-function withDocumentLock_(callback, timeoutMs) {
-  var lock = LockService.getDocumentLock();
-  lock.waitLock(timeoutMs || APP.LOCK_TIMEOUT_MS);
-  try { return callback(); } finally { lock.releaseLock(); }
+/**
+ * Lock somente para a seção crítica. Ao obter o lock, o memo de leitura é descartado:
+ * tudo o que for lido dentro do callback reflete o estado confirmado mais recente.
+ */
+function withDocumentLock_(callback, timeoutMs, perf) {
+  var lock = LockService.getDocumentLock(), started = Date.now();
+  if (!lock.tryLock(timeoutMs || APP.LOCK_TIMEOUT_MS)) throw new Error('Outra alteração está sendo salva. Tente novamente em alguns segundos.');
+  if (perf) perf.mark('lockWait', Date.now() - started);
+  resetRepositoryMemo_();
+  try { return callback(); } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
 }
 
 function uid_(prefix) { return prefix + '_' + Utilities.getUuid().replace(/-/g,'').slice(0,16).toUpperCase(); }
@@ -9,13 +15,13 @@ function now_() { return new Date(); }
 function truthy_(value) {
   if (typeof value === 'boolean') return value;
   if (typeof value === 'number') return value !== 0;
-  return ['TRUE','1','SIM','YES'].indexOf(String(value || '').trim().toUpperCase()) >= 0;
+  return ['TRUE','1','SIM','YES','VERDADEIRO'].indexOf(String(value || '').trim().toUpperCase()) >= 0;
 }
-function number_(value, fallback) { var n = Number(value); return isFinite(n) ? n : Number(fallback || 0); }
+function number_(value, fallback) { if (value === '' || value == null) return Number(fallback || 0); var n = Number(value); return isFinite(n) ? n : Number(fallback || 0); }
 function integer_(value, fallback) { return Math.floor(number_(value, fallback)); }
 function text_(value) { return String(value == null ? '' : value).trim(); }
 function upper_(value) { return text_(value).toUpperCase(); }
-function normalizeName_(value) { return text_(value).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' '); }
+function normalizeName_(value) { return text_(value).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,' '); }
 function assert_(condition, message) { if (!condition) throw new Error(message); }
 function assertId_(value, label) { assert_(text_(value), (label || 'ID') + ' não informado.'); return text_(value); }
 function safeDate_(value) { if (!value) return null; var d = value instanceof Date ? value : new Date(value); return isNaN(d.getTime()) ? null : d; }
@@ -28,11 +34,39 @@ function serializeValue_(value) { return value instanceof Date ? isoDateTime_(va
 function publicObject_(record) { var out={}; Object.keys(record || {}).forEach(function(k){ if(k !== '_row') out[k]=serializeValue_(record[k]); }); return out; }
 function roundMoney_(value) { return Math.round((number_(value,0)+Number.EPSILON)*100)/100; }
 function mean_(values) { var a=(values||[]).map(Number).filter(function(v){return isFinite(v);}); return a.length ? a.reduce(function(s,v){return s+v;},0)/a.length : 0; }
+function stockStatus_(stock, minimum) { stock=integer_(stock,0); minimum=integer_(minimum,0); return stock<=minimum?'low':stock<=minimum+1?'warning':'healthy'; }
 
 function measureExecution_(name, callback) {
   var started=Date.now();
   try { return callback(); }
   finally { if(DEBUG_PERFORMANCE) console.log(name+': '+(Date.now()-started)+' ms'); }
+}
+
+/**
+ * Perfil por etapa. Exemplo de saída:
+ * {op:'adjustStock', total_ms:640, steps:{lockWait:3, readProduct:210, writeStock:120, ...}}
+ */
+function perf_(operation) {
+  var started = Date.now(), last = started, steps = {};
+  return {
+    mark: function (step, elapsed) { var now = Date.now(); steps[step] = (steps[step] || 0) + (elapsed == null ? now - last : elapsed); last = now; },
+    done: function () {
+      var result = {op: operation, total_ms: Date.now() - started, steps: steps};
+      recordPerfSample_(result);
+      return result;
+    }
+  };
+}
+
+/** Guarda as últimas 40 amostras por operação no ScriptCache (diagnóstico de P50/P95 reais). */
+function recordPerfSample_(sample) {
+  try {
+    var cache = CacheService.getScriptCache(), key = 'PERF_' + spreadsheetKey_() + '_' + sample.op, list = [];
+    try { list = JSON.parse(cache.get(key) || '[]'); } catch (error) { list = []; }
+    list.push(sample.total_ms); if (list.length > 40) list = list.slice(-40);
+    cache.put(key, JSON.stringify(list), 21600);
+    if (DEBUG_PERFORMANCE || truthy_(configMap_().DEBUG_PERFORMANCE)) console.log(JSON.stringify(sample));
+  } catch (error) { /* diagnóstico nunca interrompe a operação */ }
 }
 
 function percentile_(values, percentile) {

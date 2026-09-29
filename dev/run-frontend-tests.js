@@ -1,0 +1,76 @@
+/** Testes da lógica pura do frontend (parser PT-BR, matching, NFC-e, barcode). `node dev/run-frontend-tests.js` */
+'use strict';
+const {loadHtmlScript} = require('./load-html-script');
+const core = loadHtmlScript('Scripts_ImportCore.html');
+const results = [];
+function test(name, fn) { try { fn(); results.push(['PASSOU', name, '']); } catch (error) { results.push(['FALHOU', name, error.message]); } }
+function assert(condition, message) { if (!condition) throw new Error(message); }
+const near = (a, b) => Math.abs(a - b) < 0.005;
+
+const refs = {
+  products: [
+    {produto_id: 'P_CAFE', produto: 'Café', marca: 'Pilão'}, {produto_id: 'P_LEITE', produto: 'Leite integral', marca: ''},
+    {produto_id: 'P_ARROZ', produto: 'Arroz agulhinha', marca: 'Tio João'}, {produto_id: 'P_DETERG', produto: 'Detergente', marca: 'Ypê'},
+    {produto_id: 'P_BANANA', produto: 'Banana prata', marca: ''}
+  ],
+  barcodes: [{barcode: '7891000053508', produto_id: 'P_CAFE'}],
+  aliases: [{texto_normalizado: core.normalizeProductText('LTE INT PIRACANJUBA 1L'), produto_id: 'P_LEITE'}]
+};
+
+test('preços PT-BR: 5,49 | R$ 5,49 | 1.234,56', () => { assert(core.parseBrNumber('5,49') === 5.49 && core.parseBrNumber('R$ 5,49') === 5.49 && core.parseBrNumber('1.234,56') === 1234.56 && core.parseBrNumber('18.90') === 18.9, 'conversão incorreta'); });
+test('OCR troca O por 0 em números', () => { assert(core.parseBrNumber('1O,9O') === 10.9, 'O→0 falhou'); });
+test('normalização preserva essência e remove tamanho/acentos', () => { assert(core.normalizeProductText('CAFÉ PILÃO TRAD. 500G') === 'cafe pilao', core.normalizeProductText('CAFÉ PILÃO TRAD. 500G')); });
+
+const clearReceipt = `SUPERMERCADO BOM PRECO LTDA
+CNPJ: 12.345.678/0001-90
+Rua das Flores, 100
+CUPOM FISCAL ELETRONICO - SAT
+20/09/2026 10:15:33
+ITEM COD DESCRICAO QTD UN VL UNIT VL ITEM
+001 7891000053508 CAFE PILAO TRAD 500G 2 UN X 18,90 37,80
+002 7896004000015 LEITE INTEGRAL 1L
+3 UN X 4,49 13,47
+003 BANANA PRATA KG 0,532 KG X 7,99 4,25
+004 DETERGENTE YPE 500ML 2,79
+TOTAL R$ 58,31
+CARTAO DEBITO 58,31`;
+test('cupom claro: cabeçalho', () => { const p = core.parseReceiptText(clearReceipt); assert(p.establishment === 'SUPERMERCADO BOM PRECO LTDA' && p.cnpj === '12345678000190' && p.date === '2026-09-20' && p.time === '10:15:33' && near(p.total, 58.31), JSON.stringify({e: p.establishment, c: p.cnpj, d: p.date, t: p.total})); });
+test('cupom claro: itens (linha única, duas linhas, peso, simples)', () => {
+  const p = core.parseReceiptText(clearReceipt);
+  assert(p.items.length === 4, 'itens: ' + JSON.stringify(p.items.map(i => i.description)));
+  const [cafe, leite, banana, det] = p.items;
+  assert(cafe.description === 'CAFE PILAO TRAD 500G' && cafe.quantity === 2 && cafe.unit_price === 18.9 && cafe.total_price === 37.8 && cafe.barcode === '7891000053508' && cafe.confidence >= 0.95, JSON.stringify(cafe));
+  assert(leite.description === 'LEITE INTEGRAL 1L' && leite.quantity === 3 && near(leite.total_price, 13.47), JSON.stringify(leite));
+  assert(near(banana.quantity, 0.532) && near(banana.total_price, 4.25), JSON.stringify(banana));
+  assert(det.description === 'DETERGENTE YPE 500ML' && det.total_price === 2.79 && det.confidence < 0.8, JSON.stringify(det));
+  assert(near(p.items_total, 58.31), 'soma ' + p.items_total);
+});
+test('cupom escuro/ruidoso (OCR com | e espaços em preços)', () => {
+  const p = core.parseReceiptText('MERCADO X\n001 CAFE PILAO 500G 1 UN X 18, 90 18,9O\n| TOTAL 18,90');
+  assert(p.items.length === 1 && p.items[0].total_price === 18.9 && near(p.total, 18.9), JSON.stringify(p));
+});
+test('OCR errado não inventa itens de linhas de pagamento/imposto', () => {
+  const p = core.parseReceiptText('TROCO 0,00\nTributos aprox. R$ 3,21\nCPF 123.456.789-00\nVALOR A PAGAR 10,00');
+  assert(p.items.length === 0 && p.total === 10, JSON.stringify(p));
+});
+test('cupom inclinado (linhas desalinhadas com espaços extras)', () => { const p = core.parseReceiptText('   002    ARROZ   TIO JOAO   5KG     1   UN   X   24,90    24,90  '); assert(p.items.length === 1 && p.items[0].total_price === 24.9, JSON.stringify(p.items)); });
+
+test('matching: barcode exato', () => { const m = core.matchProduct({description: 'qualquer', barcode: '7891000053508'}, refs); assert(m.product_id === 'P_CAFE' && m.confidence === 1 && m.level === 'strong', JSON.stringify(m)); });
+test('matching: alias exato', () => { const m = core.matchProduct({description: 'LTE INT PIRACANJUBA 1L'}, refs); assert(m.product_id === 'P_LEITE' && m.level === 'strong' && m.reason === 'alias aprendido', JSON.stringify(m)); });
+test('matching: nome exato', () => { const m = core.matchProduct({description: 'DETERGENTE'}, refs); assert(m.product_id === 'P_DETERG' && m.confidence === 0.97, JSON.stringify(m)); });
+test('matching: marca + nome', () => { const m = core.matchProduct({description: 'CAFE PILAO'}, refs); assert(m.product_id === 'P_CAFE' && m.reason === 'marca + nome' && m.level === 'strong', JSON.stringify(m)); });
+test('matching: alta similaridade (erro de OCR) ≥ 0,93', () => { const m = core.matchProduct({description: 'BANANA PRAT4'}, refs); assert(m.product_id === 'P_BANANA' && m.level === 'strong', JSON.stringify(m)); });
+test('matching: média similaridade 0,80–0,929 vira sugestão', () => { const m = core.matchProduct({description: 'LEITE INTEGRAL PIRACANJUBA'}, refs); assert(m.product_id === 'P_LEITE' && m.level === 'suggestion', JSON.stringify(m)); });
+test('matching: nenhuma associação < 0,80', () => { const m = core.matchProduct({description: 'PAPEL ALUMINIO WYDA'}, refs); assert(!m.product_id && m.level === 'none' && m.confidence < 0.8, JSON.stringify(m)); });
+test('thresholds exatos', () => { assert(core.MATCH_THRESHOLDS.strong === 0.93 && core.MATCH_THRESHOLDS.suggestion === 0.8, 'thresholds'); });
+
+test('NFC-e: QR com URL e chave', () => { const i = core.parseNfceQr('https://www.fazenda.sp.gov.br/NFCe/qrcode?p=35240912345678000190650010000123451123456789|2|1|1|ABC'); assert(i.is_nfce && i.uf === 'SP' && i.cnpj === '12345678000190' && i.modelo === '65', JSON.stringify(i)); });
+test('NFC-e: QR comum', () => { assert(!core.parseNfceQr('https://loja.com/promo?id=1').is_nfce && !core.parseNfceQr('texto qualquer').is_nfce, 'QR comum aceito'); });
+test('NFC-e: URL inválida sem chave não quebra', () => { const i = core.parseNfceQr('http://%%%'); assert(i.is_nfce === false, JSON.stringify(i)); });
+test('NFC-e estruturada → ParsedPurchase', () => { const p = core.fromNfceStructured({establishment: 'X', total: 10, items: [{description: 'A', quantity: 2, unit_price: 5, total_price: 10}]}); assert(p.source === 'NFCE' && p.items[0].quantity === 2 && p.items[0].confidence === 0.99, JSON.stringify(p)); });
+test('barcode: EAN-13 e EAN-8 válidos, inválido detectado', () => { assert(core.isValidGs1('7891000053508') && core.isValidGs1('96385074') && !core.isValidGs1('7891000053509') && core.inferBarcodeFormat('96385074') === 'EAN_8', 'GS1'); });
+
+results.forEach(([status, name, error]) => console.log(`${status}  ${name}${error ? '  → ' + error : ''}`));
+const failed = results.filter(r => r[0] === 'FALHOU').length;
+console.log(`\nTotal: ${results.length - failed} passaram, ${failed} falharam`);
+process.exit(failed ? 1 : 0);

@@ -1,134 +1,186 @@
-# Casa — Estoque e Compras
+# Casa — Estoque e Compras (Google Apps Script + Google Sheets)
 
-Web App mobile-first para estoque doméstico, lista inteligente e registro de compras. O Google Sheets funciona como banco de dados e o Google Apps Script serve o backend e o frontend.
+Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, histórico de compras e importação de compras por **código de barras, foto de cupom (OCR), QR da NFC-e ou lançamento manual** — tudo gratuito, sem APIs pagas.
 
-## Arquitetura
+- **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
+- **Backend:** Google Apps Script (V8), arquivos `.gs`.
+- **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
+- **Versão:** `APP_VERSION 3.2.0` · `SCHEMA_VERSION 6`.
 
-O projeto é deliberadamente modular. `code.gs` e `index.html` são somente pontos de composição; regras de negócio, acesso a dados, estilos e comportamento da interface ficam separados.
+> Este projeto é **Apps Script**: não há build nem servidor próprio. Os arquivos deste repositório são copiados (ou enviados via `clasp`) para o projeto de script vinculado à planilha. A pasta `dev/` contém apenas ferramentas de teste locais em Node e **não** vai para o Apps Script (`.claspignore`).
+
+---
+
+## 1. Arquitetura
+
+`code.gs` é uma fachada fina de endpoints; `Index.html` é só a composição dos parciais. Regras de negócio ficam no módulo do domínio; acesso ao Sheets fica **somente** em `Repository.gs`.
+
+### Backend (`.gs`)
 
 | Arquivo | Responsabilidade |
 |---|---|
-| `Config.gs` | Constantes, schemas e fonte única das configurações padrão |
-| `Repository.gs` | Leitura, escrita, snapshots e limpeza tabular em batch |
-| `Setup.gs` | Setup idempotente, migração, seed e health check |
-| `Products.gs` | Produtos, estoque, categorias e mercados |
-| `StockFast.gs` | Ajuste de estoque de baixa latência e sincronização pontual da lista |
-| `ShoppingList.gs` | Lista manual, estoque baixo, recorrência e previsão |
-| `Purchases.gs` | Sessões, cancelamento e finalização de compra |
-| `Analytics.gs` | Payload inicial, indicadores e históricos |
-| `Imports.gs` | Barcode, aliases, rascunhos e confirmação de importações |
+| `Config.gs` | Versões, schemas, metadados de "linha real" (`TABLE_META`), enums e **fonte única dos defaults** (`getDefaultConfig_()`) |
+| `Repository.gs` | Camada única de leitura/escrita: `readTable_()`, `isMeaningfulDataRow_()`, memo por execução, escrita pontual por linha, `appendLog_()`, `findRowById_()` (TextFinder), unidade de trabalho com rollback (`createUnitOfWork_()`), CONFIG e CacheService |
+| `Utils.gs` | Lock de seção crítica (`withDocumentLock_`), conversões, perfil por etapa (`perf_()`), amostras de P50/P95 |
+| `Setup.gs` | `setupApp()`, bootstrap rápido, `migrateToLatestVersion()`, limpeza de resíduos, `healthCheck()` somente leitura, demo |
+| `Products.gs` | Produtos, categorias, mercados; decoração de produtos/itens para deltas |
+| `StockFast.gs` | Caminho crítico do `+`/`−`/`Zerou` e **lista inteligente incremental** (`syncSmartListForProduct_`) |
+| `ShoppingList.gs` | Lista manual, sincronização global diária (recorrência/previsão) |
+| `Purchases.gs` | Sessões, **cancelamento**, finalização e compra rápida em batch |
+| `Barcodes.gs` | `PRODUTO_BARCODES`: vários códigos por produto, código ativo único, dígito verificador GS1 |
+| `Imports.gs` | Rascunhos de importação, aliases, `confirmImportedPurchase()` em batch |
+| `Nfce.gs` | Interpretação do QR da NFC-e e consulta pública gratuita (sem contorno de CAPTCHA) |
+| `Analytics.gs` | Payload de boot (`buildAppData_`), agregados de gasto em cache, detalhes, P50/P95 |
+| `Reset.gs` | Redefinir predefinições e redefinir tudo (preservando categorias reais) |
 | `Backup.gs` | Backup manual e trigger semanal opcional |
-| `Reset.gs` | Reset de preferências, reset total, rollback e auditoria opcional |
-| `Tests.gs` | Regressões isoladas em planilhas temporárias |
-| `Utils.gs` | Lock, validação, IDs, datas e conversões |
-| `code.gs` | API pública chamada por `google.script.run` |
-| `Index.html` | Shell que inclui os parciais do frontend |
-| `App.html` | Estrutura das telas e diálogos |
-| `Camera.html` | Câmera, scanner, OCR e revisão de importação |
-| `Styles.html` | Design system responsivo |
-| `Scripts_Core.html` | Estado, API cliente e utilitários |
+| `Tests.gs` | `runRegressionTests()` em planilhas temporárias isoladas |
+| `code.gs` | Endpoints públicos chamados por `google.script.run` |
+
+### Frontend (`.html`)
+
+| Arquivo | Responsabilidade |
+|---|---|
+| `Index.html` | Shell: inclui os parciais na ordem correta |
+| `App.html` / `Camera.html` | Marcação das telas e diálogos (câmera, scanner, OCR, revisão, NFC-e) |
+| `Styles.html` | Design system responsivo (mobile com navegação inferior; desktop com barra lateral) |
+| `Scripts_Core.html` | Estado, `server()` **com timeout obrigatório**, `Store` (aplicação de deltas e resumo local) |
 | `Scripts_Render.html` | Renderização das telas |
-| `Scripts_Actions.html` | Eventos e fluxos de interação |
-| `Scripts_System.html` | Confirmações fortes, backup e reconstrução após resets |
-| `Scripts_Scanner.html` | BarcodeDetector, fallback ZXing e NFC-e |
-| `Scripts_Ocr.html` | Tesseract, parser PT-BR, matching e revisão |
-| `Scripts_Init.html` | Inicialização do app |
+| `Scripts_Stock.html` | UI otimista + **coalescing** do estoque (`StockSync`), rollback e reconciliação |
+| `Scripts_Actions.html` | Eventos e fluxos (produtos, lista, mercado, compras, configurações) |
+| `Scripts_System.html` | Redefinições e limpeza do estado local |
+| `Scripts_Diagnostics.html` | Configurações › Diagnóstico |
+| `Scripts_ImportCore.html` | Lógica pura: parser PT-BR, normalização, matching, QR NFC-e (testável em Node) |
+| `Scripts_Camera.html` | `diagnoseCameraCapability()` e `ScannerService` (câmera ao vivo + imagem) |
+| `Scripts_Scanner.html` | Fluxos de barcode e NFC-e |
+| `Scripts_Ocr.html` | Tesseract.js (lazy, Web Worker), pré-processamento em Canvas, progresso e cancelamento |
+| `Scripts_Review.html` | `ImportPipeline` e tela de revisão obrigatória |
+| `Scripts_Init.html` | Boot (uma única chamada `getAppData()`) |
 
-Não concentre novas funcionalidades em `code.gs` ou `Index.html`. Crie ou amplie o arquivo do domínio correspondente.
+### Fluxo de dados
 
-## Abas e campos
+```
+Boot ──► getAppData() (uma vez) ──► State (memória)
+Clique/ação ──► atualização otimista local ──► endpoint de mutation ──► DELTA ──► Store aplica ──► re-render parcial
+```
 
-`setupApp()` cria ou migra, sem duplicar dados, as seguintes abas:
+Nenhuma mutation chama `getAppData()` nem recarrega o app.
 
-- `PRODUTOS`: `produto_id`, nome, categoria, estoques, flags, preços, recorrência, observação e auditoria.
-- `CATEGORIAS`: ID, nome, ícone, ordem e status.
-- `LISTA_COMPRAS`: ID, produto, quantidade, origem, status, data, prioridade e observação.
-- `COMPRAS`: uma linha por item comprado, vinculada à sessão.
-- `SESSOES_COMPRA`: uma linha por ida ao mercado.
-- `MOVIMENTACOES`: trilha de alterações de estoque.
-- `MERCADOS`: cadastro arquivável de mercados.
-- `CONFIG`: orçamento, automações, próxima compra, preços e modo demo.
-- `ALIASES_PRODUTOS`: associações aprendidas durante a revisão de cupons.
-- `IMPORTACOES`: auditoria de barcode, OCR e QR NFC-e.
+---
 
-IDs são estáveis e gerados com UUID. Números de linha nunca são usados como identificador lógico.
+## 2. Abas (tabelas) e campos
 
-## Regras principais
+| Aba | Chave | Campos principais |
+|---|---|---|
+| `PRODUTOS` | `produto_id` | nome, categoria, estoque atual/mínimo/ideal, flags, preços, recorrência, marca, auditoria (`barcode`/`barcode_type` são legados) |
+| `CATEGORIAS` | `categoria_id` | nome, ícone, ordem, ativo |
+| `LISTA_COMPRAS` | `lista_id` | produto, quantidade, origem (`MANUAL`, `ESTOQUE_BAIXO`, `RECORRENCIA`, `PREVISAO`), status, prioridade |
+| `COMPRAS` | `compra_id` | uma linha por item comprado, vinculada à sessão |
+| `SESSOES_COMPRA` | `sessao_compra_id` | mercado, orçamento, total, status (`ABERTA`, `FINALIZADA`, `CANCELADA`) |
+| `MOVIMENTACOES` | `movimentacao_id` | trilha de estoque (antes/depois, origem, referência) |
+| `MERCADOS` | `mercado_id` | nome, favorito, ativo, observação, timestamps |
+| `CONFIG` | `chave` | preferências + `APP_VERSION` e `SCHEMA_VERSION` |
+| `PRODUTO_BARCODES` | `barcode_id` | `produto_id`, `barcode`, `barcode_type`, `ativo`, timestamps |
+| `ALIASES_PRODUTOS` | `alias_id` | `produto_id`, `texto_original`, `texto_normalizado`, `origem`, `confidence`, `vezes_utilizado`, timestamps |
+| `IMPORTACOES` | `importacao_id` | `tipo` (BARCODE/OCR/NFCE/MANUAL), `status`, datas, `estabelecimento`, `cnpj`, `texto_raw`, itens detectados/associados, `sessao_compra_id`, `erro` |
 
-- Um produto ativo com `lista_auto = TRUE` entra na lista quando `estoque_atual <= estoque_minimo`.
-- A quantidade sugerida é `max(1, estoque_ideal - estoque_atual)`.
-- Uma inclusão manual prevalece sobre automações e não é removida quando o estoque sobe.
-- Produtos recorrentes são sugeridos depois do intervalo configurado.
-- Previsões ficam desligadas por padrão e só são calculadas com pelo menos três compras.
-- Produtos, categorias e mercados com histórico são arquivados, nunca excluídos pela interface.
-- Operações de mutação usam `LockService`; a finalização valida tudo antes de gravar e tenta restaurar os snapshots se alguma escrita falhar.
+IDs são UUIDs estáveis; número de linha nunca é identificador. **Nenhuma imagem é armazenada** — apenas texto extraído e metadados.
 
-## Instalação manual
+### Definição única de "linha real"
 
-1. Crie uma planilha Google Sheets vazia.
-2. Abra **Extensões → Apps Script**.
-3. Crie os arquivos `.gs` e `.html` com os mesmos nomes deste diretório e cole o conteúdo correspondente. No editor do Apps Script, o nome aparece sem a extensão.
-4. Em **Configurações do projeto**, habilite a exibição do arquivo de manifesto e substitua-o por `appsscript.json`.
-5. Em instalação nova, execute `setupApp()`. Em projeto existente, execute `migrateToLatestVersion()`.
-6. Revise as permissões solicitadas e autorize o acesso à planilha.
-7. Opcionalmente, execute `seedDemoData()` somente em uma planilha sem produtos.
-8. Execute `healthCheck()` e confirme que `ok` é `true`.
+`isMeaningfulDataRow_()` considera registro somente a linha com conteúdo de negócio em alguma coluna do schema. São ignorados: células vazias, só espaços, `FALSE` isolado, colunas booleanas (checkboxes), colunas sem cabeçalho ou fora do schema e datas inválidas. O `healthCheck()` diferencia:
 
-## Publicação
+- linha vazia/residual → ignorada (vira **aviso** com instrução de limpeza);
+- linha parcialmente preenchida sem ID → **problema** (`PRODUTOS: linha 4 preenchida sem produto_id`).
 
-1. Clique em **Implantar → Nova implantação**.
-2. Selecione **Aplicativo da Web**.
-3. Configure **Executar como: eu**.
-4. Escolha quem terá acesso. Para uso doméstico restrito, prefira usuários autenticados da conta ou do domínio; não publique anonimamente se a planilha contiver dados pessoais.
-5. Implante, autorize e abra a URL gerada.
+---
 
-Depois de mudar o código, use **Implantar → Gerenciar implantações → Editar**, selecione **Nova versão** e confirme. Apenas salvar o projeto não atualiza uma implantação versionada.
+## 3. Instalação (planilha nova)
 
-## Adicionar à tela inicial
+1. Crie uma planilha Google Sheets vazia e abra **Extensões → Apps Script**.
+2. Crie cada arquivo com o **mesmo nome** deste repositório (o editor omite a extensão): todos os `.gs` e todos os `.html` listados na seção 1.
+3. Em **Configurações do projeto**, marque "Mostrar arquivo de manifesto" e substitua `appsscript.json` pelo deste repositório.
+4. Execute `setupApp()` e autorize (Planilhas, Drive para backup, e **conexão com serviço externo** para a consulta pública de NFC-e).
+5. Opcional: `seedDemoData()` (somente sem produtos).
+6. Execute `healthCheck()` e confirme `ok: true`.
+7. Opcional: `runRegressionTests()` (usa planilhas temporárias e envia-as para a lixeira).
 
-- Android/Chrome: abra a URL, menu ⋮, **Adicionar à tela inicial**.
-- iPhone/Safari: abra a URL, toque em Compartilhar, **Adicionar à Tela de Início**.
+Com `clasp`: `clasp push` já respeita o `.claspignore` (ignora `dev/` e `*.md`).
 
-## Operação e manutenção
+## 4. Atualização de uma instalação existente (migração)
 
-- `setupApp()`: cria e migra abas, cabeçalhos, formatos e configurações; pode ser executada repetidamente.
-- `seedDemoData()`: adiciona produtos e mercados de teste somente se não houver produtos.
-- `clearDemoData()`: remove apenas registros marcados como demonstração e somente quando `MODO_DEMO = TRUE`.
-- `healthCheck()`: verifica schemas, IDs duplicados e referências quebradas.
-- `migrateToLatestVersion()`: acrescenta campos de barcode, timestamps, aliases, importações e `APP_VERSION`, preservando linhas existentes.
-- `createBackup()`: cria uma cópia no Drive. `createWeeklyBackupTrigger()` instala o agendamento somente quando chamado manualmente.
-- `runRegressionTests()`: cria uma planilha temporária, executa os testes críticos e envia a planilha temporária para a lixeira ao final.
-- `runHotfixRegressionTests()`: executa os 25 casos de cancelamento e resets em outra planilha temporária isolada.
-- `resetPreferencesToDefaults()`: restaura somente `CONFIG`; produtos, categorias, mercados e históricos permanecem intactos.
-- `resetAllDataPreserveCategories({confirmationText:'REDEFINIR'})`: limpa os dados do aplicativo, mantém cabeçalhos e preserva exatamente as categorias atuais.
+1. Substitua/crie os arquivos: novos nesta versão → `Barcodes.gs`, `Nfce.gs`, `Scripts_Stock`, `Scripts_Diagnostics`, `Scripts_ImportCore`, `Scripts_Camera`, `Scripts_Review`.
+2. Execute **`migrateToLatestVersion()`** uma vez. Ela é idempotente e **não semeia dados**:
+   - cria `PRODUTO_BARCODES` e colunas novas (`ALIASES_PRODUTOS.confidence`, `IMPORTACOES.estabelecimento/cnpj`, `CONFIG.SCHEMA_VERSION`), preservando linhas e colunas existentes;
+   - **remove os checkboxes aplicados a ~1000 linhas vazias** e limpa as linhas residuais (causa dos falsos "registro sem ID");
+   - migra `PRODUTOS.barcode` para `PRODUTO_BARCODES`;
+   - completa `confidence`/`texto_normalizado` dos aliases;
+   - grava `APP_VERSION`/`SCHEMA_VERSION` e invalida caches;
+   - devolve o `healthCheck()` + relatório `migracao`.
+3. Confirme `ok: true` e `avisos: []`.
+4. **Implantar → Gerenciar implantações → Editar → Nova versão** (salvar o projeto não atualiza uma implantação versionada).
+5. Abra o Web App, vá em **Configurações › Diagnóstico › Executar**.
 
-O ajuste de estoque usa optimistic UI e uma resposta mínima; ele não chama `getAppData()` nem recompõe o aplicativo inteiro. Categorias, configurações e mercados usam cache curto invalidado após escrita. Estoque, lista, compras e movimentações nunca usam cache como fonte oficial.
+## 5. Publicação
 
-## Barcode, OCR e NFC-e
+**Implantar → Nova implantação → Aplicativo da Web**, "Executar como: eu". Para uso doméstico, restrinja o acesso a contas autenticadas; não publique anonimamente dados pessoais.
 
-- Scanner: `BarcodeDetector` nativo quando disponível; ZXing Browser 0.2.1 é carregado somente como fallback.
-- OCR: Tesseract.js 5 é carregado somente quando o usuário escolhe uma imagem; reconhecimento ocorre em Web Worker no navegador.
-- Nenhuma API paga, conta de billing ou processamento OCR externo é usado.
-- OCR e NFC-e sempre passam pela tela de revisão antes de alterar estoque.
-- NFC-e tenta extrair URL e chave do próprio QR. Não contorna CAPTCHA, autenticação ou bloqueios; quando não há dados estruturados gratuitos, oferece fotografia do cupom ou entrada manual.
+Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; iPhone/Safari › Compartilhar › *Adicionar à Tela de Início*.
 
-## Troubleshooting
+---
 
-- **“Projeto precisa estar vinculado a uma planilha”**: crie o script por **Extensões → Apps Script** a partir da planilha.
-- **Aba ou coluna ausente**: execute `setupApp()` e depois `healthCheck()`.
+## 6. Regras de negócio
+
+- Produto ativo com `lista_auto` entra na lista quando `estoque_atual <= estoque_minimo`, com quantidade `max(1, ideal − atual)`; sai quando o estoque volta acima do mínimo (itens `MANUAL` nunca saem automaticamente).
+- A lista é sincronizada **por produto** a cada ajuste; a sincronização global (recorrência/previsão) roda no máximo uma vez por dia e após compras.
+- Previsões ficam desligadas por padrão e exigem ≥ 3 compras.
+- Produtos, categorias e mercados com histórico são arquivados, nunca excluídos.
+- **Cancelar compra**: sessão só local → cancelamento local (sem chamada). Sessão persistida → `cancelPurchaseSession(sessionId)` altera somente `status = CANCELADA` e `data_fim`; não mexe em estoque, compras, movimentações nem lista. Estados inválidos devolvem `{success:false, code}` e o app sai do modo mercado — nunca fica em loading.
+- **Redefinir predefinições** restaura apenas as chaves de preferência (`PREFERENCE_KEYS`) a partir de `getDefaultConfig_()`.
+- **Redefinir tudo** exige digitar `REDEFINIR` (validado também no backend) e preserva: schemas, cabeçalhos, **categorias reais**, `APP_VERSION`, `SCHEMA_VERSION`. Apaga dados de todas as demais abas com `clearContent()` em faixa (sem `deleteRow` em loop), reescreve `CONFIG` com defaults, invalida caches, limpa o estado local e valida contagens (categorias > 0, demais = 0, zero órfãos). Qualquer divergência restaura os snapshots. `APP_LOGS` (se existir) é preservada como auditoria.
+
+## 7. Performance e consistência
+
+- **Estoque**: clique reflete na tela imediatamente; cliques no mesmo produto são agrupados por 400 ms e enviados como **um** `adjustStock(id, delta)` com **uma** movimentação consolidada (`+++++` → `+5`; `+−+−` → nenhuma chamada). Cliques durante uma requisição formam o lote seguinte. Falha → volta ao último valor confirmado e reconcilia com `getStockSnapshot()`.
+- **Lock** apenas na seção crítica (`tryLock` + revalidação dentro do lock + `flush` antes de liberar).
+- **Leituras**: cada aba no máximo uma vez por execução; tabelas de log (`MOVIMENTACOES`, `COMPRAS`, `SESSOES_COMPRA`, `IMPORTACOES`) recebem append sem ler o histórico.
+- **Escritas**: somente as linhas alteradas; appends/updates agrupados em unidade de trabalho com rollback.
+- **Cache (CacheService)**: somente `CATEGORIAS`, `MERCADOS`, `CONFIG` (5 min) e agregados de gasto (10 min), invalidados nas mutations relacionadas. Estoque, lista, compras e movimentações **nunca** vêm de cache.
+- **Estado do frontend**: produtos, categorias, mercados, configurações, lista, índice de barcodes e aliases (carregados sob demanda).
+- **Perfil**: `adjustStock` devolve `perf.steps` (`lockWait`, `readProducts`, `writeStock`, `syncSmartList`, `writeMovement`, `unlockFlush`); P50/P95 reais ficam em **Configurações › Diagnóstico**. Com `DEBUG_PERFORMANCE = TRUE` o JSON do perfil vai para o log de execuções.
+
+## 8. Barcode, OCR, NFC-e e importação (100% gratuitos)
+
+- **Câmera**: `getUserMedia()` só após clique. `diagnoseCameraCapability()` classifica `AVAILABLE`, `API_UNAVAILABLE`, `INSECURE_CONTEXT`, `BLOCKED_BY_EMBEDDING`, `USER_DENIED`, `NO_CAMERA`, `CAMERA_BUSY`, `CONSTRAINT_ERROR`, `UNKNOWN`. No iframe do Apps Script a câmera ao vivo costuma ser bloqueada pela Permissions Policy; o app mostra "Câmera ao vivo não está disponível neste contexto" e oferece **Tirar foto** (`<input type="file" accept="image/*" capture="environment">`), **Escolher imagem** ou **Digitar código**.
+- **Barcode**: `BarcodeDetector` nativo; fallback **ZXing Browser 0.2.1** (open source, lazy). EAN-13, EAN-8, UPC-A, UPC-E, CODE-128, QR. Busca no índice local; código desconhecido → *Cadastrar produto* com o código preenchido.
+- **OCR**: **Tesseract.js 5** (lazy, Web Worker, idioma `por`), pré-processamento em Canvas (resize, cinza, contraste, limiar de Otsu, rotação, recorte; opção de imagem original), progresso e cancelamento.
+- **Parser PT-BR**: estabelecimento, CNPJ, data, hora, itens (linha única, duas linhas, peso), total; aceita `5,49`, `R$ 5,49`, `1.234,56`.
+- **Matching** (sem IA): barcode → alias → nome exato → marca + nome → similaridade (tokens + Jaro-Winkler + Levenshtein). `≥ 0,93` forte (pré-selecionado), `0,80–0,929` sugestão (um toque para aceitar), `< 0,80` sem associação. Nenhum item é gravado sem **Confirmar importação**.
+- **NFC-e**: QR interpretado localmente (URL, chave, UF, CNPJ, modelo). Uma consulta gratuita à página pública (`https://*.gov.br`); se houver CAPTCHA, bloqueio ou falha, **não há contorno** — o app oferece foto do cupom, galeria ou entrada manual.
+- **Pipeline**: `BARCODE | OCR | NFCE | MANUAL → ParsedPurchase → Normalize → Match → Review → Confirm → Persist` (`confirmImportedPurchase` grava estoque, compras, movimentações, aliases, sessão e importação em um lock curto e devolve deltas).
+
+## 9. Testes
+
+| Comando | O que valida |
+|---|---|
+| `runRegressionTests()` (editor do Apps Script) | 44 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e |
+| `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido |
+| `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
+| `node dev/run-frontend-tests.js` | parser PT-BR, matching e thresholds, QR NFC-e, GS1 |
+| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 26 cenários no Chromium (Playwright) com latência RPC simulada de 700 ms |
+| `node dev/benchmark.js <versão_anterior>` | custo por operação (chamadas ao Sheets e células) — não mede tempo real |
+
+Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.
+
+## 10. Troubleshooting
+
+- **"registro sem produto_id" em massa / reset revertido**: execute `migrateToLatestVersion()` (remove checkboxes residuais).
+- **Aba ou coluna ausente**: `migrateToLatestVersion()` e depois `healthCheck()`.
 - **Mudança não aparece no Web App**: crie uma nova versão da implantação.
-- **Erro de autorização**: execute `setupApp()` no editor para refazer o fluxo de consentimento.
-- **Item automático reaparece**: aumente o estoque, desative `lista_auto` no produto ou desative `LISTA_AUTOMATICA` nas configurações.
-- **Previsão não aparece**: ative `PREVISAO_ATIVA` e confirme que o produto possui pelo menos três compras.
-- **Câmera negada ou indisponível**: use **Escolher imagem** no scanner.
-- **OCR demora na primeira utilização**: o modelo em português é baixado sob demanda; as utilizações seguintes reutilizam o worker durante a sessão.
+- **Câmera ao vivo indisponível**: esperado dentro do Apps Script; use *Tirar foto*.
+- **OCR lento na primeira vez**: o modelo português é baixado sob demanda; depois o worker é reutilizado na sessão.
+- **NFC-e sem itens**: o portal do seu estado pode exigir CAPTCHA; use a foto do cupom.
+- **Diagnóstico de lentidão**: Configurações › Diagnóstico mostra P50/P95 reais e as etapas do último ajuste.
 
-## Checklist de aceite
+## 11. Custos
 
-- Não há implementação monolítica em `code.gs` + `index.html`.
-- Todos os arquivos listados em Arquitetura são necessários e possuem responsabilidade definida.
-- `setupApp()` e `healthCheck()` executam sem erro.
-- Ajustes de estoque registram movimentações.
-- Finalizar compra atualiza estoque, compras, sessão, preços e lista.
-- Layout funciona em celular e desktop, com navegação inferior no mobile.
-- Não há chamadas ao backend a cada tecla no modo mercado.
+Nenhuma API paga ou serviço com cobrança é utilizado: somente Apps Script/Sheets/Drive, APIs do navegador, ZXing e Tesseract.js (open source, carregados sob demanda via jsDelivr) e a página pública gratuita da NFC-e.

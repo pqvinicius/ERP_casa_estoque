@@ -1,0 +1,166 @@
+<script>
+/**
+ * Lógica PURA do pipeline de importação (sem DOM, sem rede): parser de cupom PT-BR, normalização,
+ * matching (barcode → alias → nome → marca+nome → similaridade) e interpretação local do QR da NFC-e.
+ * Sem IA e sem API: Jaro-Winkler, Levenshtein e similaridade de tokens.
+ * Mantida em arquivo próprio para ser testável fora do navegador (dev/run-frontend-tests.js).
+ */
+const MATCH_THRESHOLDS=Object.freeze({strong:0.93,suggestion:0.80});
+
+function parseBrNumber(value){
+  let text=String(value??'').replace(/R\$/gi,'').replace(/\s/g,'').replace(/[Oo](?=\d)/g,'0').replace(/(\d)[Oo]/g,(match,digit)=>`${digit}0`);
+  if(!text)return 0;
+  if(text.includes(','))text=text.replace(/\./g,'').replace(',','.');
+  else if(/^\d{1,3}(\.\d{3})+$/.test(text))text=text.replace(/\./g,'');
+  const parsed=Number(text);return Number.isFinite(parsed)?parsed:0;
+}
+const roundMoney=value=>Math.round((Number(value)||0)*100+Number.EPSILON)/100;
+
+/** Mesmo algoritmo de normalizeProductText_() no backend (Imports.gs). O texto original é sempre preservado à parte. */
+function normalizeProductText(value){
+  return String(value||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,' ')
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:kg|g|gr|mg|l|lt|ml|un|und|unid|pct|pc|cx|dz)\b/g,' ')
+    .replace(/\b(?:trad|tradicional|produto|item)\b/g,' ')
+    .replace(/[^a-z0-9\s]/g,' ').replace(/\s+/g,' ').trim();
+}
+
+function normalizeBarcode(value){const code=String(value||'').replace(/\s+/g,'').replace(/^'/,'');return /^[0-9-]+$/.test(code)?code.replace(/-/g,''):code;}
+function isValidGs1(code){if(!/^\d{8}$|^\d{12,14}$/.test(code))return false;const digits=code.split('').map(Number),check=digits.pop();let sum=0;digits.reverse().forEach((digit,index)=>{sum+=digit*(index%2===0?3:1);});return (10-(sum%10))%10===check;}
+function isGs1Format(format,code){return ['EAN_13','EAN_8','UPC_A'].includes(format)||(!format&&/^\d{8}$|^\d{12,13}$/.test(code));}
+function inferBarcodeFormat(code){code=normalizeBarcode(code);if(/^\d{13}$/.test(code))return 'EAN_13';if(/^\d{12}$/.test(code))return 'UPC_A';if(/^\d{8}$/.test(code))return 'EAN_8';if(/^\d{6}$/.test(code))return 'UPC_E';return /^https?:/i.test(code)?'QR_CODE':'CODE_128';}
+
+/* ------------------------------ Similaridade ------------------------------ */
+function jaroWinkler(a,b){
+  if(a===b)return a?1:0;if(!a||!b)return 0;
+  const range=Math.max(0,Math.floor(Math.max(a.length,b.length)/2)-1),aMatch=new Array(a.length).fill(false),bMatch=new Array(b.length).fill(false);let matches=0;
+  for(let i=0;i<a.length;i++){for(let j=Math.max(0,i-range);j<Math.min(b.length,i+range+1);j++){if(bMatch[j]||a[i]!==b[j])continue;aMatch[i]=bMatch[j]=true;matches++;break;}}
+  if(!matches)return 0;let k=0,transpositions=0;
+  for(let i=0;i<a.length;i++){if(!aMatch[i])continue;while(!bMatch[k])k++;if(a[i]!==b[k])transpositions++;k++;}
+  const jaro=(matches/a.length+matches/b.length+(matches-transpositions/2)/matches)/3;let prefix=0;
+  while(prefix<Math.min(4,a.length,b.length)&&a[prefix]===b[prefix])prefix++;
+  return jaro+prefix*0.1*(1-jaro);
+}
+function levenshteinSimilarity(a,b){
+  if(!a&&!b)return 1;if(!a||!b)return 0;let previous=Array.from({length:b.length+1},(_,j)=>j);
+  for(let i=1;i<=a.length;i++){const current=[i];for(let j=1;j<=b.length;j++)current[j]=Math.min(previous[j]+1,current[j-1]+1,previous[j-1]+(a[i-1]===b[j-1]?0:1));previous=current;}
+  return 1-previous[b.length]/Math.max(a.length,b.length);
+}
+const tokensOf=value=>String(value||'').split(' ').filter(token=>token.length>1||/\d/.test(token));
+function tokenMatches(left,right){return left===right||(left.length>=3&&right.length>=3&&(left.startsWith(right)||right.startsWith(left)))||(left.length>=4&&right.length>=4&&jaroWinkler(left,right)>=0.92);}
+/** Dice sobre tokens com correspondência aproximada (abreviações e erros de OCR). */
+function tokenSimilarity(a,b){
+  const left=tokensOf(a),right=tokensOf(b);if(!left.length||!right.length)return 0;const used=new Set();let hits=0;
+  left.forEach(token=>{const index=right.findIndex((candidate,position)=>!used.has(position)&&tokenMatches(token,candidate));if(index>=0){used.add(index);hits++;}});
+  return 2*hits/(left.length+right.length);
+}
+/** Score em [0,1]. Produto contido integralmente na descrição recebe no mínimo 0.80 (sugestão), nunca "forte" sozinho. */
+function similarityScore(description,candidate){
+  const a=normalizeProductText(description),b=normalizeProductText(candidate);if(!a||!b)return 0;if(a===b)return 1;
+  let score=0.45*tokenSimilarity(a,b)+0.35*jaroWinkler(a,b)+0.20*levenshteinSimilarity(a,b);
+  const descTokens=tokensOf(a),candTokens=tokensOf(b),contained=candTokens.length&&candTokens.every(token=>descTokens.some(other=>tokenMatches(token,other)));
+  if(contained)score=Math.max(score,Math.min(0.92,0.80+0.12*(candTokens.length/Math.max(descTokens.length,1))));
+  return Math.max(0,Math.min(1,score));
+}
+function matchLevel(confidence){return confidence>=MATCH_THRESHOLDS.strong?'strong':confidence>=MATCH_THRESHOLDS.suggestion?'suggestion':'none';}
+
+/**
+ * Ordem: 1) barcode exato 2) alias exato 3) nome exato 4) marca+nome 5) similaridade textual.
+ * Nunca confirma nada: o resultado alimenta a tela de revisão.
+ */
+function matchProduct(item,refs){
+  refs=refs||{products:[],barcodes:[],aliases:[]};const products=refs.products||[],byId=id=>products.find(product=>String(product.produto_id)===String(id));
+  const result=(id,confidence,reason)=>({product_id:id&&byId(id)?String(id):'',confidence,reason,level:id&&byId(id)?matchLevel(confidence):'none',candidates:[]});
+  const code=normalizeBarcode(item.barcode||'');
+  if(code){const hit=(refs.barcodes||[]).find(entry=>normalizeBarcode(entry.barcode)===code);if(hit&&byId(hit.produto_id))return result(hit.produto_id,1,'código de barras');}
+  const normalized=normalizeProductText(item.description);if(!normalized)return result('',0,'descrição vazia');
+  const alias=(refs.aliases||[]).find(entry=>entry.texto_normalizado===normalized&&byId(entry.produto_id));if(alias)return result(alias.produto_id,0.99,'alias aprendido');
+  const exact=products.find(product=>normalizeProductText(product.produto)===normalized);if(exact)return result(exact.produto_id,0.97,'nome exato');
+  const branded=products.find(product=>product.marca&&[`${product.marca} ${product.produto}`,`${product.produto} ${product.marca}`].some(text=>normalizeProductText(text)===normalized));if(branded)return result(branded.produto_id,0.95,'marca + nome');
+  const scored=products.map(product=>{
+    const byName=similarityScore(normalized,product.produto),byBrand=product.marca?similarityScore(normalized,`${product.produto} ${product.marca}`):0;
+    return {product_id:String(product.produto_id),confidence:Math.max(byName,byBrand),reason:byBrand>byName?'similaridade (marca + nome)':'similaridade textual'};
+  });
+  (refs.aliases||[]).forEach(entry=>{if(!byId(entry.produto_id))return;const confidence=similarityScore(normalized,entry.texto_normalizado)*0.97;const current=scored.find(item=>item.product_id===String(entry.produto_id));if(current&&confidence>current.confidence){current.confidence=confidence;current.reason='similaridade com alias';}});
+  scored.sort((a,b)=>b.confidence-a.confidence);
+  const best=scored[0];if(!best)return result('',0,'nenhum produto cadastrado');
+  const output=result(best.confidence>=MATCH_THRESHOLDS.suggestion?best.product_id:'',Math.round(best.confidence*1000)/1000,best.confidence>=MATCH_THRESHOLDS.suggestion?best.reason:'baixa confiança');
+  output.candidates=scored.slice(0,3).map(entry=>({product_id:entry.product_id,confidence:Math.round(entry.confidence*1000)/1000}));
+  if(!output.product_id){output.suggested_id=best.product_id;}
+  return output;
+}
+
+function matchMarket(establishment,markets){
+  const normalized=normalizeProductText(establishment);if(!normalized)return '';
+  let best={id:'',score:0};(markets||[]).forEach(market=>{const score=similarityScore(normalized,market.mercado);if(score>best.score)best={id:String(market.mercado_id),score};});
+  return best.score>=MATCH_THRESHOLDS.suggestion?best.id:'';
+}
+
+/* ------------------------------ Parser de cupom PT-BR ------------------------------ */
+const PRICE_RE='(?:R\\$\\s*)?(\\d{1,3}(?:\\.\\d{3})+,\\d{2}|\\d+\\s?,\\s?\\d{2}|\\d+\\.\\d{2})';
+const QTY_RE='(\\d+(?:[.,]\\d{1,3})?)';
+const UNIT_RE='(?:UN|UND|UNID|KG|G|L|LT|ML|PC|PCT|CX|FD|DZ|PT|BD)?';
+const RECEIPT_SKIP=/\b(?:sub\s?total|total|troco|dinheiro|cart[aã]o|cr[eé]dito|d[eé]bito|pix|tribut|impostos?|lei\s*12\.?741|desconto|acr[eé]scimo|operador|caixa|pdv|cupom|nota fiscal|documento auxiliar|danfe|chave de acesso|consulte|consumidor|cpf|cnpj|i\.?e\.?:|endere[cç]o|fone|telefone|qtd\.?\s*total|valor pago|valor\s*a\s*pagar|a\s*pagar|forma de pagamento|extrato|protocolo|emiss[aã]o|via\s+(?:do|da)|obrigado|volte sempre|www\.|http|c[oó]digo\s+descri)/i;
+const ITEM_FULL=new RegExp(`^(?:(\\d{1,4})\\s+)?(?:(\\d{8,14})\\s+)?(.+?)\\s+${QTY_RE}\\s*${UNIT_RE}\\s*[xX*]\\s*${PRICE_RE}\\s+(?:[A-Z]{1,2}\\d{0,2}\\s+)?${PRICE_RE}\\s*[A-Z]?$`,'i');
+const ITEM_QTY_LINE=new RegExp(`^${QTY_RE}\\s*${UNIT_RE}\\s*[xX*]\\s*${PRICE_RE}\\s+(?:[A-Z]{1,2}\\d{0,2}\\s+)?${PRICE_RE}\\s*[A-Z]?$`,'i');
+const ITEM_HEAD=/^(\d{1,4})\s+(?:(\d{8,14})\s+)?([A-Za-zÀ-ÿ].{2,})$/;
+const ITEM_SIMPLE=new RegExp(`^(?:(\\d{1,4})\\s+)?(?:(\\d{8,14})\\s+)?([A-Za-zÀ-ÿ].{2,}?)\\s+${PRICE_RE}\\s*[A-Z]?$`,'i');
+
+function cleanReceiptLine(line){return String(line||'').replace(/[|¦]/g,' ').replace(/([\d,])[Oo]/g,(match,before)=>`${before}0`).replace(/[Oo](?=[\d,]\d)/g,'0').replace(/(\d)\s*,\s*(\d{2})\b/g,'$1,$2').replace(/\s+/g,' ').trim();}
+function receiptItem(raw,description,quantity,unitPrice,totalPrice,barcode,baseConfidence){
+  const qty=parseBrNumber(quantity)||1,unit=parseBrNumber(unitPrice),total=parseBrNumber(totalPrice);
+  const consistent=unit>0&&total>0&&Math.abs(qty*unit-total)<=Math.max(0.02,total*0.01);
+  const code=normalizeBarcode(barcode||'');
+  return {raw_text:raw,description:String(description||'').replace(/\s+/g,' ').trim(),quantity:qty,unit_price:unit||(total&&qty?roundMoney(total/qty):0),total_price:total||roundMoney(qty*unit),barcode:code&&isValidGs1(code)?code:'',confidence:baseConfidence==null?(consistent?0.95:0.7):baseConfidence};
+}
+
+/** ParsedPurchase: {source, establishment, cnpj, date, time, total, items:[{raw_text, description, quantity, unit_price, total_price, confidence, barcode}]} */
+function parseReceiptText(text,options={}){
+  const lines=String(text||'').split(/\r?\n/).map(cleanReceiptLine).filter(Boolean),joined=lines.join('\n'),items=[];
+  const cnpj=((joined.match(/\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/)||[])[0]||'').replace(/\D/g,'');
+  let date='',time='';
+  for(const match of joined.matchAll(/\b(\d{2})[\/.-](\d{2})[\/.-](\d{2,4})\b/g)){const day=Number(match[1]),month=Number(match[2]),year=match[3].length===2?2000+Number(match[3]):Number(match[3]);if(day>=1&&day<=31&&month>=1&&month<=12&&year>=2000&&year<=2100){date=`${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;break;}}
+  const clock=joined.match(/\b([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?\b/);if(clock)time=clock[0];
+  let total=0,payable=0;
+  lines.forEach(line=>{
+    const prices=line.match(new RegExp(PRICE_RE,'gi'));if(!prices)return;const value=parseBrNumber(prices[prices.length-1]);
+    if(/valor\s*a\s*pagar|total\s*a\s*pagar/i.test(line))payable=value;else if(/^(?:valor\s*)?total\b|\btotal\s*(?:r\$|geral|da compra)/i.test(line)&&!/sub\s?total|tribut|imposto|qtd/i.test(line))total=value;
+  });
+  let head=null;
+  lines.forEach(line=>{
+    if(RECEIPT_SKIP.test(line)){head=null;return;}
+    let match=line.match(ITEM_FULL);
+    if(match&&/[A-Za-zÀ-ÿ]{2}/.test(match[3])){items.push(receiptItem(line,match[3],match[4],match[5],match[6],match[2]));head=null;return;}
+    match=line.match(ITEM_QTY_LINE);
+    if(match&&head){items.push(receiptItem(`${head.raw}\n${line}`,head.description,match[1],match[2],match[3],head.barcode));head=null;return;}
+    match=line.match(ITEM_HEAD);
+    if(match&&!new RegExp(`${PRICE_RE}\\s*[A-Z]?$`,'i').test(line)){head={raw:line,description:match[3],barcode:match[2]||''};return;}
+    match=line.match(ITEM_SIMPLE);
+    if(match&&!/^\d/.test(match[3])){items.push(receiptItem(line,match[3],1,match[4],match[4],match[2],0.6));head=null;return;}
+    head=null;
+  });
+  const header=lines.slice(0,6).find(line=>/[A-Za-zÀ-ÿ]{3}/.test(line)&&!RECEIPT_SKIP.test(line)&&!/\d{2}\/\d{2}\/\d{2,4}|\d+,\d{2}\s*$/.test(line)&&!ITEM_FULL.test(line))||'';
+  const sum=roundMoney(items.reduce((acc,item)=>acc+item.total_price,0));
+  return {source:options.source||'OCR',establishment:header,cnpj,date,time,total:payable||total||sum,items_total:sum,items};
+}
+
+/** Converte o resultado estruturado da página pública (Nfce.gs) em ParsedPurchase. */
+function fromNfceStructured(purchase){
+  purchase=purchase||{};
+  return {source:'NFCE',establishment:purchase.establishment||'',cnpj:purchase.cnpj||'',date:purchase.date||'',time:purchase.time||'',total:Number(purchase.total)||0,
+    items:(purchase.items||[]).map(item=>({raw_text:item.raw_text||item.description,description:item.description,quantity:Number(item.quantity)||1,unit_price:Number(item.unit_price)||0,total_price:Number(item.total_price)||0,barcode:item.barcode||'',confidence:Number(item.confidence)||0.99}))};
+}
+
+const NFCE_UF={'11':'RO','12':'AC','13':'AM','14':'RR','15':'PA','16':'AP','17':'TO','21':'MA','22':'PI','23':'CE','24':'RN','25':'PB','26':'PE','27':'AL','28':'SE','29':'BA','31':'MG','32':'ES','33':'RJ','35':'SP','41':'PR','42':'SC','43':'RS','50':'MS','51':'MT','52':'GO','53':'DF'};
+/** Interpretação local do QR (sem rede). Mesmas regras de parseNfceQr_() no backend. */
+function parseNfceQr(raw){
+  raw=String(raw||'').trim();const url=/^https?:\/\//i.test(raw)?raw:'',params={};let key='';
+  if(url){(url.split('?')[1]||'').split('#')[0].split('&').forEach(pair=>{if(!pair)return;const [name,...rest]=pair.split('=');try{params[decodeURIComponent(name).toLowerCase()]=decodeURIComponent(rest.join('=').replace(/\+/g,' '));}catch(error){}});key=(String(params.p||params.chnfe||params.chave||'').match(/\d{44}/)||[])[0]||'';}
+  if(!key)key=(raw.replace(/\s+/g,'').match(/\d{44}/)||[])[0]||'';
+  const info={is_nfce:false,url,chave:key,parametros:params};
+  if(key){Object.assign(info,{uf:NFCE_UF[key.slice(0,2)]||'',ano_mes:`20${key.slice(2,4)}-${key.slice(4,6)}`,cnpj:key.slice(6,20),modelo:key.slice(20,22),serie:key.slice(22,25),numero:String(Number(key.slice(25,34)))});info.is_nfce=info.modelo==='65'||info.modelo==='59'||(!!url&&/nfce|sefaz|fazenda/i.test(url));}
+  if(!key&&url&&/nfce|sefaz|fazenda/i.test(url))info.is_nfce=true;
+  return info;
+}
+
+if(typeof module!=='undefined')module.exports={MATCH_THRESHOLDS,parseBrNumber,normalizeProductText,normalizeBarcode,isValidGs1,inferBarcodeFormat,jaroWinkler,levenshteinSimilarity,tokenSimilarity,similarityScore,matchProduct,matchMarket,parseReceiptText,fromNfceStructured,parseNfceQr};
+</script>
