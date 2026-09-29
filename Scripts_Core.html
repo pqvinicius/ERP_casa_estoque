@@ -1,7 +1,7 @@
 <script>
 'use strict';
 /* Estado em memória: fonte de renderização. Mutations aplicam DELTAS devolvidos pelo backend (nunca getAppData). */
-const State={data:null,view:'home',category:'ALL',historyTab:'purchases',market:{items:{}},importDraft:null,pendingOcrItem:null,pendingBarcodeImportId:null,pendingBarcode:null,aliases:null,camera:null};
+const State={data:null,view:'home',listTab:'list',category:'ALL',historyTab:'purchases',market:{items:{}},importDraft:null,pendingOcrItem:null,pendingBarcodeImportId:null,pendingBarcode:null,aliases:null,camera:null};
 const Titles={home:'Início',stock:'Estoque',list:'Lista de compras',market:'Modo mercado',history:'Histórico'};
 const $=(selector,root=document)=>root.querySelector(selector);
 const $$=(selector,root=document)=>Array.from(root.querySelectorAll(selector));
@@ -53,7 +53,22 @@ function confirmAction(title,text,confirmLabel='Confirmar'){
 function productById(id){return State.data.products.find(product=>String(product.produto_id)===String(id));}
 function listById(id){return State.data.list.find(item=>String(item.lista_id)===String(id));}
 function currentMarketItem(id){return State.market.items[id]||(State.market.items[id]={selected:false,quantity:number(listById(id)?.quantidade)||1,price:number(listById(id)?.ultimo_preco)});}
-function stockStatus(product){return number(product.estoque_atual)<=number(product.estoque_minimo)?'low':number(product.estoque_atual)<=number(product.estoque_minimo)+1?'warning':'healthy';}
+/** Mesma regra de stockStatus_() no backend: faixa "próximo do mínimo" proporcional a (ideal − mínimo). */
+function nearMinimumLimit(product){const minimum=number(product.estoque_minimo),ideal=Math.max(minimum,number(product.estoque_ideal));return minimum+Math.max(1,Math.ceil((ideal-minimum)*0.25));}
+function stockStatus(product){const stock=number(product.estoque_atual);return stock<=number(product.estoque_minimo)?'low':stock<=nearMinimumLimit(product)?'warning':'healthy';}
+/**
+ * Sugestões (não entram na lista sozinhas): produtos ativos fora da lista que estão
+ * (a) próximos do mínimo, ou (b) no/abaixo do mínimo com "Lista automática" desligada.
+ */
+function listSuggestions(){
+  const inList=new Set(State.data.list.map(item=>String(item.produto_id)));
+  return State.data.products.filter(product=>!inList.has(String(product.produto_id))).map(product=>{
+    const stock=number(product.estoque_atual),minimum=number(product.estoque_minimo),ideal=Math.max(minimum,number(product.estoque_ideal));
+    const low=stock<=minimum,near=!low&&stock<=nearMinimumLimit(product);
+    if(!(near||(low&&!bool(product.lista_auto))))return null;
+    return {product,reason:low?'Abaixo do mínimo (lista automática desligada)':`Faltam ${stock-minimum} para o mínimo`,quantity:Math.max(1,ideal-stock),gap:stock-minimum,low};
+  }).filter(Boolean).sort((a,b)=>a.gap-b.gap||String(a.product.produto).localeCompare(String(b.product.produto),'pt-BR'));
+}
 
 /* ------------------------------ Aplicação de deltas ------------------------------ */
 const Store={

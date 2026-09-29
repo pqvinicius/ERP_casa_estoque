@@ -34,7 +34,12 @@ function serializeValue_(value) { return value instanceof Date ? isoDateTime_(va
 function publicObject_(record) { var out={}; Object.keys(record || {}).forEach(function(k){ if(k !== '_row') out[k]=serializeValue_(record[k]); }); return out; }
 function roundMoney_(value) { return Math.round((number_(value,0)+Number.EPSILON)*100)/100; }
 function mean_(values) { var a=(values||[]).map(Number).filter(function(v){return isFinite(v);}); return a.length ? a.reduce(function(s,v){return s+v;},0)/a.length : 0; }
-function stockStatus_(stock, minimum) { stock=integer_(stock,0); minimum=integer_(minimum,0); return stock<=minimum?'low':stock<=minimum+1?'warning':'healthy'; }
+/**
+ * low: estoque <= mínimo. warning ("próximo do mínimo"): até mínimo + faixa, onde faixa = max(1, ceil(25% de (ideal − mínimo))).
+ * Mesma regra de stockStatus()/nearMinimumLimit() no frontend.
+ */
+function nearMinimumLimit_(minimum, ideal) { minimum=integer_(minimum,0); ideal=Math.max(minimum,integer_(ideal,minimum)); return minimum+Math.max(1,Math.ceil((ideal-minimum)*0.25)); }
+function stockStatus_(stock, minimum, ideal) { stock=integer_(stock,0); minimum=integer_(minimum,0); return stock<=minimum?'low':stock<=nearMinimumLimit_(minimum,ideal)?'warning':'healthy'; }
 
 function measureExecution_(name, callback) {
   var started=Date.now();

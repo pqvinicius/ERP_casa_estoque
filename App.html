@@ -32,9 +32,13 @@
     </section>
 
     <section class="view" data-view="list">
+      <div class="segmented"><button class="active" data-list-tab="list">Lista <i id="listTabCount" class="tab-count"></i></button><button data-list-tab="suggestions">Sugestões <i id="suggestionTabCount" class="tab-count"></i></button></div>
+      <div id="listPane">
       <div id="listEstimate" class="estimate-card"></div>
       <div class="form-grid"><button class="button secondary full-width" data-action="open-list-item"><span class="material-symbols-rounded">add</span>Adicionar item manual</button><button class="button full-width" data-action="quick-purchase"><span class="material-symbols-rounded">shopping_bag</span>Compra rápida</button></div>
       <div id="shoppingList"></div>
+      </div>
+      <div id="suggestionPane" class="hidden"><p class="meta">Produtos perto do mínimo que ainda não estão na lista. Nada entra sozinho: você decide.</p><div id="suggestionList"></div></div>
     </section>
 
     <section class="view" data-view="market">

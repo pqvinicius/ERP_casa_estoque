@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 3.2.4 | 7 | 2026-09-29 | Não | Sim | Lista › aba Sugestões (próximos do mínimo) |
 | 3.2.3 | 7 | 2026-09-29 | Não | Sim | Cadastro: obrigatórios marcados e autocomplete anti-duplicação |
 | 3.2.2 | 7 | 2026-09-29 | `migrateToLatestVersion()` (recomendado) | Sim | Preço por kg / L / unidade |
 | 3.2.1 | 6 | 2026-09-29 | Não (bootstrap automático) | Sim | Hotfix: boot resiliente a parcial ausente |
@@ -15,6 +16,18 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [3.2.4] — 2026-09-29 · schema 7
+
+### Adicionado
+- **Lista › Sugestões**: produtos que estão **próximos do mínimo** (ainda não em estoque baixo) e não estão na lista, ordenados pelo que está mais perto de acabar, com "Faltam N para o mínimo", estoque/mín./ideal e botão para adicionar com a quantidade `ideal − atual` (item MANUAL: não sai sozinho). Também aparecem produtos no/abaixo do mínimo com "Lista automática" desligada. Contadores nas abas Lista e Sugestões.
+- Itens da lista mostram "estoque X / mín. Y" ao lado da origem (ex.: ESTOQUE BAIXO).
+
+### Alterado
+- Faixa "próximo do mínimo" passou a ser proporcional: `mínimo + max(1, ⌈25% × (ideal − mínimo)⌉)` (antes: sempre mínimo + 1). Mesma regra no backend (`stockStatus_`) e no frontend (`stockStatus`).
+
+### Implantação
+- Atualizar `Config.gs`, `Utils.gs`, `Products.gs`, `Purchases.gs`, `StockFast.gs`, `App.html`, `Styles.html`, `Scripts_Core`, `Scripts_Render`, `Scripts_Actions`. Sem migração. Nova versão da implantação.
 
 ## [3.2.3] — 2026-09-29 · schema 7
 
