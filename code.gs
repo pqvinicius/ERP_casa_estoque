@@ -10,8 +10,10 @@ function doGet() {
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
+/** Parcial ausente não derruba a página: o boot lista o que falta copiar para o projeto. */
 function include(filename) {
-  return HtmlService.createHtmlOutputFromFile(filename).getContent();
+  try { return HtmlService.createHtmlOutputFromFile(filename).getContent(); }
+  catch (error) { return '<script>(window.__missingPartials=window.__missingPartials||[]).push(' + JSON.stringify(String(filename)) + ');</script>'; }
 }
 
 /** Executa a mutation dentro do lock com perfil por etapa. */

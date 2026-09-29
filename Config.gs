@@ -1,6 +1,6 @@
 var APP = Object.freeze({
   NAME: 'Casa — Estoque e Compras',
-  VERSION: '3.2.0',
+  VERSION: '3.2.1',
   SCHEMA_VERSION: '6',
   LOCK_TIMEOUT_MS: 20000,
   FAST_LOCK_TIMEOUT_MS: 10000,

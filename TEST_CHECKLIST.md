@@ -1,4 +1,4 @@
-# Checklist pós-deploy (v3.2.0)
+# Checklist pós-deploy (v3.2.1)
 
 Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) e no dispositivo indicado.
 
