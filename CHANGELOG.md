@@ -45,6 +45,11 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 - Colunas `IMPORTACOES.estabelecimento/cnpj`, chave `CONFIG.SCHEMA_VERSION`.
 - Testes: `runRegressionTests()` (44 casos) e ferramentas locais em `dev/` (verificação estática, mock do Apps Script, lógica pura, E2E no Chromium, benchmark de custo).
 
+### Validação no Apps Script real (2026-09-29)
+- `runRegressionTests()` executado na planilha real do usuário: **44/44 passaram** (W 26/26 · A/B/V 5/5 · X 13/13).
+- As durações por teste incluem verificações do próprio teste (não medem o endpoint). Para P50/P95 dos endpoints use `runPerformanceBenchmark()`.
+- Log do teste compactado (o JSON completo excedia o limite de log e era truncado).
+
 ### Implantação
 1. Copiar arquivos (novos: `Barcodes.gs`, `Nfce.gs`, `Scripts_Stock`, `Scripts_Diagnostics`, `Scripts_ImportCore`, `Scripts_Camera`, `Scripts_Review`).
 2. Executar `migrateToLatestVersion()` (idempotente, sem seed, limpa resíduos de checkbox).
@@ -53,7 +58,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 5. Nova versão da implantação.
 
 ### Pendências conhecidas
-- Medir P50/P95 reais após o deploy (metas: P50 < 1 s, P95 < 2,5 s).
+- Executar `runPerformanceBenchmark()` e registrar aqui P50/P95 reais (metas: P50 < 1 s, P95 < 2,5 s).
 - Validar OCR real e câmera física no celular (ver `TEST_CHECKLIST.md`).
 - Portais NFC-e fora do layout padrão SVRS caem no OCR/manual.
 
