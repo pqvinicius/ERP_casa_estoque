@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 3.2.1` · `SCHEMA_VERSION 6`.
+- **Versão:** `APP_VERSION 3.2.2` · `SCHEMA_VERSION 7`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -29,6 +29,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 | `StockFast.gs` | Caminho crítico do `+`/`−`/`Zerou` e **lista inteligente incremental** (`syncSmartListForProduct_`) |
 | `ShoppingList.gs` | Lista manual, sincronização global diária (recorrência/previsão) |
 | `Purchases.gs` | Sessões, **cancelamento**, finalização e compra rápida em batch |
+| `Units.gs` | Embalagem e preço por unidade (R$/kg, R$/L, R$/un): leitura do tamanho no texto e cálculo |
 | `Barcodes.gs` | `PRODUTO_BARCODES`: vários códigos por produto, código ativo único, dígito verificador GS1 |
 | `Imports.gs` | Rascunhos de importação, aliases, `confirmImportedPurchase()` em batch |
 | `Nfce.gs` | Interpretação do QR da NFC-e e consulta pública gratuita (sem contorno de CAPTCHA) |
@@ -74,10 +75,10 @@ Nenhuma mutation chama `getAppData()` nem recarrega o app.
 
 | Aba | Chave | Campos principais |
 |---|---|---|
-| `PRODUTOS` | `produto_id` | nome, categoria, estoque atual/mínimo/ideal, flags, preços, recorrência, marca, auditoria (`barcode`/`barcode_type` são legados) |
+| `PRODUTOS` | `produto_id` | nome, categoria, estoque atual/mínimo/ideal, flags, preços, recorrência, marca, `unidade_comparacao` (kg/L/un), `conteudo_padrao`, `ultimo_preco_unidade`, auditoria (`barcode`/`barcode_type` são legados) |
 | `CATEGORIAS` | `categoria_id` | nome, ícone, ordem, ativo |
 | `LISTA_COMPRAS` | `lista_id` | produto, quantidade, origem (`MANUAL`, `ESTOQUE_BAIXO`, `RECORRENCIA`, `PREVISAO`), status, prioridade |
-| `COMPRAS` | `compra_id` | uma linha por item comprado, vinculada à sessão |
+| `COMPRAS` | `compra_id` | uma linha por item comprado, vinculada à sessão; `conteudo_embalagem`, `unidade_comparacao`, `preco_por_unidade` |
 | `SESSOES_COMPRA` | `sessao_compra_id` | mercado, orçamento, total, status (`ABERTA`, `FINALIZADA`, `CANCELADA`) |
 | `MOVIMENTACOES` | `movimentacao_id` | trilha de estoque (antes/depois, origem, referência) |
 | `MERCADOS` | `mercado_id` | nome, favorito, ativo, observação, timestamps |
@@ -111,7 +112,7 @@ Com `clasp`: `clasp push` já respeita o `.claspignore` (ignora `dev/` e `*.md`)
 
 ## 4. Atualização de uma instalação existente (migração)
 
-1. Substitua/crie os arquivos: novos nesta versão → `Barcodes.gs`, `Nfce.gs`, `Scripts_Perf`, `Scripts_Stock`, `Scripts_Diagnostics`, `Scripts_ImportCore`, `Scripts_Camera`, `Scripts_Review`.
+1. Substitua/crie os arquivos: novos nesta versão → `Units.gs`, `Barcodes.gs`, `Nfce.gs`, `Scripts_Perf`, `Scripts_Stock`, `Scripts_Diagnostics`, `Scripts_ImportCore`, `Scripts_Camera`, `Scripts_Review`.
 2. Execute **`migrateToLatestVersion()`** uma vez. Ela é idempotente e **não semeia dados**:
    - cria `PRODUTO_BARCODES` e colunas novas (`ALIASES_PRODUTOS.confidence`, `IMPORTACOES.estabelecimento/cnpj`, `CONFIG.SCHEMA_VERSION`), preservando linhas e colunas existentes;
    - **remove os checkboxes aplicados a ~1000 linhas vazias** e limpa as linhas residuais (causa dos falsos "registro sem ID");
@@ -140,6 +141,12 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 - **Cancelar compra**: sessão só local → cancelamento local (sem chamada). Sessão persistida → `cancelPurchaseSession(sessionId)` altera somente `status = CANCELADA` e `data_fim`; não mexe em estoque, compras, movimentações nem lista. Estados inválidos devolvem `{success:false, code}` e o app sai do modo mercado — nunca fica em loading.
 - **Redefinir predefinições** restaura apenas as chaves de preferência (`PREFERENCE_KEYS`) a partir de `getDefaultConfig_()`.
 - **Redefinir tudo** exige digitar `REDEFINIR` (validado também no backend) e preserva: schemas, cabeçalhos, **categorias reais**, `APP_VERSION`, `SCHEMA_VERSION`. Apaga dados de todas as demais abas com `clearContent()` em faixa (sem `deleteRow` em loop), reescreve `CONFIG` com defaults, invalida caches, limpa o estado local e valida contagens (categorias > 0, demais = 0, zero órfãos). Qualquer divergência restaura os snapshots. `APP_LOGS` (se existir) é preservada como auditoria.
+
+### Preço por kg, litro ou unidade
+
+- No cadastro: **Embalagem padrão** + **Comparar preço por** (kg, g, L, ml ou unidade). O app sugere a partir do nome ("Arroz 5kg", "Papel 12 rolos").
+- Em cada compra fica gravado o conteúdo daquela embalagem (padrão do produto, alterável na compra rápida e na revisão da importação, detectado no texto do cupom: `5KG`, `500G`, `1L`, `6X1,5L`, `12 ROLOS`, `L12P11`, `C/40`).
+- O app mostra R$/kg, R$/L ou R$/un no estoque, na compra rápida, na revisão e nos detalhes do produto. Com unidade definida, a faixa baixo/normal/alto usa o preço por unidade (trocar de 1 kg para 5 kg não distorce o benchmark). Compras antigas sem embalagem registrada são estimadas pela embalagem padrão e marcadas com `*`.
 
 ## 7. Performance e consistência
 

@@ -50,6 +50,7 @@ function migrateToLatestVersion() {
     seedDefaults_(false);
     report.barcodes_migrados = migrateLegacyBarcodes_();
     report.aliases_atualizados = migrateAliases_();
+    report.embalagens_detectadas = migratePackageUnits_();
     applySheetFormatting_(); applyValidations_();
     upsertConfigBatch_({APP_VERSION: APP.VERSION, SCHEMA_VERSION: APP.SCHEMA_VERSION}, true);
     var properties = PropertiesService.getDocumentProperties();
@@ -120,6 +121,19 @@ function migrateLegacyBarcodes_() {
   });
   appendObjects_(TABLES.BARCODES, created);
   return created.length;
+}
+
+/** Preenche unidade/conteúdo padrão SOMENTE de produtos vazios cujo nome/embalagem traz o tamanho (ex.: "Arroz 5kg"). */
+function migratePackageUnits_() {
+  var changed = [];
+  readTable_(TABLES.PRODUCTS, {skipIncomplete: true}).forEach(function (product) {
+    if (text_(product.unidade_comparacao)) return;
+    var size = parsePackageSize_(product.descricao_embalagem) || parsePackageSize_(product.produto);
+    if (!size) return;
+    product.unidade_comparacao = size.unit; product.conteudo_padrao = size.amount; changed.push(product);
+  });
+  writeRecords_(TABLES.PRODUCTS, changed);
+  return changed.length;
 }
 
 function migrateAliases_() {

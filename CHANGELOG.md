@@ -7,12 +7,35 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 3.2.2 | 7 | 2026-09-29 | `migrateToLatestVersion()` (recomendado) | Sim | Preço por kg / L / unidade |
 | 3.2.1 | 6 | 2026-09-29 | Não (bootstrap automático) | Sim | Hotfix: boot resiliente a parcial ausente |
 | 3.2.0 | 6 | 2026-09-29 | `migrateToLatestVersion()` | Sim | [PR #1](https://github.com/pqvinicius/ERP_casa_estoque/pull/1) · `RELATORIO_V3.2.md` |
 | 3.0.1 | — | anterior | `migrateToLatestVersion()` | Sim | `HOTFIX_CANCEL_RESET.md` (histórico) |
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [3.2.2] — 2026-09-29 · schema 7
+
+### Adicionado
+- **Preço por unidade de comparação** (R$/kg, R$/L, R$/un) para benchmarking entre embalagens diferentes (ex.: papel higiênico 12 rolos → R$/rolo; arroz 5 kg → R$/kg). Opção "mais simples": contagem por unidade/rolo, sem metragem.
+- `Units.gs`: `parsePackageSize_` (5KG, 500G, 1L, 350ML, 6X1,5L, 12 ROLOS, L12P11, C/40), conversão g→kg e ml→L, `unitPrice_`.
+- `PRODUTOS`: `unidade_comparacao`, `conteudo_padrao`, `ultimo_preco_unidade`. `COMPRAS`: `conteudo_embalagem`, `unidade_comparacao`, `preco_por_unidade`.
+- Cadastro: campos "Embalagem padrão" e "Comparar preço por", com sugestão automática pelo nome.
+- Compra rápida: embalagem desta compra (pré-preenchida) e R$/unidade ao vivo. Revisão de importação: embalagem detectada no texto do cupom e R$/unidade por item. Modo mercado usa a embalagem padrão.
+- Estoque mostra "último R$ x (R$ y/kg)". Detalhes do produto: último, mediana, P25/P75, mín./máx., faixa, variação e mercados **por unidade**; últimas compras com embalagem.
+
+### Alterado
+- Faixa baixo/normal/alto e variação vs. compra anterior usam preço por unidade quando o produto tem unidade de comparação.
+
+### Implantação
+- Novo arquivo `Units.gs`; atualizar `Config.gs`, `Products.gs`, `Purchases.gs`, `Imports.gs`, `Analytics.gs`, `Setup.gs`, `Tests.gs`, `App.html`, `Scripts_ImportCore`, `Scripts_Render`, `Scripts_Actions`, `Scripts_Review`.
+- As colunas novas são criadas automaticamente na primeira abertura. Rodar `migrateToLatestVersion()` também preenche a embalagem de produtos cujo nome já traz o tamanho (ex.: "Arroz 5kg"), sem sobrescrever valores existentes.
+- Nova versão da implantação.
+
+### Limitações
+- Compras antigas não têm a embalagem registrada: o preço por unidade é estimado pela embalagem padrão atual (marcado com `*`).
+- Papel higiênico por rolo não diferencia rolos de 30 m e 60 m (decisão: comparação mais simples).
 
 ## [3.2.1] — 2026-09-29 · schema 6
 

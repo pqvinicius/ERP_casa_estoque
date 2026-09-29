@@ -222,6 +222,36 @@ function importSuite_(test) {
   });
   test('X8. importação confirmada não pode ser reconfirmada', function () { var draft = saveImportDraft({tipo: 'OCR', itens_detectados: 1}); cancelImport(draft.importacao_id); var failed = false; try { confirmImportedPurchase({importacao_id: draft.importacao_id, tipo: 'OCR', items: [{description: 'x', produto_id: cafe.produto_id, quantity: 1, unit_price: 1}]}); } catch (error) { failed = true; } assert_(failed, 'Importação cancelada foi confirmada.'); });
   test('X9. item sem associação bloqueia confirmação', function () { var failed = false; try { confirmImportedPurchase({tipo: 'MANUAL', items: [{description: 'desconhecido', quantity: 1, unit_price: 1}]}); } catch (error) { failed = /Associe um produto/.test(error.message); } assert_(failed, 'Item sem produto importado.'); });
+  test('U1. preço por unidade: compra rápida com embalagem padrão e com embalagem diferente', function () {
+    var arroz = saveProduct({produto: 'Arroz', categoria_id: 'CAT005', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 1, unidade_comparacao: 'kg', conteudo_padrao: 5}).product;
+    var first = recordQuickPurchase({produto_id: arroz.produto_id, quantidade: 1, preco_unitario: 24.9});
+    assert_(first.preco_por_unidade === 4.98 && first.unidade_comparacao === 'kg', 'padrão 5 kg: ' + first.preco_por_unidade);
+    var second = recordQuickPurchase({produto_id: arroz.produto_id, quantidade: 2, preco_unitario: 5.49, conteudo_embalagem: 1, unidade_comparacao: 'kg'});
+    assert_(second.preco_por_unidade === 5.49 && second.product.ultimo_preco_unidade === 5.49, 'embalagem 1 kg: ' + second.preco_por_unidade);
+    var details = getProductDetails(arroz.produto_id);
+    assert_(details.comparacao.por_unidade && details.comparacao.unidade === 'kg' && details.stats.minimo === 4.98 && details.stats.ultimo === 5.49, 'detalhes por kg: ' + JSON.stringify(details.stats));
+  });
+  test('U2. embalagem incompatível é ignorada e produto sem unidade não calcula', function () {
+    var papel = saveProduct({produto: 'Papel higiênico', categoria_id: 'CAT009', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 1, unidade_comparacao: 'un', conteudo_padrao: 12}).product;
+    var result = recordQuickPurchase({produto_id: papel.produto_id, quantidade: 1, preco_unitario: 22.9, conteudo_embalagem: 5, unidade_comparacao: 'kg'});
+    assert_(result.preco_por_unidade === 1.91, 'deveria usar 12 un: ' + result.preco_por_unidade);
+    var plain = recordQuickPurchase({produto_id: leite.produto_id, quantidade: 1, preco_unitario: 4.99});
+    assert_(plain.preco_por_unidade === '' || plain.preco_por_unidade == null, 'sem unidade não calcula');
+    var failed = false; try { saveProduct({produto: 'X', categoria_id: 'CAT005', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 1, unidade_comparacao: 'kg', conteudo_padrao: 0}); } catch (error) { failed = true; } assert_(failed, 'conteúdo zero aceito');
+  });
+  test('U3. importação grava embalagem do cupom', function () {
+    var cafePack = saveProduct({produto: 'Café em pó', categoria_id: 'CAT005', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 1, unidade_comparacao: 'kg', conteudo_padrao: 0.5}).product;
+    var result = confirmImportedPurchase({tipo: 'MANUAL', items: [{description: 'CAFE 250G', produto_id: cafePack.produto_id, quantity: 2, unit_price: 10, total_price: 20, conteudo_embalagem: 0.25, unidade_comparacao: 'kg'}]});
+    var purchase = readTable_(TABLES.PURCHASES).filter(function (p) { return p.sessao_compra_id === result.sessao_compra_id; })[0];
+    assert_(number_(purchase.preco_por_unidade) === 40 && number_(purchase.conteudo_embalagem) === 0.25, 'R$/kg da importação: ' + purchase.preco_por_unidade);
+  });
+  test('U4. migração detecta embalagem pelo nome sem sobrescrever', function () {
+    var sh = sheet_(TABLES.PRODUCTS), headers = tableHeaders_(TABLES.PRODUCTS), now = now_();
+    appendObjects_(TABLES.PRODUCTS, [{produto_id: uid_('PRD'), produto: 'Feijão 1kg', categoria_id: 'CAT005', estoque_atual: 1, estoque_minimo: 0, estoque_ideal: 1, ativo: true, lista_auto: true, criado_em: now, atualizado_em: now}]);
+    SpreadsheetApp.flush(); migrateToLatestVersion(); resetRepositoryMemo_();
+    var feijao = readTable_(TABLES.PRODUCTS).filter(function (p) { return p.produto === 'Feijão 1kg'; })[0], arroz = readTable_(TABLES.PRODUCTS).filter(function (p) { return p.produto === 'Arroz'; })[0];
+    assert_(feijao.unidade_comparacao === 'kg' && number_(feijao.conteudo_padrao) === 1 && number_(arroz.conteudo_padrao) === 5, 'migração: ' + feijao.unidade_comparacao + ' ' + feijao.conteudo_padrao);
+  });
   test('N1. QR NFC-e (URL + chave)', function () { var info = parseNfceQr('https://www.sefaz.rs.gov.br/NFCE/NFCE-COM.aspx?p=43240912345678000190650010000123451123456789|2|1|1|ABCDEF'); assert_(info.is_nfce && info.chave.length === 44 && info.uf === 'RS' && info.modelo === '65' && info.cnpj === '12345678000190', 'QR NFC-e não interpretado.'); });
   test('N2. QR comum não é NFC-e', function () { var info = parseNfceQr('https://example.com/promo'); assert_(!info.is_nfce, 'QR comum classificado como NFC-e.'); });
   test('N3. URL não permitida não é consultada', function () { assert_(fetchNfcePublic('https://example.com/?p=43240912345678000190650010000123451123456789').status === 'NOT_ALLOWED' && fetchNfcePublic('http://www.sefaz.rs.gov.br/x').status === 'NOT_ALLOWED', 'URL fora de https://*.gov.br foi aceita.'); });

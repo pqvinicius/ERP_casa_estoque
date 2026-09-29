@@ -18,11 +18,14 @@ Coleta: **Configurações › Diagnóstico › Baseline de performance** (amostr
 Leitura do resultado: se o total do cliente estiver alto mas o servidor baixo, o gargalo é o **transporte** (`google.script.run`), que não se resolve otimizando `.gs` — só reduzindo o número de chamadas (já agrupadas) ou com cache local (v4). Se o servidor estiver alto, a quebra por etapa (`lockWait`, `readProducts`, `writeStock`, `syncSmartList`, `writeMovement`, `unlockFlush`) indica onde atacar. `adjustStock` com 3–4 s de backend e UI instantânea é utilizável, **desde que** o app não seja fechado com ajustes pendentes (o envio ao ocultar a página é best-effort).
 
 ## v3.3 — Analytics materializado
-Tabelas `PRODUCT_STATS`, `MONTHLY_STATS`, `CATEGORY_STATS`, `MARKET_STATS` (campos definidos no PR de planejamento). Home e detalhes leem poucas linhas em vez de `COMPRAS` inteira.
+Tabelas `PRODUCT_STATS` (incluir `last_unit_price`, `median_unit_price`, `p25/p75_unit_price`, `comparison_unit`), `MONTHLY_STATS`, `CATEGORY_STATS`, `MARKET_STATS` (campos definidos no PR de planejamento). Home e detalhes leem poucas linhas em vez de `COMPRAS` inteira.
 Pontos de projeto a decidir antes de codar:
 - **Atualização**: incremental na confirmação de compra (só produtos/mês tocados) + reconstrução completa idempotente (`rebuildStats()`) para correção. Mediana/percentis exigem o histórico do produto — ler `COMPRAS` filtrado custa uma leitura da aba; aceitável na finalização, não no `+`/`−`.
 - **Staleness**: estatísticas fora do caminho de estoque; nunca bloquear `adjustStock`.
 - `MARKET_STATS` mede **gasto**, não preço.
+
+## ✅ v3.2.2 — Preço por kg / L / unidade (entregue)
+Base para v3.3–v3.5: estatísticas e comparações devem usar `preco_por_unidade` quando o produto tiver `unidade_comparacao`.
 
 ## v3.4 — Price Intelligence
 Faixa por produto (≤ P25 baixo, P25–P75 normal, ≥ P75 alto) somente com `n ≥ 4` (idealmente mais). Tela do produto com último preço, variação vs. compra anterior, faixa e últimas compras por mercado. Ressalva: sem ajuste de inflação, históricos longos tendem a classificar preços recentes como "altos"; considerar janela móvel (ex.: 12 meses).

@@ -70,6 +70,16 @@ test('NFC-e: URL inválida sem chave não quebra', () => { const i = core.parseN
 test('NFC-e estruturada → ParsedPurchase', () => { const p = core.fromNfceStructured({establishment: 'X', total: 10, items: [{description: 'A', quantity: 2, unit_price: 5, total_price: 10}]}); assert(p.source === 'NFCE' && p.items[0].quantity === 2 && p.items[0].confidence === 0.99, JSON.stringify(p)); });
 test('barcode: EAN-13 e EAN-8 válidos, inválido detectado', () => { assert(core.isValidGs1('7891000053508') && core.isValidGs1('96385074') && !core.isValidGs1('7891000053509') && core.inferBarcodeFormat('96385074') === 'EAN_8', 'GS1'); });
 
+test('embalagem: kg, g, L, ml, multipack, rolos, L12P11', () => {
+  const cases = [['ARROZ TIO JOAO 5KG', 5, 'kg'], ['CAFE PILAO 500G', 0.5, 'kg'], ['LEITE INTEGRAL 1L', 1, 'L'], ['REFRI 350ML', 0.35, 'L'], ['AGUA 6X1,5L', 9, 'L'], ['PAPEL HIG NEVE 12 ROLOS', 12, 'un'], ['PAPEL HIG L12P11', 12, 'un'], ['FRALDA C/ 40', 40, 'un'], ['Papel higiênico 12 unidades', 12, 'un']];
+  cases.forEach(([text, amount, unit]) => { const size = core.parsePackageSize(text); assert(size && Math.abs(size.amount - amount) < 1e-9 && size.unit === unit, text + ' → ' + JSON.stringify(size)); });
+  assert(core.parsePackageSize('DETERGENTE YPE') === null, 'sem tamanho deveria ser null');
+});
+test('preço por unidade: 12 rolos R$ 22,90 → R$ 1,91/un; 5 kg R$ 24,90 → R$ 4,98/kg; 500 g R$ 18,90 → R$ 37,80/kg', () => {
+  assert(core.unitPriceOf(22.9, 1, 12) === 1.91 && core.unitPriceOf(24.9, 1, 5) === 4.98 && core.unitPriceOf(18.9, 1, 0.5) === 37.8 && core.unitPriceOf(4.25, 0.532, 1) === 7.99, 'cálculo');
+  assert(core.formatPackage(0.5, 'kg') === '500 g' && core.formatPackage(12, 'un') === '12 un' && core.packageFormValues(0.35, 'L').unit === 'ml', 'formatação');
+  assert(core.parsePackageInput('12', 'un').amount === 12 && core.parsePackageInput('500g', 'kg').amount === 0.5, 'entrada digitada');
+});
 results.forEach(([status, name, error]) => console.log(`${status}  ${name}${error ? '  → ' + error : ''}`));
 const failed = results.filter(r => r[0] === 'FALHOU').length;
 console.log(`\nTotal: ${results.length - failed} passaram, ${failed} falharam`);

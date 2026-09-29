@@ -11,7 +11,7 @@ const ImportPipeline={
   normalize(parsed){
     parsed.items=(parsed.items||[]).map((item,index)=>{
       const quantity=Math.max(0,number(item.quantity)||1),unit=number(item.unit_price),total=number(item.total_price)||Math.round(quantity*unit*100)/100;
-      return {id:`I${Date.now().toString(36)}${index}`,raw_text:item.raw_text||item.description||'',description:String(item.description||'').trim(),quantity,unit_price:unit||(quantity?Math.round(total/quantity*100)/100:0),total_price:total,barcode:item.barcode||'',parse_confidence:number(item.confidence)||0.5,ignorar:false,remember_alias:true};
+      return {id:`I${Date.now().toString(36)}${index}`,raw_text:item.raw_text||item.description||'',description:String(item.description||'').trim(),quantity,unit_price:unit||(quantity?Math.round(total/quantity*100)/100:0),total_price:total,barcode:item.barcode||'',parse_confidence:number(item.confidence)||0.5,ignorar:false,remember_alias:true,embalagem:(size=>size?formatPackage(size.amount,size.unit):'')(parsePackageSize(item.description||item.raw_text))};
     });
     return parsed;
   },
@@ -54,7 +54,7 @@ const ImportPipeline={
     setButtonLoading(button,true);
     try{
       const payload={importacao_id:draft.importacao_id,tipo:draft.tipo,estabelecimento:draft.establishment,cnpj:draft.cnpj,data:draft.date,mercado_id:draft.mercado_id,total:number(draft.total),texto_raw:draft.importacao_id?'':String(draft.texto_raw||'').slice(0,45000),
-        items:draft.items.map(item=>({description:item.description,raw_text:item.raw_text,produto_id:item.produto_id,quantity:item.quantity,unit_price:item.unit_price,total_price:item.total_price,ignorar:item.ignorar,remember_alias:Boolean(item.remember_alias),confidence_match:item.confidence_match}))};
+        items:draft.items.map(item=>({...reviewPackage(item),description:item.description,raw_text:item.raw_text,produto_id:item.produto_id,quantity:item.quantity,unit_price:item.unit_price,total_price:item.total_price,ignorar:item.ignorar,remember_alias:Boolean(item.remember_alias),confidence_match:item.confidence_match}))};
       const started=performance.now(),result=await server('confirmImportedPurchase',payload,opts({timeout:60000}));
       Perf.record('confirmImportedPurchase',performance.now()-started,result.perf);
       applyImportDelta(result);State.importDraft=null;closeDialog('ocrReviewDialog');
@@ -115,12 +115,24 @@ function reviewItemHtml(item,index){
     <label class="field"><span>Produto associado</span><select data-review-field="produto_id">${options}</select></label>
     <div class="ocr-match">${status}</div>
     <div class="form-grid three"><label class="field"><span>Qtd.</span><input data-review-field="quantity" type="number" min="0" step="0.001" value="${number(item.quantity)}"></label><label class="field"><span>Unitário</span><input data-review-field="unit_price" type="number" min="0" step="0.01" value="${number(item.unit_price)}"></label><label class="field"><span>Total</span><input data-review-field="total_price" type="number" min="0" step="0.01" value="${number(item.total_price)}"></label></div>
+    <div class="form-grid"><label class="field"><span>Embalagem</span><input data-review-field="embalagem" value="${esc(item.embalagem||'')}" placeholder="ex.: 5 kg, 500 g, 12"></label><div class="field"><span>Preço por unidade</span><small class="meta" data-unit-price></small></div></div>
     <div class="row wrap"><label class="meta"><input data-review-field="ignorar" type="checkbox" ${item.ignorar?'checked':''}> Ignorar</label><label class="meta"><input data-review-field="remember_alias" type="checkbox" ${item.remember_alias?'checked':''}> Lembrar associação</label><button type="button" class="text-button" data-action="ocr-new-product" data-index="${index}">Cadastrar novo</button></div>
   </article>`;
 }
 
+/** Embalagem digitada/detectada → {conteudo_embalagem, unidade_comparacao} compatível com o produto; senão usa o padrão do produto. */
+function reviewPackage(item){
+  const product=item.produto_id?productById(item.produto_id):null,unit=product?.unidade_comparacao;if(!unit)return {};
+  const pack=parsePackageInput(item.embalagem,unit);return pack&&pack.unit===unit?{conteudo_embalagem:pack.amount,unidade_comparacao:unit}:{};
+}
+function reviewUnitPriceText(card){
+  const product=productById($('[data-review-field=produto_id]',card).value),unit=product?.unidade_comparacao;if(!unit)return '';
+  const typed=parsePackageInput($('[data-review-field=embalagem]',card).value,unit),pack=typed&&typed.unit===unit?typed:(number(product.conteudo_padrao)>0?{amount:number(product.conteudo_padrao),unit}:null);
+  const value=pack?unitPriceOf($('[data-review-field=total_price]',card).value,$('[data-review-field=quantity]',card).value,pack.amount):null;
+  return value?`≈ ${formatUnitPrice(value,unit)}${typed&&typed.unit===unit?'':' (embalagem padrão)'}`:typed&&typed.unit!==unit?`Embalagem em ${typed.unit}, produto compara por ${unit}: será usada a embalagem padrão.`:'';
+}
 function syncReviewItemTotal(card){if(!card)return;const qty=number($('[data-review-field=quantity]',card).value),unit=number($('[data-review-field=unit_price]',card).value);if(qty&&unit)$('[data-review-field=total_price]',card).value=(Math.round(qty*unit*100)/100).toFixed(2);}
-function updateReviewTotals(){let sum=0;$$('[data-review-item]').forEach(card=>{if(!$('[data-review-field=ignorar]',card).checked)sum+=number($('[data-review-field=total_price]',card).value);card.classList.toggle('ignored',$('[data-review-field=ignorar]',card).checked);});const total=number($('#ocrTotal').value),node=$('#ocrItemsTotal');node.textContent=money(sum);node.classList.toggle('mismatch',total>0&&Math.abs(total-sum)>0.05);}
+function updateReviewTotals(){let sum=0;$$('[data-review-item]').forEach(card=>{if(!$('[data-review-field=ignorar]',card).checked)sum+=number($('[data-review-field=total_price]',card).value);card.classList.toggle('ignored',$('[data-review-field=ignorar]',card).checked);});$$('[data-review-item]').forEach(card=>{const node=$('[data-unit-price]',card);if(node)node.textContent=reviewUnitPriceText(card);});const total=number($('#ocrTotal').value),node=$('#ocrItemsTotal');node.textContent=money(sum);node.classList.toggle('mismatch',total>0&&Math.abs(total-sum)>0.05);}
 
 function collectImportReview(){
   const draft=State.importDraft;if(!draft)return null;

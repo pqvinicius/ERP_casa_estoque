@@ -64,14 +64,32 @@ function spendingByMarket_(finished) {
   return Object.keys(map).map(function (name) { return {label: name, value: map[name]}; }).sort(function (a, b) { return b.value - a.value; });
 }
 
+/**
+ * Detalhes do produto. Quando o produto tem unidade de comparação (kg, L, un), a faixa de preço
+ * (baixo/normal/alto) usa o PREÇO POR UNIDADE — trocar de embalagem não distorce o benchmark.
+ */
 function buildProductDetails_(productId) {
   var product = findRecord_(TABLES.PRODUCTS, 'produto_id', assertId_(productId, 'Produto')); assert_(product, 'Produto não encontrado.');
   var history = readTable_(TABLES.PURCHASES, {skipIncomplete: true}).filter(function (p) { return String(p.produto_id) === String(productId); }).sort(function (a, b) { return safeDate_(a.data_compra) - safeDate_(b.data_compra); });
-  var prices = history.map(function (p) { return number_(p.preco_unitario); }).filter(function (v) { return v > 0; });
-  var byMarket = {}; history.forEach(function (p) { var price = number_(p.preco_unitario); if (price <= 0) return; var name = text_(p.mercado_nome) || 'Sem mercado'; (byMarket[name] = byMarket[name] || []).push(price); });
+  var unit = text_(product.unidade_comparacao), rows = history.map(function (p) {
+    var row = publicObject_(p), perUnit = purchaseUnitPrice_(p, product);
+    row.preco_por_unidade = perUnit ? perUnit.value : ''; row.unidade_comparacao = perUnit ? perUnit.unit : ''; row.conteudo_embalagem = perUnit ? perUnit.content : ''; row.preco_unidade_estimado = perUnit ? perUnit.estimated : false;
+    return row;
+  });
+  var byUnit = Boolean(unit) && rows.some(function (row) { return number_(row.preco_por_unidade) > 0; });
+  var priceOf = function (row) { return byUnit ? number_(row.preco_por_unidade) : number_(row.preco_unitario); };
+  var priced = rows.filter(function (row) { return priceOf(row) > 0; }), prices = priced.map(priceOf);
+  var byMarket = {}; priced.forEach(function (row) { var name = text_(row.mercado_nome) || 'Sem mercado'; (byMarket[name] = byMarket[name] || []).push(priceOf(row)); });
   var p25 = roundMoney_(percentile_(prices, .25)), p75 = roundMoney_(percentile_(prices, .75)), last = prices.length ? prices[prices.length - 1] : 0;
   var classification = prices.length < 4 ? 'Histórico insuficiente' : last <= p25 ? 'Preço baixo' : last >= p75 ? 'Preço alto' : 'Preço normal';
-  return {product: publicObject_(product), barcodes: barcodesForProduct_(productId), stats: {ultimo: last, anterior: prices.length > 1 ? prices[prices.length - 2] : 0, medio: roundMoney_(mean_(prices)), mediana: roundMoney_(percentile_(prices, .5)), minimo: prices.length ? Math.min.apply(null, prices) : 0, maximo: prices.length ? Math.max.apply(null, prices) : 0, p25: p25, p75: p75, classificacao: classification, observacoes: prices.length, variacao: history.length ? history[history.length - 1].variacao_preco_pct : ''}, history: history.map(publicObject_), markets: Object.keys(byMarket).map(function (name) { return {market: name, average: roundMoney_(mean_(byMarket[name])), last: byMarket[name][byMarket[name].length - 1], samples: byMarket[name].length}; }), forecast: calculateForecast_(product, history, configMap_().PROXIMA_COMPRA)};
+  return {
+    product: publicObject_(product), barcodes: barcodesForProduct_(productId),
+    comparacao: {por_unidade: byUnit, unidade: byUnit ? unit : '', conteudo_padrao: number_(product.conteudo_padrao, 0) || '', estimados: rows.filter(function (row) { return row.preco_unidade_estimado; }).length},
+    stats: {ultimo: last, anterior: prices.length > 1 ? prices[prices.length - 2] : 0, medio: roundMoney_(mean_(prices)), mediana: roundMoney_(percentile_(prices, .5)), minimo: prices.length ? Math.min.apply(null, prices) : 0, maximo: prices.length ? Math.max.apply(null, prices) : 0, p25: p25, p75: p75, classificacao: classification, observacoes: prices.length, variacao: prices.length > 1 && prices[prices.length - 2] > 0 ? roundMoney_((last - prices[prices.length - 2]) / prices[prices.length - 2] * 100) : ''},
+    history: rows,
+    markets: Object.keys(byMarket).map(function (name) { var list = byMarket[name]; return {market: name, average: roundMoney_(mean_(list)), last: list[list.length - 1], best: Math.min.apply(null, list), samples: list.length}; }).sort(function (a, b) { return a.last - b.last; }),
+    forecast: calculateForecast_(product, history, configMap_().PROXIMA_COMPRA)
+  };
 }
 
 function buildPurchaseDetails_(sessionId) {
