@@ -110,6 +110,34 @@ function parseNfceText_(text) {
   return {source: 'NFCE', establishment: '', cnpj: cnpj, date: emission ? emission[3] + '-' + emission[2] + '-' + emission[1] : '', time: emission && emission[4] ? emission[4] : '', total: totalMatch ? parseBrNumber_(totalMatch[1]) : Math.round(items.reduce(function (sum, item) { return sum + item.total_price; }, 0) * 100) / 100, items: items};
 }
 
+/**
+ * Fallback sem rede: o usuário abre a nota no PRÓPRIO navegador (IP brasileiro), copia o conteúdo e cola no app.
+ * Aceita texto copiado da página ou o HTML dela. Nada é consultado; o resultado segue para a revisão obrigatória.
+ */
+function parsePastedNfce_(content) {
+  var raw = String(content == null ? '' : content);
+  assert_(raw.replace(/\s+/g, '').length >= 20, 'Cole o conteúdo da página da nota (itens, quantidades e valores).');
+  assert_(raw.length <= 200000, 'Conteúdo grande demais. Copie somente a página da nota.');
+  var isHtml = /<(?:tr|td|span|div|table)\b/i.test(raw), parsed = isHtml ? parseNfceHtml_(raw) : {items: []};
+  var textContent = isHtml ? htmlToText_(raw) : raw;
+  if (!parsed.items.length) {
+    var fromText = parseNfceText_(textContent);
+    if (isHtml) ['establishment', 'cnpj', 'date', 'total'].forEach(function (key) { fromText[key] = fromText[key] || parsed[key]; });
+    parsed = fromText;
+  }
+  if (!parsed.establishment) parsed.establishment = pastedEstablishment_(textContent);
+  var key = (textContent.replace(/\s+/g, '').match(/\d{44}/) || [])[0] || '';
+  if (!parsed.cnpj && key) parsed.cnpj = key.slice(6, 20);
+  return {status: parsed.items.length ? 'OK' : 'NO_ITEMS', purchase: parsed, chave: key, text: textContent.slice(0, 45000)};
+}
+
+/** Primeira linha "com cara" de razão social (LTDA, S/A, SUPERMERCADO...) antes do CNPJ. */
+function pastedEstablishment_(textContent) {
+  var lines = String(textContent || '').split(/\n/).map(function (line) { return line.trim(); }).filter(Boolean).slice(0, 25);
+  var hit = lines.filter(function (line) { return /\b(LTDA|S\/?A|EIRELI|ME|EPP|SUPERMERCADO|MERCADO|ATACAD|HIPER|DROGARIA|PADARIA|COMERCIO)\b/i.test(line) && !/CNPJ|Consulta|Documento|Nota Fiscal/i.test(line); })[0];
+  return hit ? hit.slice(0, 120) : '';
+}
+
 /** Quantidade: "2", "0,532" (BR) ou "1.0000" (MG usa ponto com 4 casas). */
 function parseNfceQuantity_(value) {
   var textValue = String(value || '').trim();

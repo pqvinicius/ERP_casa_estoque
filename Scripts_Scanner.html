@@ -25,10 +25,16 @@ document.addEventListener('click',async event=>{
     if(action==='nfce-to-gallery'){closeDialog('nfceDialog');$('#ocrGalleryInput').click();}
     if(action==='nfce-retry'&&State.nfceContext?.raw){closeDialog('nfceDialog');await handleNfceQr(State.nfceContext.raw);}
     if(action==='nfce-manual'){closeDialog('nfceDialog');ImportPipeline.startManual(State.nfceContext||{});}
+    if(action==='open-nfce-paste'){closeDialog('cameraMenuDialog');State.nfceContext=null;openNfcePaste({});}
+    if(action==='nfce-open-paste'){closeDialog('nfceDialog');openNfcePaste(State.nfceContext||{});}
+    if(action==='nfce-paste-clipboard')await pasteNfceFromClipboard();
+    if(action==='nfce-paste-parse')await parsePastedNfce(button);
   }catch(error){toast(error.message,'error');}
 });
 
 $('#scannerDialog').addEventListener('close',stopScanner);
+/** Ao abrir a nota no portal (nova aba), deixa o diálogo de colar pronto para quando o usuário voltar. */
+document.addEventListener('click',event=>{if(!event.target.closest('[data-nfce-portal]'))return;setTimeout(()=>{closeDialog('nfceDialog');openNfcePaste(State.nfceContext||{});},300);});
 $('#barcodeResultDialog').addEventListener('cancel',event=>{if(!State.pendingBarcodeImportId)return;event.preventDefault();cancelPendingBarcodeImport().catch(error=>toast(error.message,'error'));});
 $('#productDialog').addEventListener('cancel',event=>{if(!State.pendingBarcodeImportId||State.pendingOcrItem!=null)return;event.preventDefault();cancelPendingBarcodeImport().catch(error=>toast(error.message,'error'));});
 ['barcodeImageInput','barcodeCaptureInput'].forEach(id=>$(`#${id}`).addEventListener('change',async event=>{
@@ -107,15 +113,16 @@ function fillProductFromBarcode(pending){
 function showUnknownBarcode(value){
   $('#barcodeResultTitle').textContent='Código não cadastrado';
   const actions=`<div class="dialog-actions"><button class="button secondary" data-action="cancel-barcode-import">Cancelar</button><button class="button" data-action="scan-register"><span class="material-symbols-rounded">add</span>Cadastrar produto</button></div>`;
-  $('#barcodeResultContent').innerHTML=`<div class="chart-card"><p class="meta">Código lido</p><h3>${esc(value)}</h3><p id="barcodeLookupStatus"><span class="spinner"></span> Buscando dados do produto nas bases abertas…</p><div id="barcodeLookupResult"></div></div>${actions}`;
+  $('#barcodeResultContent').innerHTML=`<div class="chart-card"><p class="meta">Código lido</p><h3>${esc(value)}</h3><p id="barcodeLookupStatus"><span class="spinner"></span> Buscando dados do produto nas fontes gratuitas…</p><div id="barcodeLookupResult"></div></div>${actions}`;
   openDialog('barcodeResultDialog');
   if(!/^\d{8,14}$/.test(value)){$('#barcodeLookupStatus').textContent='Nenhum produto usa este código.';return;}
   server('lookupBarcodeInfo',value,opts({timeout:25000})).then(info=>{
     if(State.pendingBarcode?.value!==value)return;State.pendingBarcode.info=info;
     const status=$('#barcodeLookupStatus');if(!status)return;
-    if(!info.found){status.textContent=info.error?`Não foi possível consultar as bases abertas (${info.error}). Cadastre manualmente.`:'Produto não encontrado nas bases abertas. Cadastre manualmente.';return;}
+    const notes=(info.notes||[]).length?` (${info.notes.join(' ')})`:'';
+    if(!info.found){status.textContent=info.error?`Não foi possível consultar as fontes gratuitas (${info.error}). Cadastre manualmente.`:`Produto não encontrado em: ${(info.tried||['bases abertas']).join(', ')}${notes}. Cadastre manualmente.`;return;}
     const category=State.data.categories.find(item=>String(item.categoria_id)===String(info.categoria_id));
-    status.innerHTML=`Encontrado no <b>${esc(info.source)}</b> (dados abertos). Confira antes de salvar:`;
+    status.innerHTML=`Encontrado em <b>${esc(info.source)}</b>. Confira antes de salvar:`;
     $('#barcodeLookupResult').innerHTML=`<div class="lookup-card">${info.image?`<img src="${esc(info.image)}" alt="" referrerpolicy="no-referrer">`:''}<div><b>${esc(info.name)}</b><br><small class="muted">${[info.brand,info.quantity,category?.categoria].filter(Boolean).map(esc).join(' · ')}</small></div></div>`;
     const duplicate=productNameMatches(info.name,'')[0];
     if(duplicate)$('#barcodeLookupResult').insertAdjacentHTML('beforeend',`<p class="meta">Parecido com <b>${esc(duplicate.product.produto)}</b> já cadastrado. <button class="text-button" data-action="scan-link-existing" data-id="${esc(duplicate.product.produto_id)}">Vincular o código a ele</button></p>`);
@@ -126,7 +133,7 @@ function showUnknownBarcode(value){
 async function handleNfceQr(raw){
   const info=parseNfceQr(raw);
   if(!info.is_nfce){toast('O QR lido não representa uma NFC-e.','error');return;}
-  State.nfceContext={cnpj:info.cnpj||'',raw};
+  State.nfceContext={cnpj:info.cnpj||'',raw,url:info.url||''};
   $('#nfceTitle').textContent='NFC-e identificada';
   $('#nfceContent').innerHTML=`<div class="chart-card"><p class="meta">${info.chave?`Chave: ${esc(info.chave.replace(/(\d{4})(?=\d)/g,'$1 '))}`:'Chave não encontrada no QR'}</p><p class="meta">${[info.uf&&`UF ${esc(info.uf)}`,info.cnpj&&`CNPJ ${esc(info.cnpj)}`,info.ano_mes&&`Emissão ${esc(info.ano_mes)}`].filter(Boolean).join(' · ')}</p><p id="nfceStatus"><span class="spinner"></span> ${info.url?'Consultando o portal público gratuito…':'O QR não contém URL de consulta.'}</p></div><div id="nfceActions"></div>`;
   openDialog('nfceDialog');
@@ -139,9 +146,43 @@ async function handleNfceQr(raw){
     outcome={status:'NO_ITEMS',message:'A página pública não trouxe itens legíveis.'};
   }
   server('saveImportDraft',{tipo:'NFCE',status:'ERRO',texto_raw:raw,cnpj:info.cnpj||'',origem:info.url||'QR',erro:`${outcome.status}: ${outcome.message||''}`}).catch(()=>{});
-  const reason={CAPTCHA:'O portal da SEFAZ exige CAPTCHA ou restringe acesso automatizado. Nenhuma tentativa de contorno foi feita.',NOT_ALLOWED:'O endereço do QR não é um portal público reconhecido (https://*.gov.br).',UNAVAILABLE:'O portal público não respondeu.',NO_ITEMS:'A página pública não trouxe itens estruturados.',NO_URL:'O QR não contém endereço de consulta.'}[outcome.status]||outcome.message;
+  const reason={CAPTCHA:'O portal da SEFAZ exige CAPTCHA ou restringe acesso automatizado. Nenhuma tentativa de contorno foi feita.',NOT_ALLOWED:'O endereço do QR não é um portal público reconhecido (https://*.gov.br).',UNAVAILABLE:'O portal público não respondeu ao servidor do app.',NO_ITEMS:'A página pública não trouxe itens estruturados.',NO_URL:'O QR não contém endereço de consulta.'}[outcome.status]||outcome.message;
   $('#nfceStatus').innerHTML=`${esc(reason)}${outcome.message&&outcome.message!==reason?`<br><small class="muted">${esc(outcome.message)}${outcome.http_status?` · HTTP ${esc(outcome.http_status)}`:''}</small>`:''}`;
-  $('#nfceActions').innerHTML=`<div class="reset-actions">${outcome.status==='UNAVAILABLE'?`<button class="button secondary" data-action="nfce-retry"><span class="material-symbols-rounded">refresh</span>Tentar novamente</button>`:''}<button class="button" data-action="nfce-to-ocr"><span class="material-symbols-rounded">document_scanner</span>Fotografar cupom</button><button class="button secondary" data-action="nfce-to-gallery"><span class="material-symbols-rounded">image</span>Escolher foto do cupom</button><button class="button secondary" data-action="nfce-manual"><span class="material-symbols-rounded">edit_note</span>Inserir manualmente</button></div>`;
+  const portal=isPortalUrl(info.url)?`<a class="button" href="${esc(info.url)}" target="_blank" rel="noopener noreferrer" data-nfce-portal><span class="material-symbols-rounded">open_in_new</span>Abrir nota no navegador e colar</a>`:'';
+  $('#nfceActions').innerHTML=`${portal?'<p class="meta">Alternativa gratuita: a nota abre no seu navegador (com a sua conexão); copie a página e cole no app.</p>':''}<div class="reset-actions">${portal}<button class="button ${portal?'secondary':''}" data-action="nfce-open-paste"><span class="material-symbols-rounded">content_paste</span>Colar texto da nota</button>${outcome.status==='UNAVAILABLE'?`<button class="button secondary" data-action="nfce-retry"><span class="material-symbols-rounded">refresh</span>Tentar novamente</button>`:''}<button class="button secondary" data-action="nfce-to-ocr"><span class="material-symbols-rounded">document_scanner</span>Fotografar cupom</button><button class="button secondary" data-action="nfce-to-gallery"><span class="material-symbols-rounded">image</span>Escolher foto do cupom</button><button class="button secondary" data-action="nfce-manual"><span class="material-symbols-rounded">edit_note</span>Inserir manualmente</button></div>`;
+}
+
+function isPortalUrl(url){return /^https?:\/\/[^\/?#:]+\.gov\.br(?:[\/?#:]|$)/i.test(String(url||''));}
+
+/** Fallback sem rede do servidor: o usuário cola o conteúdo da página da nota aberta no próprio navegador. */
+function openNfcePaste(context={}){
+  State.nfceContext={...(State.nfceContext||{}),...context};
+  const url=State.nfceContext.url||'',allowed=isPortalUrl(url);
+  $('#nfcePastePortalStep').classList.toggle('hidden',!allowed);$('#nfcePastePortalLink').href=allowed?url:'#';
+  $('#nfcePasteText').value='';showFormError('nfcePasteError','');
+  $('#nfcePasteClipboardButton').classList.toggle('hidden',!navigator.clipboard?.readText);
+  openDialog('nfcePasteDialog');
+}
+
+async function pasteNfceFromClipboard(){
+  try{const text=await navigator.clipboard.readText();if(text){$('#nfcePasteText').value=text;showFormError('nfcePasteError','');}else showFormError('nfcePasteError','A área de transferência está vazia.');}
+  catch(error){showFormError('nfcePasteError','O navegador não liberou a área de transferência. Toque e segure no campo e escolha Colar.');}
+}
+
+async function parsePastedNfce(button){
+  const text=$('#nfcePasteText').value;
+  if(text.replace(/\s+/g,'').length<20){showFormError('nfcePasteError','Cole o conteúdo da página da nota (itens, quantidades e valores).');return;}
+  setButtonLoading(button,true);showFormError('nfcePasteError','');
+  try{
+    let parsed=null,outcome=null;
+    try{outcome=await server('parseNfceText',text,opts({timeout:30000}));}catch(error){console.warn('Leitura no servidor indisponível; usando o parser local',error);}
+    if(outcome?.status==='OK')parsed=fromNfceStructured(outcome.purchase);
+    else{const local=parseReceiptText(outcome?.text||text,{source:'NFCE'});if(local.items.length)parsed=local;}
+    if(!parsed?.items?.length){showFormError('nfcePasteError','Nenhum item reconhecido. Confira se copiou a lista de produtos da nota — ou use a foto do cupom.');return;}
+    const context=State.nfceContext||{};parsed.cnpj=parsed.cnpj||context.cnpj||'';
+    closeDialog('nfcePasteDialog');
+    await ImportPipeline.start(parsed,{tipo:'NFCE',texto_raw:`${context.raw?`${context.raw}\n\n`:''}${text}`.slice(0,45000),origem:context.url||'TEXTO_COLADO',engine:'NFCE_PASTE'});
+  }finally{setButtonLoading(button,false);}
 }
 
 function stopScanner(){if(Scanner.live){Scanner.live.stop();Scanner.live=null;}const video=$('#scannerVideo');if(video){video.pause();video.srcObject=null;}$('#scannerLive')?.classList.add('hidden');}

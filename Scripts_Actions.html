@@ -155,7 +155,7 @@ function updateQuickUnitPrice(){
  * genérico (ex.: #confirmDialog): isso impede o diálogo de fechar e a confirmação nunca resolve
  * (causa raiz do "Cancelar compra trava").
  */
-const APP_FORMS=['productForm','listForm','quickPurchaseForm','settingsForm','marketForm','promptForm','sessionForm','marketAddForm'];
+const APP_FORMS=['productForm','listForm','quickPurchaseForm','settingsForm','marketForm','promptForm','sessionForm','marketAddForm','integrationsForm'];
 document.addEventListener('submit',async event=>{
   if(!APP_FORMS.includes(event.target.id))return;
   event.preventDefault();
@@ -168,6 +168,7 @@ document.addEventListener('submit',async event=>{
     if(event.target.id==='promptForm')await submitManaged(event.target);
     if(event.target.id==='sessionForm')await submitSession(event.target);
     if(event.target.id==='marketAddForm')await submitMarketAdd(event.target);
+    if(event.target.id==='integrationsForm')await submitIntegrations(event.target);
   }catch(error){console.error(error);}
 });
 

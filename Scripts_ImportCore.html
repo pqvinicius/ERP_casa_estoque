@@ -143,10 +143,10 @@ function parseReceiptText(text,options={}){
   return {source:options.source||'OCR',establishment:header,cnpj,date,time,total:payable||total||sum,items_total:sum,items};
 }
 
-/** Converte o resultado estruturado da página pública (Nfce.gs) em ParsedPurchase. */
+/** Converte o resultado estruturado do servidor (página/texto da NFC-e ou leitura por IA) em ParsedPurchase. */
 function fromNfceStructured(purchase){
   purchase=purchase||{};
-  return {source:'NFCE',establishment:purchase.establishment||'',cnpj:purchase.cnpj||'',date:purchase.date||'',time:purchase.time||'',total:Number(purchase.total)||0,
+  return {source:purchase.source||'NFCE',establishment:purchase.establishment||'',cnpj:purchase.cnpj||'',date:purchase.date||'',time:purchase.time||'',total:Number(purchase.total)||0,
     items:(purchase.items||[]).map(item=>({raw_text:item.raw_text||item.description,description:item.description,quantity:Number(item.quantity)||1,unit_price:Number(item.unit_price)||0,total_price:Number(item.total_price)||0,barcode:item.barcode||'',confidence:Number(item.confidence)||0.99}))};
 }
 

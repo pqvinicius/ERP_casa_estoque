@@ -8,6 +8,7 @@ function runRegressionTests() {
   report.suites.push(runTestSuite_('PARTE W — regressão obrigatória', regressionSuite_));
   report.suites.push(runTestSuite_('PARTE A/B/V — linhas residuais, reset e migração', residueSuite_));
   report.suites.push(runTestSuite_('PARTE X — V2.2 backend', importSuite_));
+  report.suites.push(runTestSuite_('PARTE F — fallbacks gratuitos', fallbackSuite_));
   report.results = []; report.suites.forEach(function (suite) { report.results = report.results.concat(suite.results); });
   report.passed = report.results.filter(function (r) { return r.status === 'PASSOU'; }).length;
   report.failed = report.results.filter(function (r) { return r.status === 'FALHOU'; }).length;
@@ -288,5 +289,103 @@ function importSuite_(test) {
     var parsed = parseNfceHtml_(html);
     assert_(parsed.items.length === 1 && parsed.items[0].description === 'CAFÉ PILÃO 500G' && parsed.items[0].quantity === 2 && parsed.items[0].unit_price === 18.9 && parsed.items[0].barcode === '7891000053508', 'Item não interpretado: ' + JSON.stringify(parsed.items));
     assert_(parsed.establishment === 'SUPERMERCADO EXEMPLO LTDA' && parsed.cnpj === '12345678000190' && parsed.date === '2026-09-20' && parsed.total === 37.8, 'Cabeçalho não interpretado: ' + JSON.stringify(parsed));
+  });
+}
+
+/** Guarda e restaura as Script Properties de integração: os testes nunca alteram tokens/cotas reais. */
+function withIntegrationSandbox_(callback) {
+  var props = PropertiesService.getScriptProperties(), saved = {}, all = props.getProperties() || {};
+  Object.keys(all).forEach(function (key) { if (key.indexOf('INT_') === 0) { saved[key] = all[key]; props.deleteProperty(key); } });
+  var originalFetch = UrlFetchApp.fetch, originalAll = UrlFetchApp.fetchAll;
+  try { return callback(props); }
+  finally {
+    UrlFetchApp.fetch = originalFetch; UrlFetchApp.fetchAll = originalAll;
+    var now = props.getProperties() || {};
+    Object.keys(now).forEach(function (key) { if (key.indexOf('INT_') === 0) props.deleteProperty(key); });
+    Object.keys(saved).forEach(function (key) { props.setProperty(key, saved[key]); });
+    invalidateAllCaches_();
+  }
+}
+
+function fakeResponse_(status, body) { return {getResponseCode: function () { return status; }, getContentText: function () { return typeof body === 'string' ? body : JSON.stringify(body); }}; }
+
+function fallbackSuite_(test) {
+  var arroz = saveProduct({produto: 'Arroz', categoria_id: 'CAT005', estoque_atual: 0, estoque_minimo: 1, estoque_ideal: 2}).product;
+  var cafe = saveProduct({produto: 'Café', categoria_id: 'CAT005', estoque_atual: 0, estoque_minimo: 1, estoque_ideal: 2, barcode: '7891000053508', barcode_type: 'EAN_13'}).product;
+  test('F1. cascata: bases abertas → Cosmos (token, NCM → categoria) com cota contada', function () {
+    withIntegrationSandbox_(function () {
+      saveIntegrationSettings({cosmos_token: 'tokenCosmos123'});
+      var calls = [];
+      UrlFetchApp.fetchAll = function (requests) { return requests.map(function () { return fakeResponse_(404, {status: 0}); }); };
+      UrlFetchApp.fetch = function (url, options) { calls.push(url); if (/cosmos/.test(url)) { assert_(options.headers['X-Cosmos-Token'] === 'tokenCosmos123', 'token não enviado'); return fakeResponse_(200, {description: 'DETERGENTE LIQUIDO YPE NEUTRO 500ML', brand: {name: 'YPE'}, ncm: {code: '34022000'}, thumbnail: 'https://x/y.png'}); } return fakeResponse_(500, ''); };
+      var info = lookupBarcodeInfo('7896098900208'), limpeza = readTable_(TABLES.CATEGORIES).filter(function (c) { return c.categoria === 'Limpeza'; })[0];
+      assert_(info.found && info.source === 'Cosmos (Bluesoft)' && info.brand === 'YPE' && info.categoria_id === String(limpeza.categoria_id) && info.package.unit === 'L', JSON.stringify(info));
+      assert_(calls.length === 1 && getIntegrationStatus().cosmos.used === 1, 'cota do Cosmos não contada: ' + JSON.stringify(getIntegrationStatus()));
+      assert_(JSON.stringify(getIntegrationStatus()).indexOf('tokenCosmos123') < 0, 'status expôs o token');
+    });
+  });
+  test('F2. cota do Cosmos esgotada pula para UPCitemdb; UPCitemdb desativado não é chamado', function () {
+    withIntegrationSandbox_(function (props) {
+      saveIntegrationSettings({cosmos_token: 'tokenCosmos123'});
+      props.setProperty(quotaKey_('COSMOS'), String(INTEGRATION_LIMITS_.COSMOS));
+      var calls = [];
+      UrlFetchApp.fetchAll = function (requests) { return requests.map(function () { return fakeResponse_(404, {status: 0}); }); };
+      UrlFetchApp.fetch = function (url) { calls.push(url); return /upcitemdb/.test(url) ? fakeResponse_(200, {code: 'OK', items: [{title: 'Papel Higienico Neve 12 rolos', brand: 'Neve', category: 'Toilet Paper'}]}) : fakeResponse_(500, ''); };
+      var info = lookupBarcodeInfo('7891172422413');
+      assert_(info.found && info.source === 'UPCitemdb' && info.package.amount === 12 && calls.length === 1 && /limite/.test((info.notes || []).join(' ')), JSON.stringify(info) + ' ' + calls.join(','));
+      calls = [];
+      saveIntegrationSettings({upcitemdb_enabled: false, clear_cosmos: true});
+      var none = lookupBarcodeInfo('7891172422420');
+      assert_(!none.found && !calls.length && none.tried.join(',') === 'Bases abertas', 'UPCitemdb chamado mesmo desativado: ' + JSON.stringify(none));
+    });
+  });
+  test('F3. confirmação aprende GTIN dos itens e não rouba código de outro produto', function () {
+    var result = confirmImportedPurchase({tipo: 'NFCE', items: [
+      {description: 'ARROZ TIO JOAO 5KG', barcode: '7896006744115', produto_id: arroz.produto_id, quantity: 1, unit_price: 24.9, total_price: 24.9},
+      {description: 'CAFE X', barcode: '7891000053508', produto_id: arroz.produto_id, quantity: 1, unit_price: 10, total_price: 10}
+    ]});
+    assert_(result.barcodes_aprendidos === 1 && result.barcodes_conflito === 1 && result.delta.barcodes[0].barcode === '7896006744115', JSON.stringify({a: result.barcodes_aprendidos, c: result.barcodes_conflito}));
+    assert_(findProductByBarcode('7896006744115').produto_id === arroz.produto_id && findProductByBarcode('7891000053508').produto_id === cafe.produto_id, 'vínculos incorretos');
+    var again = confirmImportedPurchase({tipo: 'NFCE', items: [{description: 'ARROZ', barcode: '7896006744115', produto_id: arroz.produto_id, quantity: 1, unit_price: 24.9, total_price: 24.9}]});
+    assert_(again.barcodes_aprendidos === 0 && countOf_(TABLES.BARCODES) === 2, 'código duplicado em PRODUTO_BARCODES');
+  });
+  test('F4. texto colado da página da NFC-e (MG) e HTML colado', function () {
+    var pasted = parseNfceText('SUPERMERCADO BOM PRECO LTDA\nCNPJ: 23.960.651/0001-29\nARROZ TIO JOAO 5KG (Código: 7896006744115)\nQtde total de ítens: 1.0000 UN: UN Valor total R$: R$ 24,90\nValor a pagar R$: 24,90\nChave de acesso: 3126 0923 9606 5100 0129 6500 1002 5860 7319 8825 0691');
+    assert_(pasted.status === 'OK' && pasted.purchase.items.length === 1 && pasted.purchase.items[0].barcode === '7896006744115' && pasted.purchase.establishment === 'SUPERMERCADO BOM PRECO LTDA' && pasted.chave.length === 44, JSON.stringify(pasted.purchase));
+    var html = parseNfceText('<table><tr id="Item + 1"><td><span class="txtTit">LEITE 1L</span><span class="Rqtd">Qtde.:2</span><span class="RvlUnit">Vl. Unit.: 4,50</span></td><td><span class="valor">9,00</span></td></tr></table>');
+    assert_(html.status === 'OK' && html.purchase.items[0].total_price === 9, JSON.stringify(html));
+    assert_(parseNfceText('texto qualquer sem itens de nota fiscal').status === 'NO_ITEMS', 'texto sem itens');
+    var failed = false; try { parseNfceText('curto'); } catch (error) { failed = true; } assert_(failed, 'conteúdo curto aceito');
+  });
+  test('F5. OCR do Drive: cria, exporta e SEMPRE exclui o temporário', function () {
+    if (typeof Drive !== 'undefined') return;
+    withIntegrationSandbox_(function () {
+      var calls = [];
+      UrlFetchApp.fetch = function (url, options) { calls.push((options.method || 'get') + ' ' + url.split('?')[0]); if (/upload/.test(url)) return fakeResponse_(200, {id: 'DOC1'}); if (/export/.test(url)) return fakeResponse_(200, 'SUPERMERCADO\nARROZ 5KG 1 X 24,90 24,90'); return fakeResponse_(204, ''); };
+      var image = Utilities.base64Encode(Utilities.newBlob(new Array(200).join('x')).getBytes());
+      var out = ocrImageWithDrive({data: image, mimeType: 'image/jpeg'});
+      assert_(/ARROZ/.test(out.text) && calls.join('|') === 'post https://www.googleapis.com/upload/drive/v3/files|get https://www.googleapis.com/drive/v3/files/DOC1/export|delete https://www.googleapis.com/drive/v3/files/DOC1', calls.join('|'));
+      calls = [];
+      UrlFetchApp.fetch = function (url, options) { calls.push(options.method || 'get'); if (/upload/.test(url)) return fakeResponse_(200, {id: 'DOC2'}); if (/export/.test(url)) return fakeResponse_(500, 'erro'); return fakeResponse_(204, ''); };
+      var failed = false; try { ocrImageWithDrive({data: image, mimeType: 'image/jpeg'}); } catch (error) { failed = /Drive/.test(error.message); }
+      assert_(failed && calls[calls.length - 1] === 'delete', 'temporário não excluído após falha: ' + calls.join(','));
+      failed = false; try { ocrImageWithDrive({data: image, mimeType: 'application/pdf'}); } catch (error) { failed = true; } assert_(failed, 'formato inválido aceito');
+    });
+  });
+  test('F6. IA (Gemini) desligada por padrão; resposta é saneada e cota contada', function () {
+    withIntegrationSandbox_(function () {
+      var failed = false; try { extractReceiptWithAi({text: 'ARROZ 24,90'}); } catch (error) { failed = /desativada/.test(error.message); } assert_(failed, 'IA rodou desativada');
+      failed = false; try { saveIntegrationSettings({gemini_enabled: true}); } catch (error) { failed = /chave/.test(error.message); } assert_(failed, 'IA ativada sem chave');
+      saveIntegrationSettings({gemini_key: 'AIzaSyTESTKEY_1234567890abcdef', gemini_enabled: true});
+      var sent = null;
+      UrlFetchApp.fetch = function (url, options) { sent = {url: url, key: options.headers['x-goog-api-key'], body: JSON.parse(options.payload)}; return fakeResponse_(200, {candidates: [{content: {parts: [{text: JSON.stringify({estabelecimento: 'MERCADO X', cnpj: '23.960.651/0001-29', data: '2026-09-20', total: '34,90', itens: [{descricao: 'ARROZ 5KG', codigo: '7896006744115', quantidade: 1, valor_total: 24.9}, {descricao: 'DESCONTO', valor_total: 0}, {descricao: 'CAFE', codigo: '123', quantidade: -3, preco_unitario: 5, valor_total: 10}]})}]}}]}); };
+      var out = extractReceiptWithAi({data: Utilities.base64Encode(Utilities.newBlob('imagem').getBytes()), mimeType: 'image/jpeg'});
+      assert_(/generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-flash-lite-latest:generateContent/.test(sent.url) && sent.key === 'AIzaSyTESTKEY_1234567890abcdef' && sent.body.contents[0].parts[1].inline_data.mime_type === 'image/jpeg', JSON.stringify(sent && sent.url));
+      var p = out.purchase;
+      assert_(p.items.length === 2 && p.items[0].barcode === '7896006744115' && p.items[1].quantity === 2 && p.items[1].barcode === '' && p.cnpj === '23960651000129' && p.total === 34.9 && p.items[0].confidence < 0.9, JSON.stringify(p));
+      assert_(getIntegrationStatus().gemini.used === 1 && JSON.stringify(getIntegrationStatus()).indexOf('AIzaSy') < 0, 'cota/segredo');
+      UrlFetchApp.fetch = function () { return fakeResponse_(429, {error: {message: 'quota'}}); };
+      failed = false; try { extractReceiptWithAi({text: 'ARROZ 24,90'}); } catch (error) { failed = /esgotada/.test(error.message); } assert_(failed, '429 sem mensagem clara');
+    });
   });
 }

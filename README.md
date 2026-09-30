@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 3.2.6` · `SCHEMA_VERSION 7`.
+- **Versão:** `APP_VERSION 3.2.7` · `SCHEMA_VERSION 7`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -30,9 +30,13 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 | `ShoppingList.gs` | Lista manual, sincronização global diária (recorrência/previsão) |
 | `Purchases.gs` | Sessões, **cancelamento**, finalização e compra rápida em batch |
 | `Units.gs` | Embalagem e preço por unidade (R$/kg, R$/L, R$/un): leitura do tamanho no texto e cálculo |
-| `Barcodes.gs` | `PRODUTO_BARCODES`: vários códigos por produto, código ativo único, dígito verificador GS1 |
+| `Barcodes.gs` | `PRODUTO_BARCODES`: vários códigos por produto, código ativo único, dígito verificador GS1, aprendizado de GTIN na importação |
+| `ProductLookup.gs` | Dados do produto por código em cascata gratuita: Open Food Facts (família) → Cosmos (token gratuito) → UPCitemdb |
+| `Integrations.gs` | Fontes opcionais de fallback: segredos em Script Properties, status público e cotas diárias |
+| `DriveOcr.gs` | OCR gratuito do Google Drive (arquivo temporário excluído no mesmo pedido) |
+| `AiExtract.gs` | Leitura de cupom por IA (Gemini, plano gratuito) — opcional, desligada por padrão |
 | `Imports.gs` | Rascunhos de importação, aliases, `confirmImportedPurchase()` em batch |
-| `Nfce.gs` | Interpretação do QR da NFC-e e consulta pública gratuita (sem contorno de CAPTCHA) |
+| `Nfce.gs` | Interpretação do QR da NFC-e, consulta pública gratuita (sem contorno de CAPTCHA) e leitura do texto colado da página |
 | `Analytics.gs` | Payload de boot (`buildAppData_`), agregados de gasto em cache, detalhes, P50/P95 |
 | `Reset.gs` | Redefinir predefinições e redefinir tudo (preservando categorias reais) |
 | `Backup.gs` | Backup manual e trigger semanal opcional |
@@ -53,10 +57,11 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 | `Scripts_Actions.html` | Eventos e fluxos (produtos, lista, mercado, compras, configurações) |
 | `Scripts_System.html` | Redefinições e limpeza do estado local |
 | `Scripts_Diagnostics.html` | Configurações › Diagnóstico |
+| `Scripts_Integrations.html` | Configurações › Fontes gratuitas de fallback |
 | `Scripts_ImportCore.html` | Lógica pura: parser PT-BR, normalização, matching, QR NFC-e (testável em Node) |
 | `Scripts_Camera.html` | `diagnoseCameraCapability()` e `ScannerService` (câmera ao vivo + imagem) |
-| `Scripts_Scanner.html` | Fluxos de barcode e NFC-e |
-| `Scripts_Ocr.html` | Tesseract.js (lazy, Web Worker), pré-processamento em Canvas, progresso e cancelamento |
+| `Scripts_Scanner.html` | Fluxos de barcode e NFC-e (inclui *Colar texto da nota*) |
+| `Scripts_Ocr.html` | Tesseract.js (lazy, Web Worker), pré-processamento em Canvas, progresso e cancelamento; fallbacks OCR do Drive e IA |
 | `Scripts_Review.html` | `ImportPipeline` e tela de revisão obrigatória |
 | `Scripts_Init.html` | Boot (uma única chamada `getAppData()`) |
 
@@ -103,7 +108,7 @@ IDs são UUIDs estáveis; número de linha nunca é identificador. **Nenhuma ima
 1. Crie uma planilha Google Sheets vazia e abra **Extensões → Apps Script**.
 2. Crie cada arquivo com o **mesmo nome** deste repositório (o editor omite a extensão): todos os `.gs` e todos os `.html` listados na seção 1.
 3. Em **Configurações do projeto**, marque "Mostrar arquivo de manifesto" e substitua `appsscript.json` pelo deste repositório.
-4. Execute `setupApp()` e autorize (Planilhas, Drive para backup, e **conexão com serviço externo** para a consulta pública de NFC-e).
+4. Execute `setupApp()` e autorize (Planilhas, Drive para backup e OCR do Drive, e **conexão com serviço externo** para NFC-e e consulta de códigos). O manifesto já ativa o serviço avançado **Drive API** (usado pelo OCR do Drive).
 5. Opcional: `seedDemoData()` (somente sem produtos).
 6. Execute `healthCheck()` e confirme `ok: true`.
 7. Opcional: `runRegressionTests()` (usa planilhas temporárias e envia-as para a lixeira).
@@ -112,7 +117,7 @@ Com `clasp`: `clasp push` já respeita o `.claspignore` (ignora `dev/` e `*.md`)
 
 ## 4. Atualização de uma instalação existente (migração)
 
-1. Substitua/crie os arquivos: novos nesta versão → `Units.gs`, `Barcodes.gs`, `Nfce.gs`, `Scripts_Perf`, `Scripts_Stock`, `Scripts_Diagnostics`, `Scripts_ImportCore`, `Scripts_Camera`, `Scripts_Review`.
+1. Substitua/crie os arquivos: novos desde a 3.2.0 → `Units.gs`, `Barcodes.gs`, `Nfce.gs`, `ProductLookup.gs`, `Integrations.gs`, `DriveOcr.gs`, `AiExtract.gs`, `Scripts_Perf`, `Scripts_Stock`, `Scripts_Diagnostics`, `Scripts_Integrations`, `Scripts_ImportCore`, `Scripts_Camera`, `Scripts_Review`. Atualize também o `appsscript.json` (ou ative **Serviços → Drive API** no editor).
 2. Execute **`migrateToLatestVersion()`** uma vez. Ela é idempotente e **não semeia dados**:
    - cria `PRODUTO_BARCODES` e colunas novas (`ALIASES_PRODUTOS.confidence`, `IMPORTACOES.estabelecimento/cnpj`, `CONFIG.SCHEMA_VERSION`), preservando linhas e colunas existentes;
    - **remove os checkboxes aplicados a ~1000 linhas vazias** e limpa as linhas residuais (causa dos falsos "registro sem ID");
@@ -166,23 +171,27 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 
 - **Câmera**: `getUserMedia()` só após clique. `diagnoseCameraCapability()` classifica `AVAILABLE`, `API_UNAVAILABLE`, `INSECURE_CONTEXT`, `BLOCKED_BY_EMBEDDING`, `USER_DENIED`, `NO_CAMERA`, `CAMERA_BUSY`, `CONSTRAINT_ERROR`, `UNKNOWN`. No iframe do Apps Script a câmera ao vivo costuma ser bloqueada pela Permissions Policy; o app mostra "Câmera ao vivo não está disponível neste contexto" e oferece **Tirar foto** (`<input type="file" accept="image/*" capture="environment">`), **Escolher imagem** ou **Digitar código**.
 - **Barcode**: `BarcodeDetector` nativo; fallback **ZXing Browser 0.2.1** (open source, lazy). EAN-13, EAN-8, UPC-A, UPC-E, CODE-128, QR. Busca no índice local; código desconhecido → *Cadastrar produto* com o código preenchido.
+- **Dados do produto por código (cascata gratuita, só o código é enviado)**: 1) Open Food Facts / Products / Beauty / Pet Food (sem chave); 2) **Cosmos (Bluesoft)**, a base brasileira de GTIN, se houver token gratuito em *Configurações › Fontes gratuitas* (o app para em 23 consultas/dia; limite gratuito 25) — sugere categoria pelo NCM; 3) **UPCitemdb** trial (sem cadastro, o app para em 90/dia; pode ser desligado). Cache de 6 h; falhas transitórias não entram no cache. Depois que o código é vinculado, a leitura é local.
+- **Aprendizado de GTIN**: ao confirmar uma importação, o código de barras de cada item associado (a NFC-e traz o código do item) é gravado em `PRODUTO_BARCODES`. Um código já ativo em outro produto nunca é "roubado" (fica só contado como conflito).
 - **OCR**: **Tesseract.js 5** (lazy, Web Worker, idioma `por`), pré-processamento em Canvas (resize, cinza, contraste, limiar de Otsu, rotação, recorte; opção de imagem original), progresso e cancelamento.
+- **OCR do Google Drive (fallback, gratuito)**: botão *OCR do Google Drive* na preparação da foto e na revisão. A foto (JPEG reduzido) vira um Google Docs temporário no Drive de quem implantou o app, o texto é exportado e o arquivo é **excluído permanentemente** no mesmo pedido (inclusive em caso de erro). Nada vai para a planilha além do texto da revisão.
+- **Leitura por IA (Gemini, opcional, desligada por padrão)**: exige chave gratuita do Google AI Studio (sem billing) em *Configurações › Fontes gratuitas*. Aviso: no plano gratuito o Google pode usar o conteúdo enviado para melhorar seus produtos. O app limita a 40 leituras/dia, saneia a resposta (tipos, tamanhos, GS1) e marca os itens com confiança baixa: a revisão é obrigatória como em qualquer outra fonte. Modelo padrão `gemini-flash-lite-latest` (alterável).
 - **Parser PT-BR**: estabelecimento, CNPJ, data, hora, itens (linha única, duas linhas, peso), total; aceita `5,49`, `R$ 5,49`, `1.234,56`.
 - **Matching** (sem IA): barcode → alias → nome exato → marca + nome → similaridade (tokens + Jaro-Winkler + Levenshtein). `≥ 0,93` forte (pré-selecionado), `0,80–0,929` sugestão (um toque para aceitar), `< 0,80` sem associação. Nenhum item é gravado sem **Confirmar importação**.
 - **NFC-e (diagnóstico)**: se a consulta falhar, a tela mostra o motivo real (permissão, certificado, HTTP, rede) e oferece *Tentar novamente*. No editor, `diagnoseLastNfce()` consulta a última NFC-e lida e registra no log o que o portal devolveu (sem gravar nada).
-- **NFC-e**: QR interpretado localmente (URL, chave, UF, CNPJ, modelo). Uma consulta gratuita à página pública (`https://*.gov.br`); se houver CAPTCHA, bloqueio ou falha, **não há contorno** — o app oferece foto do cupom, galeria ou entrada manual.
+- **NFC-e**: QR interpretado localmente (URL, chave, UF, CNPJ, modelo). Uma consulta gratuita à página pública (`https://*.gov.br`); se houver CAPTCHA, bloqueio ou falha, **não há contorno** — o app oferece: **Abrir nota no navegador e colar** (a página abre no seu navegador, com a sua conexão; você copia o conteúdo e cola no app, que lê os itens com o mesmo parser por texto/HTML), foto do cupom, galeria ou entrada manual. *Colar texto da NFC-e* também está no menu da câmera.
 - **Pipeline**: `BARCODE | OCR | NFCE | MANUAL → ParsedPurchase → Normalize → Match → Review → Confirm → Persist` (`confirmImportedPurchase` grava estoque, compras, movimentações, aliases, sessão e importação em um lock curto e devolve deltas).
 
 ## 9. Testes
 
 | Comando | O que valida |
 |---|---|
-| `runRegressionTests()` (editor do Apps Script) | 44 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e |
+| `runRegressionTests()` (editor do Apps Script) | 57 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA). Tokens e cotas reais são salvos e restaurados |
 | `runPerformanceBenchmark()` (editor do Apps Script) | P50/P95/máx **somente dos endpoints** (estoque, mercado, configurações, cancelamento, healthCheck, boot) em planilha temporária com volume realista |
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido |
 | `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
 | `node dev/run-frontend-tests.js` | parser PT-BR, matching e thresholds, QR NFC-e, GS1 |
-| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 27 cenários no Chromium (Playwright) com latência RPC simulada de 700 ms |
+| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 37 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
 | `node dev/benchmark.js <versão_anterior>` | custo por operação (chamadas ao Sheets e células) — não mede tempo real |
 
 Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.
@@ -194,9 +203,11 @@ Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.
 - **Mudança não aparece no Web App**: crie uma nova versão da implantação.
 - **Câmera ao vivo indisponível**: esperado dentro do Apps Script; use *Tirar foto*.
 - **OCR lento na primeira vez**: o modelo português é baixado sob demanda; depois o worker é reutilizado na sessão.
-- **NFC-e sem itens**: o portal do seu estado pode exigir CAPTCHA; use a foto do cupom.
+- **NFC-e sem itens**: o portal do seu estado pode exigir CAPTCHA ou recusar o servidor do Google; use *Abrir nota no navegador e colar* ou a foto do cupom.
+- **OCR do Drive: "Ative o serviço avançado Drive API"**: no editor, **Serviços → + → Drive API** (ou copie o `appsscript.json`), rode `migrateToLatestVersion()` e autorize.
+- **Código sem dados**: cadastre o token gratuito do Cosmos (cosmos.bluesoft.com.br) em *Configurações › Fontes gratuitas*; o uso do dia aparece ao lado.
 - **Diagnóstico de lentidão**: Configurações › Diagnóstico mostra P50/P95 reais e as etapas do último ajuste.
 
 ## 11. Custos
 
-Nenhuma API paga ou serviço com cobrança é utilizado: somente Apps Script/Sheets/Drive, APIs do navegador, ZXing e Tesseract.js (open source, carregados sob demanda via jsDelivr) e a página pública gratuita da NFC-e.
+Nenhuma API paga ou serviço com cobrança é utilizado: somente Apps Script/Sheets/Drive, APIs do navegador, ZXing e Tesseract.js (open source, carregados sob demanda via jsDelivr), a página pública gratuita da NFC-e e, como fallback opcional, planos gratuitos sem billing: Open Food Facts (e família), Cosmos (25 consultas/dia com token), UPCitemdb trial (100/dia) e Gemini via Google AI Studio (desligado por padrão). O app para antes dos limites gratuitos; nenhum desses planos pede cartão.
