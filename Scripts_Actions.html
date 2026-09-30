@@ -29,6 +29,8 @@ document.addEventListener('click',async event=>{
   }
   const nav=event.target.closest('[data-nav]');if(nav){navigate(nav.dataset.nav);return;}
   const category=event.target.closest('[data-category]');if(category){State.category=category.dataset.category;renderStock();return;}
+  const listCategory=event.target.closest('[data-list-category]');if(listCategory){State.listCategory=listCategory.dataset.listCategory;renderShoppingList();return;}
+  const marketCategory=event.target.closest('[data-market-category]');if(marketCategory){State.marketCategory=marketCategory.dataset.marketCategory;renderMarket();return;}
   const listTab=event.target.closest('[data-list-tab]');if(listTab){State.listTab=listTab.dataset.listTab;renderShoppingList();return;}
   const historyTab=event.target.closest('[data-history-tab]');if(historyTab){State.historyTab=historyTab.dataset.historyTab;renderHistory();return;}
   const button=event.target.closest('[data-action]');if(!button)return;
@@ -48,6 +50,9 @@ document.addEventListener('click',async event=>{
     if(action==='edit-list-item')openListItem(listById(id));
     if(action==='quick-purchase')openQuickPurchase(id?listById(id):null);
     if(action==='remove-list')await removeListItem(button,id);
+    if(action==='market-add-product')openMarketAdd();
+    if(action==='market-add-pick')pickMarketAddProduct(id);
+    if(action==='market-add-new-product')startMarketAddNewProduct();
     if(action==='add-suggestion')await addSuggestionToList(button,id,number(button.dataset.quantity));
     if(action==='cancel-session')await cancelCurrentPurchase(button);
     if(action==='finish-purchase')await finishPurchase(button);
@@ -70,6 +75,7 @@ document.addEventListener('input',event=>{
   if(['stockSearch','filterLow','filterFavorites','stockSort'].includes(event.target.id))renderStock();
   if(event.target.matches('#productForm [name=produto],#productForm [name=descricao_embalagem]'))suggestPackageFromName(event.target.form);
   if(event.target.matches('#productNameInput'))updateProductSuggestions();
+  if(event.target.matches('#marketAddSearch'))updateMarketAddResults();
   if(event.target.matches('#productForm [name=embalagem_qtd],#productForm [name=embalagem_unidade]'))event.target.form.dataset.packageTouched='1';
   if(event.target.matches('#quickPurchaseForm input'))updateQuickUnitPrice();
   if(event.target.matches('.market-quantity,.market-price')){
@@ -149,7 +155,7 @@ function updateQuickUnitPrice(){
  * genérico (ex.: #confirmDialog): isso impede o diálogo de fechar e a confirmação nunca resolve
  * (causa raiz do "Cancelar compra trava").
  */
-const APP_FORMS=['productForm','listForm','quickPurchaseForm','settingsForm','marketForm','promptForm','sessionForm'];
+const APP_FORMS=['productForm','listForm','quickPurchaseForm','settingsForm','marketForm','promptForm','sessionForm','marketAddForm'];
 document.addEventListener('submit',async event=>{
   if(!APP_FORMS.includes(event.target.id))return;
   event.preventDefault();
@@ -161,6 +167,7 @@ document.addEventListener('submit',async event=>{
     if(event.target.id==='marketForm')await submitMarket(event.target);
     if(event.target.id==='promptForm')await submitManaged(event.target);
     if(event.target.id==='sessionForm')await submitSession(event.target);
+    if(event.target.id==='marketAddForm')await submitMarketAdd(event.target);
   }catch(error){console.error(error);}
 });
 
@@ -184,10 +191,12 @@ async function submitProduct(form){
   if(payload.barcode){const code=normalizeBarcode(payload.barcode);if(isGs1Format(payload.barcode_type,code)&&!isValidGs1(code)){toast('Código de barras inválido (dígito verificador).','error');return;}payload.barcode=code;}
   const queue=StockSync.queues[payload.produto_id];if(queue&&(queue.inFlight||queue.pending)){toast('Aguarde o ajuste de estoque em andamento terminar.','error');return;}
   const result=await runMutation(form.querySelector('[type=submit]'),'saveProduct',[payload]);
+  const marketAdd=State.pendingMarketAdd;State.pendingMarketAdd=null;
   Store.upsertProduct(result.product);Store.applyListDelta(result.lista_delta);Store.setProductBarcodes(result.product.produto_id,result.barcodes);
   delete StockSync.queues[result.product.produto_id];
   if(State.pendingOcrItem!=null){toast('Produto criado');returnToOcrReview(result.product);Store.refreshViews();return;}
   closeDialog('productDialog');Store.refreshViews();toast(payload.produto_id?'Produto atualizado':'Produto criado');
+  if(marketAdd&&!payload.produto_id)await addProductToMarket(result.product.produto_id,marketAdd.quantity,marketAdd.price,null);
   const barcodeImportId=State.pendingBarcodeImportId;
   if(State.pendingBarcode&&payload.barcode===State.pendingBarcode.value){State.pendingBarcode=null;State.pendingBarcodeImportId=null;if(barcodeImportId)server('completeBarcodeImport',barcodeImportId,result.product.produto_id).catch(error=>toast(`Produto salvo; auditoria do scanner não atualizada: ${error.message}`,'error'));}
 }
@@ -315,6 +324,57 @@ async function submitSession(form){
   const result=await runMutation(form.querySelector('[type=submit]'),'startPurchaseSession',[formObject(form)]);
   State.market={items:{}};Store.upsertSession(result.session);renderMarket();toast('Compra iniciada');
 }
+
+/* ------------------------------ Modo mercado: produto fora da lista ------------------------------ */
+function openMarketAdd(){
+  const form=$('#marketAddForm');form.reset();form.elements.produto_id.value='';State.pendingMarketAdd=null;
+  $('#marketAddSelected').textContent='';$('#marketAddResults').classList.add('hidden');showFormError('marketAddError','');
+  openDialog('marketAddDialog');setTimeout(()=>$('#marketAddSearch').focus(),50);
+}
+function updateMarketAddResults(){
+  const query=$('#marketAddSearch').value,box=$('#marketAddResults'),form=$('#marketAddForm');
+  if(form.elements.produto_id.value&&productById(form.elements.produto_id.value)?.produto!==query){form.elements.produto_id.value='';$('#marketAddSelected').textContent='';}
+  const matches=productNameMatches(query,'');
+  if(!matches.length){box.innerHTML=productNameKey(query).length>=2?`<div class="suggestions-head">Nenhum produto encontrado</div><button type="button" data-action="market-add-new-product"><span><b>Cadastrar “${esc(query.trim())}”</b></span><small>novo</small></button>`:'';box.classList.toggle('hidden',!box.innerHTML);return;}
+  const inList=new Set(State.data.list.map(item=>String(item.produto_id)));
+  box.innerHTML='<div class="suggestions-head">Produtos cadastrados</div>'+matches.map(({product})=>`<button type="button" role="option" data-action="market-add-pick" data-id="${esc(product.produto_id)}"><span><b>${esc(product.produto)}</b><br><small>${esc(product.categoria||'')} · estoque ${number(product.estoque_atual)}</small></span><small>${inList.has(String(product.produto_id))?'já na lista':product.ultimo_preco?money(product.ultimo_preco):''}</small></button>`).join('');
+  box.classList.remove('hidden');
+}
+function pickMarketAddProduct(id){
+  const product=productById(id),form=$('#marketAddForm');if(!product)return;
+  form.elements.produto_id.value=id;$('#marketAddSearch').value=product.produto;$('#marketAddResults').classList.add('hidden');
+  form.elements.preco_unitario.value=product.ultimo_preco?number(product.ultimo_preco).toFixed(2):'';
+  $('#marketAddSelected').textContent=`Selecionado: ${product.produto} · ${product.categoria||''} · estoque ${number(product.estoque_atual)}`;showFormError('marketAddError','');
+}
+/** Produto novo: abre o cadastro com o nome digitado; ao salvar, entra direto no carrinho. */
+function startMarketAddNewProduct(){
+  const form=$('#marketAddForm'),name=$('#marketAddSearch').value.trim();
+  const pending={quantity:Math.max(1,number(form.elements.quantidade.value)||1),price:number(form.elements.preco_unitario.value)};
+  closeDialog('marketAddDialog');openProduct();State.pendingMarketAdd=pending;
+  if(name){$('#productNameInput').value=name;suggestPackageFromName($('#productForm'));updateProductSuggestions();}
+}
+async function submitMarketAdd(form){
+  const id=form.elements.produto_id.value;
+  if(!id||!productById(id)){showFormError('marketAddError','Escolha um produto da busca ou toque em “Cadastrar novo”.');return;}
+  const added=await addProductToMarket(id,Math.max(1,number(form.elements.quantidade.value)||1),number(form.elements.preco_unitario.value),$('#marketAddButton'));
+  if(added)closeDialog('marketAddDialog');
+}
+/**
+ * Coloca o produto no carrinho da sessão: se não está na lista, cria item MANUAL (saveListItem);
+ * marca como selecionado com quantidade/preço. A entrada no estoque acontece ao finalizar a compra.
+ */
+async function addProductToMarket(productId,quantity,price,button){
+  let item=State.data.list.find(entry=>String(entry.produto_id)===String(productId));
+  try{
+    if(!item){item=await runMutation(button,'saveListItem',[{produto_id:productId,quantidade:quantity,prioridade:'NORMAL',observacao:'Adicionado no mercado'}]);Store.upsertListItem(item);}
+  }catch(error){showFormError('marketAddError',error.message);return false;}
+  const draft=currentMarketItem(item.lista_id);draft.selected=true;draft.quantity=quantity;draft.price=price>0?price:(draft.price||number(productById(productId)?.ultimo_preco));
+  State.marketCategory='ALL';Store.refreshViews('home','list','market');
+  toast(`${productById(productId)?.produto||'Produto'} no carrinho`);return true;
+}
+$('#productDialog').addEventListener('close',()=>{State.pendingMarketAdd=null;});
+$('#marketAddSearch').addEventListener('blur',()=>setTimeout(()=>$('#marketAddResults').classList.add('hidden'),180));
+$('#marketAddSearch').addEventListener('focus',updateMarketAddResults);
 
 /** Sai do modo mercado mantendo a lista: limpa carrinho, preços e orçamento da sessão. */
 function exitMarketMode(sessionId){

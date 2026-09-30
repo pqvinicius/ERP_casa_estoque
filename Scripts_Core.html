@@ -1,7 +1,7 @@
 <script>
 'use strict';
 /* Estado em memória: fonte de renderização. Mutations aplicam DELTAS devolvidos pelo backend (nunca getAppData). */
-const State={data:null,view:'home',listTab:'list',category:'ALL',historyTab:'purchases',market:{items:{}},importDraft:null,pendingOcrItem:null,pendingBarcodeImportId:null,pendingBarcode:null,aliases:null,camera:null};
+const State={data:null,view:'home',listTab:'list',listCategory:'ALL',marketCategory:'ALL',pendingMarketAdd:null,category:'ALL',historyTab:'purchases',market:{items:{}},importDraft:null,pendingOcrItem:null,pendingBarcodeImportId:null,pendingBarcode:null,aliases:null,camera:null};
 const Titles={home:'Início',stock:'Estoque',list:'Lista de compras',market:'Modo mercado',history:'Histórico'};
 const $=(selector,root=document)=>root.querySelector(selector);
 const $$=(selector,root=document)=>Array.from(root.querySelectorAll(selector));
