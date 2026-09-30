@@ -333,6 +333,53 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert(/estoque 3 \/ mín\. 2/.test(await page.textContent('#shoppingList')), 'lista sem estoque/mínimo');
     await noAppDataSinceBoot(page);
   });
+  await test('T31. modo mercado: adicionar produto fora da lista (existente e novo) e finalizar entra no estoque', async () => {
+    await page.click('[data-nav=market]');
+    if (!(await page.evaluate(() => State.data.open_session))) { await page.click('#sessionForm [type=submit]'); }
+    await page.waitForSelector('[data-action=market-add-product]', {timeout: 5000});
+    const ovos = productId('Ovos');
+    await page.evaluate(pid => { State.data.list = State.data.list.filter(i => i.produto_id !== pid); renderMarket(); }, ovos);
+    backend.resetRepositoryMemo_(); backend.readTable_('LISTA_COMPRAS').filter(i => i.produto_id === ovos && i.status === 'PENDENTE').forEach(i => backend.updateRecord_('LISTA_COMPRAS', 'lista_id', i.lista_id, {status: 'REMOVIDO'}));
+    const ovosBefore = stockOf('Ovos');
+    await page.click('[data-action=market-add-product]'); await page.type('#marketAddSearch', 'ovo');
+    await page.waitForSelector('#marketAddResults [data-action=market-add-pick]', {timeout: 3000});
+    await page.click(`#marketAddResults [data-id="${ovos}"]`);
+    await page.fill('#marketAddForm [name=quantidade]', '2'); await page.fill('#marketAddForm [name=preco_unitario]', '15.5');
+    await page.click('#marketAddButton'); await page.waitForFunction(() => !document.querySelector('#marketAddDialog').open, null, {timeout: 5000});
+    const added = await page.evaluate(pid => { const item = State.data.list.find(i => i.produto_id === pid); const draft = item && State.market.items[item.lista_id]; return item && draft && {selected: draft.selected, q: draft.quantity, p: draft.price}; }, ovos);
+    assert(added && added.selected && added.q === 2 && added.p === 15.5, 'item não entrou marcado no carrinho: ' + JSON.stringify(added));
+    await page.click('[data-action=market-add-product]'); await page.type('#marketAddSearch', 'Guardanapo'); await page.fill('#marketAddForm [name=preco_unitario]', '3.99');
+    await page.waitForSelector('#marketAddResults [data-action=market-add-new-product]', {timeout: 3000}); await page.click('#marketAddResults [data-action=market-add-new-product]');
+    await page.waitForSelector('#productDialog[open]'); assert(await page.inputValue('#productNameInput') === 'Guardanapo', 'nome não levado ao cadastro');
+    await page.selectOption('#productForm [name=categoria_id]', 'CAT012'); await page.click('#productForm [type=submit]');
+    await page.waitForFunction(() => State.data.list.some(i => i.produto === 'Guardanapo' && State.market.items[i.lista_id]?.selected), null, {timeout: 6000});
+    const selectedIds = await page.evaluate(() => State.data.list.filter(i => State.market.items[i.lista_id]?.selected).map(i => i.lista_id));
+    await page.evaluate(ids => State.data.list.forEach(i => { if (!ids.includes(i.lista_id)) currentMarketItem(i.lista_id).selected = false; }), selectedIds);
+    await page.evaluate(() => renderMarket());
+    await page.click('[data-action=finish-purchase]'); await page.click('#confirmButton'); await page.waitForSelector('#detailsDialog[open]', {timeout: 8000});
+    assert(stockOf('Ovos') === ovosBefore + 2 && stockOf('Guardanapo') === 1, 'estoque: ovos ' + stockOf('Ovos') + ' guardanapo ' + stockOf('Guardanapo'));
+    backend.resetRepositoryMemo_(); const purchase = backend.readTable_('COMPRAS').filter(p => p.produto_id === ovos).pop();
+    assert(Number(purchase.preco_unitario) === 15.5 && Number(purchase.quantidade) === 2, 'compra registrada incorreta');
+    await page.click('#detailsDialog [data-close-dialog=detailsDialog]'); await noAppDataSinceBoot(page);
+  });
+  await test('T32. filtro por categoria na Lista e no modo mercado', async () => {
+    await page.click('[data-nav=list]'); await page.click('[data-list-tab=list]');
+    const target = await page.evaluate(() => { const counts = {}; State.data.list.forEach(i => { const c = itemCategoryId(i); counts[c] = (counts[c] || 0) + 1; }); return Object.keys(counts).length >= 2 ? Object.keys(counts)[0] : null; });
+    if (!target) { await page.evaluate(async () => { for (const p of State.data.products.slice(0, 6)) if (!State.data.list.some(i => i.produto_id === p.produto_id)) Store.upsertListItem(await server('saveListItem', {produto_id: p.produto_id, quantidade: 1})); renderShoppingList(); }); }
+    const cat = await page.evaluate(() => { const counts = {}; State.data.list.forEach(i => { const c = itemCategoryId(i); counts[c] = (counts[c] || 0) + 1; }); return Object.keys(counts)[0]; });
+    await page.click(`#listCategoryChips [data-list-category="${cat}"]`);
+    const shown = await page.evaluate(c => ({cards: document.querySelectorAll('#shoppingList .list-card').length, expected: State.data.list.filter(i => itemCategoryId(i) === c).length}), cat);
+    assert(shown.cards === shown.expected && shown.cards > 0, 'filtro da lista: ' + JSON.stringify(shown));
+    await page.click('#listCategoryChips [data-list-category="ALL"]');
+    await page.click('[data-nav=market]'); if (!(await page.evaluate(() => State.data.open_session))) await page.click('#sessionForm [type=submit]');
+    await page.waitForFunction(() => State.data.open_session, null, {timeout: 5000});
+    await page.waitForSelector(`#marketCategoryChips [data-market-category="${cat}"]`, {timeout: 5000});
+    await page.click(`#marketCategoryChips [data-market-category="${cat}"]`);
+    const market = await page.evaluate(c => ({cards: document.querySelectorAll('#marketList .market-product').length, expected: State.data.list.filter(i => itemCategoryId(i) === c).length, total: document.querySelector('#marketSelected').textContent}), cat);
+    assert(market.cards === market.expected && new RegExp('/ ' + (await page.evaluate(() => State.data.list.length)) + ' itens').test(market.total), 'filtro do mercado: ' + JSON.stringify(market));
+    await page.click('[data-action=cancel-session]'); await page.click('#confirmButton');
+    await page.waitForFunction(() => !State.data.open_session, null, {timeout: 5000});
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);

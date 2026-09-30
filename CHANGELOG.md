@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 3.2.5 | 7 | 2026-09-30 | Não | Sim | Modo mercado: adicionar fora da lista · filtro por categoria |
 | 3.2.4 | 7 | 2026-09-29 | Não | Sim | Lista › aba Sugestões (próximos do mínimo) |
 | 3.2.3 | 7 | 2026-09-29 | Não | Sim | Cadastro: obrigatórios marcados e autocomplete anti-duplicação |
 | 3.2.2 | 7 | 2026-09-29 | `migrateToLatestVersion()` (recomendado) | Sim | Preço por kg / L / unidade |
@@ -16,6 +17,21 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [3.2.5] — 2026-09-30 · schema 7
+
+### Adicionado
+- **Modo mercado › "Adicionar produto fora da lista"**: busca com sugestões entre os produtos cadastrados (mostra "já na lista"), quantidade e preço; ou "Cadastrar novo" (abre o cadastro com o nome digitado e, ao salvar, o produto vai direto para o carrinho). O item vira MANUAL na lista, entra **marcado** no carrinho e soma ao estoque ao finalizar a compra, pelo mesmo fluxo de `finalizePurchase`.
+- **Filtro por categoria** (chips com contagem, como no Estoque) na Lista, na aba Sugestões e no modo mercado. Só aparecem as categorias que têm itens; o filtro volta para "Todas" quando a categoria fica vazia. No mercado, orçamento, total e "x / y itens" continuam considerando todos os itens.
+
+### Corrigido
+- Chips de categoria da sessão anterior ficavam visíveis na tela "Nova ida ao mercado".
+
+### Implantação
+- Atualizar `Config.gs`, `App.html`, `Styles.html`, `Scripts_Core`, `Scripts_Render`, `Scripts_Actions`. Sem migração. Nova versão da implantação.
+
+### Observação
+- Um produto adicionado no mercado e não comprado (compra cancelada) permanece na lista como item manual.
 
 ## [3.2.4] — 2026-09-29 · schema 7
 

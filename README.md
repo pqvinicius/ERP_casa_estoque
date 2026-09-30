@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 3.2.4` · `SCHEMA_VERSION 7`.
+- **Versão:** `APP_VERSION 3.2.5` · `SCHEMA_VERSION 7`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -137,6 +137,8 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 - Produto ativo com `lista_auto` entra na lista quando `estoque_atual <= estoque_minimo`, com quantidade `max(1, ideal − atual)`; sai quando o estoque volta acima do mínimo (itens `MANUAL` nunca saem automaticamente).
 - A lista é sincronizada **por produto** a cada ajuste; a sincronização global (recorrência/previsão) roda no máximo uma vez por dia e após compras.
 - **Próximo do mínimo** (bolinha amarela): estoque até `mínimo + max(1, ⌈25% × (ideal − mínimo)⌉)`. Ex.: mín. 2 / ideal 6 → alerta com estoque 3.
+- **Modo mercado › Adicionar produto fora da lista**: busca um produto cadastrado (ou cadastra um novo) e o coloca marcado no carrinho com quantidade/preço; ele vira item MANUAL da lista e entra no estoque ao finalizar a compra (se a compra for cancelada, continua na lista).
+- **Filtro por categoria** na Lista (inclusive Sugestões) e no modo mercado, com contagem por categoria; o filtro só muda a exibição (totais e contadores do carrinho consideram todos os itens).
 - **Lista › Sugestões**: produtos próximos do mínimo (ou abaixo do mínimo com lista automática desligada) que ainda não estão na lista. Nada entra sozinho; "Adicionar" cria item manual com quantidade `ideal − atual`.
 - Previsões ficam desligadas por padrão e exigem ≥ 3 compras.
 - Produtos, categorias e mercados com histórico são arquivados, nunca excluídos.

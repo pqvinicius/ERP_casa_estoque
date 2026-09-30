@@ -33,6 +33,7 @@
 
     <section class="view" data-view="list">
       <div class="segmented"><button class="active" data-list-tab="list">Lista <i id="listTabCount" class="tab-count"></i></button><button data-list-tab="suggestions">Sugestões <i id="suggestionTabCount" class="tab-count"></i></button></div>
+      <div id="listCategoryChips" class="chips"></div>
       <div id="listPane">
       <div id="listEstimate" class="estimate-card"></div>
       <div class="form-grid"><button class="button secondary full-width" data-action="open-list-item"><span class="material-symbols-rounded">add</span>Adicionar item manual</button><button class="button full-width" data-action="quick-purchase"><span class="material-symbols-rounded">shopping_bag</span>Compra rápida</button></div>
@@ -44,6 +45,7 @@
     <section class="view" data-view="market">
       <div id="marketSetup"></div>
       <div id="marketProgress"></div>
+      <div id="marketCategoryChips" class="chips"></div>
       <div id="marketList"></div>
       <div id="marketDock" class="market-dock hidden"></div>
     </section>
@@ -126,3 +128,13 @@
 <dialog id="resetAllDialog" class="sheet-dialog compact"><div class="dialog-head"><div><span class="section-kicker">Ação irreversível</span><h2>Redefinir tudo</h2></div><button class="icon-button" data-close-dialog="resetAllDialog"><span class="material-symbols-rounded">close</span></button></div><div class="danger-notice"><p>Esta ação apagará todos os produtos, mercados, lista, compras, sessões, movimentações, códigos de barras, aliases, importações e configurações.</p><p><b>As categorias serão preservadas.</b></p><p>Esta ação não pode ser desfeita.</p></div><label class="field"><span>Digite REDEFINIR para continuar</span><input id="resetConfirmationInput" autocomplete="off" spellcheck="false"></label><div class="dialog-actions"><button class="button secondary" data-close-dialog="resetAllDialog">Cancelar</button><button id="confirmFullResetButton" class="button danger" data-action="confirm-full-reset" disabled>Apagar todos os dados</button></div></dialog>
 
 <dialog id="resetBackupDialog" class="sheet-dialog compact"><div class="dialog-head"><h2>Backup antes do reset</h2><button class="icon-button" data-close-dialog="resetBackupDialog"><span class="material-symbols-rounded">close</span></button></div><p>Criar backup antes de continuar?</p><div id="resetBackupError" class="form-error hidden"></div><div class="reset-actions"><button class="button" data-action="execute-full-reset" data-backup="true">Criar backup e redefinir</button><button class="button danger ghost" data-action="execute-full-reset" data-backup="false">Redefinir sem backup</button><button class="button secondary" data-close-dialog="resetBackupDialog">Cancelar</button></div></dialog>
+
+<dialog id="marketAddDialog" class="sheet-dialog compact"><form id="marketAddForm"><div class="dialog-head"><div><span class="section-kicker">Modo mercado</span><h2>Adicionar produto</h2></div><button type="button" class="icon-button" data-close-dialog="marketAddDialog" aria-label="Fechar"><span class="material-symbols-rounded">close</span></button></div>
+  <p class="meta">Para itens que você pegou e não estavam na lista. Ao finalizar a compra, entram no estoque.</p>
+  <div id="marketAddError" class="form-error hidden"></div>
+  <div class="field full autocomplete"><label for="marketAddSearch"><span>Produto</span></label><input id="marketAddSearch" autocomplete="off" placeholder="Buscar produto cadastrado" role="combobox" aria-autocomplete="list" aria-controls="marketAddResults"><div id="marketAddResults" class="suggestions hidden" role="listbox"></div></div>
+  <input type="hidden" name="produto_id">
+  <p id="marketAddSelected" class="meta"></p>
+  <div class="form-grid"><label class="field"><span>Quantidade</span><input name="quantidade" type="number" min="1" step="1" value="1" required></label><label class="field"><span>Preço unitário</span><input name="preco_unitario" type="number" min="0" step="0.01" inputmode="decimal" placeholder="R$ 0,00"></label></div>
+  <div class="dialog-actions"><button type="button" class="button secondary" data-action="market-add-new-product"><span class="material-symbols-rounded">add</span>Cadastrar novo</button><button id="marketAddButton" type="submit" class="button">Adicionar ao carrinho</button></div>
+</form></dialog>
