@@ -28,7 +28,8 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
   fs.mkdirSync(shots, {recursive: true});
   const {server, context: backend} = createApp({nfcePages: {
     'https://www.sefaz.rs.gov.br/NFCE/ok': {html: NFCE_OK},
-    'https://www.fazenda.sp.gov.br/captcha': {html: '<html><div class="g-recaptcha"></div></html>'}
+    'https://www.fazenda.sp.gov.br/captcha': {html: '<html><div class="g-recaptcha"></div></html>'},
+    'https://world.openfoodfacts.org/api/v2/product/7898215151708': {html: JSON.stringify({status: 1, product: {product_name_pt: 'LEITE INTEGRAL PIRACANJUBA', brands: 'Piracanjuba', quantity: '1 L', categories_tags: ['en:dairies']}})}
   }});
   await new Promise(resolve => server.listen(0, resolve));
   const base = `http://localhost:${server.address().port}`, crossBase = `http://127.0.0.1:${server.address().port}`;
@@ -349,8 +350,8 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     const added = await page.evaluate(pid => { const item = State.data.list.find(i => i.produto_id === pid); const draft = item && State.market.items[item.lista_id]; return item && draft && {selected: draft.selected, q: draft.quantity, p: draft.price}; }, ovos);
     assert(added && added.selected && added.q === 2 && added.p === 15.5, 'item não entrou marcado no carrinho: ' + JSON.stringify(added));
     await page.click('[data-action=market-add-product]'); await page.type('#marketAddSearch', 'Guardanapo'); await page.fill('#marketAddForm [name=preco_unitario]', '3.99');
-    await page.waitForSelector('#marketAddResults [data-action=market-add-new-product]', {timeout: 3000}); await page.click('#marketAddResults [data-action=market-add-new-product]');
-    await page.waitForSelector('#productDialog[open]'); assert(await page.inputValue('#productNameInput') === 'Guardanapo', 'nome não levado ao cadastro');
+    await page.click('#marketAddDialog .dialog-actions [data-action=market-add-new-product]');
+    await page.waitForSelector('#productDialog[open]'); const carried = await page.inputValue('#productNameInput'); assert(carried === 'Guardanapo', 'nome não levado ao cadastro: ' + JSON.stringify(carried));
     await page.selectOption('#productForm [name=categoria_id]', 'CAT012'); await page.click('#productForm [type=submit]');
     await page.waitForFunction(() => State.data.list.some(i => i.produto === 'Guardanapo' && State.market.items[i.lista_id]?.selected), null, {timeout: 6000});
     const selectedIds = await page.evaluate(() => State.data.list.filter(i => State.market.items[i.lista_id]?.selected).map(i => i.lista_id));
@@ -379,6 +380,15 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert(market.cards === market.expected && new RegExp('/ ' + (await page.evaluate(() => State.data.list.length)) + ' itens').test(market.total), 'filtro do mercado: ' + JSON.stringify(market));
     await page.click('[data-action=cancel-session]'); await page.click('#confirmButton');
     await page.waitForFunction(() => !State.data.open_session, null, {timeout: 5000});
+  });
+  await test('T33. código desconhecido: busca dados abertos e pré-preenche o cadastro', async () => {
+    await page.evaluate(() => { Scanner.mode = 'product'; handleScanResult({value: '7898215151708', format: 'EAN_13'}); });
+    await page.waitForSelector('#barcodeLookupResult .lookup-card', {timeout: 8000});
+    assert(/Open Food Facts/.test(await page.textContent('#barcodeLookupStatus')), 'fonte não exibida');
+    await page.click('#barcodeResultDialog [data-action=scan-register]'); await page.waitForSelector('#productDialog[open]');
+    const form = await page.evaluate(() => { const f = document.querySelector('#productForm').elements; return {nome: f.produto.value, marca: f.marca.value, cat: f.categoria_id.options[f.categoria_id.selectedIndex].text, qtd: f.embalagem_qtd.value, un: f.embalagem_unidade.value, code: f.barcode.value}; });
+    assert(form.nome === 'Leite Integral Piracanjuba' && form.marca === 'Piracanjuba' && form.cat === 'Laticínios' && form.qtd === '1' && form.un === 'L' && form.code === '7898215151708', JSON.stringify(form));
+    await page.click('#productDialog [data-close-dialog=productDialog]');
   });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);

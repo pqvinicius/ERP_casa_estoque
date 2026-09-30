@@ -18,10 +18,12 @@ document.addEventListener('click',async event=>{
     if(action==='scan-stock'){StockSync.click(button.dataset.id,number(button.dataset.delta),event.timeStamp);}
     if(action==='scan-add-list'){setButtonLoading(button,true);try{const item=await server('saveListItem',{produto_id:button.dataset.id,quantidade:1,prioridade:'NORMAL'});Store.upsertListItem(item);Store.refreshViews('home','list','market');toast('Produto adicionado à lista');closeDialog('barcodeResultDialog');}finally{setButtonLoading(button,false);}}
     if(action==='scan-edit'){closeDialog('barcodeResultDialog');openProduct(productById(button.dataset.id));}
-    if(action==='scan-register'){const pending=State.pendingBarcode;closeDialog('barcodeResultDialog');openProduct();$('#productForm [name=barcode]').value=pending?.value||'';$('#productForm [name=barcode_type]').value=pending?.format&&pending.format!=='QR_CODE'?pending.format:'';}
+    if(action==='scan-register'){const pending=State.pendingBarcode;closeDialog('barcodeResultDialog');openProduct();fillProductFromBarcode(pending);}
+    if(action==='scan-link-existing'){const pending=State.pendingBarcode,existing=productById(button.dataset.id);closeDialog('barcodeResultDialog');if(existing){openProduct(existing);$('#productForm [name=barcode]').value=pending?.value||'';$('#productForm [name=barcode_type]').value=pending?.format&&pending.format!=='QR_CODE'?pending.format:'';toast('Salve o produto para vincular o código.');}}
     if(action==='cancel-barcode-import')await cancelPendingBarcodeImport();
     if(action==='nfce-to-ocr'){closeDialog('nfceDialog');$('#ocrImageInput').click();}
     if(action==='nfce-to-gallery'){closeDialog('nfceDialog');$('#ocrGalleryInput').click();}
+    if(action==='nfce-retry'&&State.nfceContext?.raw){closeDialog('nfceDialog');await handleNfceQr(State.nfceContext.raw);}
     if(action==='nfce-manual'){closeDialog('nfceDialog');ImportPipeline.startManual(State.nfceContext||{});}
   }catch(error){toast(error.message,'error');}
 });
@@ -90,7 +92,35 @@ function showBarcodeProduct(product){
   $('#barcodeResultContent').innerHTML=`<div class="product-main"><span class="category-icon"><span class="material-symbols-rounded">${esc(product.categoria_icone||'inventory_2')}</span></span><div class="product-copy"><b>${esc(product.produto)}</b><span class="meta">${esc(product.categoria||'')}</span></div></div><div class="quantity-control" style="justify-content:center;margin:20px 0"><button data-action="scan-stock" data-id="${esc(product.produto_id)}" data-delta="-1" aria-label="Diminuir">−</button><strong data-scan-stock-value="${esc(product.produto_id)}">${number(product.estoque_atual)}</strong><button data-action="scan-stock" data-id="${esc(product.produto_id)}" data-delta="1" aria-label="Aumentar">+</button></div><div class="dialog-actions"><button class="button secondary" data-action="scan-edit" data-id="${esc(product.produto_id)}">Abrir produto</button><button class="button" data-action="scan-add-list" data-id="${esc(product.produto_id)}">Adicionar à lista</button></div>`;openDialog('barcodeResultDialog');
 }
 
-function showUnknownBarcode(value){$('#barcodeResultTitle').textContent='Código não cadastrado';$('#barcodeResultContent').innerHTML=`<div class="chart-card"><p class="meta">Código lido</p><h3>${esc(value)}</h3><p>Nenhum produto usa este código.</p></div><div class="dialog-actions"><button class="button secondary" data-action="cancel-barcode-import">Cancelar</button><button class="button" data-action="scan-register"><span class="material-symbols-rounded">add</span>Cadastrar produto</button></div>`;openDialog('barcodeResultDialog');}
+/** Preenche o cadastro com o código e, se houver, os dados da base aberta (nome, marca, embalagem, categoria). */
+function fillProductFromBarcode(pending){
+  const form=$('#productForm'),info=pending?.info;
+  form.elements.barcode.value=pending?.value||'';form.elements.barcode_type.value=pending?.format&&pending.format!=='QR_CODE'?pending.format:'';
+  if(!info?.found)return;
+  form.elements.produto.value=titleCase(info.name);form.elements.marca.value=info.brand||'';form.elements.descricao_embalagem.value=info.quantity||'';
+  if(info.categoria_id&&State.data.categories.some(item=>String(item.categoria_id)===String(info.categoria_id)))form.elements.categoria_id.value=info.categoria_id;
+  if(info.package){const pack=packageFormValues(info.package.amount,info.package.unit);form.elements.embalagem_qtd.value=pack.amount;form.elements.embalagem_unidade.value=pack.unit;form.dataset.packageTouched='1';syncPackageRequired(form);}
+  updateProductSuggestions();
+}
+
+/** Código desconhecido: consulta as bases abertas gratuitas e oferece o cadastro já preenchido. */
+function showUnknownBarcode(value){
+  $('#barcodeResultTitle').textContent='Código não cadastrado';
+  const actions=`<div class="dialog-actions"><button class="button secondary" data-action="cancel-barcode-import">Cancelar</button><button class="button" data-action="scan-register"><span class="material-symbols-rounded">add</span>Cadastrar produto</button></div>`;
+  $('#barcodeResultContent').innerHTML=`<div class="chart-card"><p class="meta">Código lido</p><h3>${esc(value)}</h3><p id="barcodeLookupStatus"><span class="spinner"></span> Buscando dados do produto nas bases abertas…</p><div id="barcodeLookupResult"></div></div>${actions}`;
+  openDialog('barcodeResultDialog');
+  if(!/^\d{8,14}$/.test(value)){$('#barcodeLookupStatus').textContent='Nenhum produto usa este código.';return;}
+  server('lookupBarcodeInfo',value,opts({timeout:25000})).then(info=>{
+    if(State.pendingBarcode?.value!==value)return;State.pendingBarcode.info=info;
+    const status=$('#barcodeLookupStatus');if(!status)return;
+    if(!info.found){status.textContent=info.error?`Não foi possível consultar as bases abertas (${info.error}). Cadastre manualmente.`:'Produto não encontrado nas bases abertas. Cadastre manualmente.';return;}
+    const category=State.data.categories.find(item=>String(item.categoria_id)===String(info.categoria_id));
+    status.innerHTML=`Encontrado no <b>${esc(info.source)}</b> (dados abertos). Confira antes de salvar:`;
+    $('#barcodeLookupResult').innerHTML=`<div class="lookup-card">${info.image?`<img src="${esc(info.image)}" alt="" referrerpolicy="no-referrer">`:''}<div><b>${esc(info.name)}</b><br><small class="muted">${[info.brand,info.quantity,category?.categoria].filter(Boolean).map(esc).join(' · ')}</small></div></div>`;
+    const duplicate=productNameMatches(info.name,'')[0];
+    if(duplicate)$('#barcodeLookupResult').insertAdjacentHTML('beforeend',`<p class="meta">Parecido com <b>${esc(duplicate.product.produto)}</b> já cadastrado. <button class="text-button" data-action="scan-link-existing" data-id="${esc(duplicate.product.produto_id)}">Vincular o código a ele</button></p>`);
+  }).catch(error=>{const status=$('#barcodeLookupStatus');if(status)status.textContent=`Consulta indisponível (${error.message}). Cadastre manualmente.`;});
+}
 
 /** NFC-e: extrai dados localmente, tenta UMA consulta pública gratuita; CAPTCHA/restrição → fallback OCR/manual. */
 async function handleNfceQr(raw){
@@ -110,8 +140,8 @@ async function handleNfceQr(raw){
   }
   server('saveImportDraft',{tipo:'NFCE',status:'ERRO',texto_raw:raw,cnpj:info.cnpj||'',origem:info.url||'QR',erro:`${outcome.status}: ${outcome.message||''}`}).catch(()=>{});
   const reason={CAPTCHA:'O portal da SEFAZ exige CAPTCHA ou restringe acesso automatizado. Nenhuma tentativa de contorno foi feita.',NOT_ALLOWED:'O endereço do QR não é um portal público reconhecido (https://*.gov.br).',UNAVAILABLE:'O portal público não respondeu.',NO_ITEMS:'A página pública não trouxe itens estruturados.',NO_URL:'O QR não contém endereço de consulta.'}[outcome.status]||outcome.message;
-  $('#nfceStatus').textContent=reason;
-  $('#nfceActions').innerHTML=`<div class="reset-actions"><button class="button" data-action="nfce-to-ocr"><span class="material-symbols-rounded">document_scanner</span>Fotografar cupom</button><button class="button secondary" data-action="nfce-to-gallery"><span class="material-symbols-rounded">image</span>Escolher foto do cupom</button><button class="button secondary" data-action="nfce-manual"><span class="material-symbols-rounded">edit_note</span>Inserir manualmente</button></div>`;
+  $('#nfceStatus').innerHTML=`${esc(reason)}${outcome.message&&outcome.message!==reason?`<br><small class="muted">${esc(outcome.message)}${outcome.http_status?` · HTTP ${esc(outcome.http_status)}`:''}</small>`:''}`;
+  $('#nfceActions').innerHTML=`<div class="reset-actions">${outcome.status==='UNAVAILABLE'?`<button class="button secondary" data-action="nfce-retry"><span class="material-symbols-rounded">refresh</span>Tentar novamente</button>`:''}<button class="button" data-action="nfce-to-ocr"><span class="material-symbols-rounded">document_scanner</span>Fotografar cupom</button><button class="button secondary" data-action="nfce-to-gallery"><span class="material-symbols-rounded">image</span>Escolher foto do cupom</button><button class="button secondary" data-action="nfce-manual"><span class="material-symbols-rounded">edit_note</span>Inserir manualmente</button></div>`;
 }
 
 function stopScanner(){if(Scanner.live){Scanner.live.stop();Scanner.live=null;}const video=$('#scannerVideo');if(video){video.pause();video.srcObject=null;}$('#scannerLive')?.classList.add('hidden');}

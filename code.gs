@@ -114,6 +114,7 @@ function saveProductBarcode(productId, barcode, barcodeType) {
     return ensureProductBarcode_(String(product.produto_id), barcode, barcodeType);
   });
 }
+function lookupBarcodeInfo(barcode) { return lookupBarcodeInfo_(barcode); }
 function setBarcodeActive(barcodeId, active) { return mutation_('setBarcodeActive', function () { return setBarcodeActive_(barcodeId, active); }); }
 
 /* ------------------------------ Importação ------------------------------ */
@@ -150,7 +151,7 @@ function publicEndpointMap_() {
     startPurchaseSession: typeof startPurchaseSession === 'function', cancelPurchaseSession: typeof cancelPurchaseSession === 'function',
     finalizePurchase: typeof finalizePurchase === 'function', recordQuickPurchase: typeof recordQuickPurchase === 'function',
     getProductDetails: typeof getProductDetails === 'function', getPurchaseDetails: typeof getPurchaseDetails === 'function', getArchivedRecords: typeof getArchivedRecords === 'function',
-    findProductByBarcode: typeof findProductByBarcode === 'function', saveProductBarcode: typeof saveProductBarcode === 'function', setBarcodeActive: typeof setBarcodeActive === 'function',
+    findProductByBarcode: typeof findProductByBarcode === 'function', lookupBarcodeInfo: typeof lookupBarcodeInfo === 'function', saveProductBarcode: typeof saveProductBarcode === 'function', setBarcodeActive: typeof setBarcodeActive === 'function',
     recordBarcodeScan: typeof recordBarcodeScan === 'function', completeBarcodeImport: typeof completeBarcodeImport === 'function',
     getImportReferenceData: typeof getImportReferenceData === 'function', saveImportDraft: typeof saveImportDraft === 'function', cancelImport: typeof cancelImport === 'function',
     confirmImportedPurchase: typeof confirmImportedPurchase === 'function', parseNfceQr: typeof parseNfceQr === 'function', fetchNfcePublic: typeof fetchNfcePublic === 'function',

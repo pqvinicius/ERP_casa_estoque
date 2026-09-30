@@ -28,32 +28,114 @@ function parseNfceQr_(raw) {
   return info;
 }
 
+/** Somente portais públicos de governo (*.gov.br) com nome de SEFAZ/NFC-e. http é aceito: vários QRs de NFC-e usam http. */
 function isAllowedNfceUrl_(url) {
-  var match = String(url || '').match(/^https:\/\/([^\/?#:]+)(?::\d+)?(?:[\/?#]|$)/i);
+  var match = String(url || '').match(/^https?:\/\/([^\/?#:]+)(?::\d+)?(?:[\/?#]|$)/i);
   if (!match) return false;
   var host = match[1].toLowerCase();
   return /\.gov\.br$/.test(host) && /(sefaz|fazenda|nfce|nfe|sef|set|sefa|sefin|sat)/.test(host);
 }
 
-/** Uma chamada gratuita à página pública. Retorna {status: OK|TEXT|CAPTCHA|UNAVAILABLE|NOT_ALLOWED|NO_ITEMS}. */
+/**
+ * Tentativas em ordem, todas GET simples de página pública (sem login, sem CAPTCHA, sem contorno):
+ * 1) URL original com validação de certificado;
+ * 2) se o erro for de certificado (portais .gov.br com cadeia ICP-Brasil não reconhecida pelo Google), repete sem validação
+ *    — risco aceito: página pública, nada é enviado, e o resultado SEMPRE passa pela revisão do usuário;
+ * 3) se falhar por rede, tenta o outro esquema (http ↔ https).
+ */
+function fetchNfcePage_(url) {
+  var attempts = [], alternate = /^https:/i.test(url) ? url.replace(/^https:/i, 'http:') : url.replace(/^http:/i, 'https:');
+  var plan = [{url: url, validate: true}, {url: url, validate: false, onlyIf: 'cert'}, {url: alternate, validate: false, onlyIf: 'network'}];
+  var lastKind = '';
+  for (var index = 0; index < plan.length; index++) {
+    var step = plan[index];
+    if (step.onlyIf && step.onlyIf !== lastKind) continue;
+    try {
+      var response = UrlFetchApp.fetch(step.url, {muteHttpExceptions: true, followRedirects: true, validateHttpsCertificates: step.validate, headers: {'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'pt-BR,pt;q=0.9', 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Mobile Safari/537.36'}});
+      attempts.push({url: step.url.split('?')[0], validate: step.validate, http_status: response.getResponseCode()});
+      return {response: response, attempts: attempts};
+    } catch (error) {
+      var message = String(error && error.message || error);
+      lastKind = /certificate|ssl|handshake|pkix|certificado/i.test(message) ? 'cert' : /permiss|authoriz|autoriza|external_request/i.test(message) ? 'permission' : 'network';
+      attempts.push({url: step.url.split('?')[0], validate: step.validate, error: message.slice(0, 240), kind: lastKind});
+      if (lastKind === 'permission') break;
+    }
+  }
+  return {response: null, attempts: attempts, kind: lastKind};
+}
+
+/** Uma consulta gratuita à página pública. Retorna {status: OK|TEXT|CAPTCHA|UNAVAILABLE|NOT_ALLOWED|NO_ITEMS, message, attempts}. */
 function fetchNfcePublic_(url) {
   var info = parseNfceQr_(url);
-  if (!info.url || !isAllowedNfceUrl_(info.url)) return {status: 'NOT_ALLOWED', info: info, message: 'Endereço não reconhecido como portal público da SEFAZ (https://*.gov.br).'};
-  var response;
-  try {
-    response = UrlFetchApp.fetch(info.url, {muteHttpExceptions: true, followRedirects: true, validateHttpsCertificates: true, headers: {'Accept': 'text/html', 'User-Agent': 'Mozilla/5.0 (compatible; CasaEstoque/' + APP.VERSION + '; uso domestico)'}});
-  } catch (error) { return {status: 'UNAVAILABLE', info: info, message: 'Portal indisponível: ' + error.message}; }
+  if (!info.url || !isAllowedNfceUrl_(info.url)) return {status: 'NOT_ALLOWED', info: info, message: 'Endereço não reconhecido como portal público da SEFAZ (*.gov.br).'};
+  var fetched = fetchNfcePage_(info.url), response = fetched.response;
+  if (!response) {
+    var last = fetched.attempts[fetched.attempts.length - 1] || {};
+    var hint = fetched.kind === 'permission' ? 'O script ainda não tem a permissão "Conectar-se a um serviço externo". Execute migrateToLatestVersion() no editor e autorize.' : fetched.kind === 'cert' ? 'Falha de certificado do portal.' : 'O portal não respondeu ao servidor do Google (pode bloquear acessos de fora do Brasil).';
+    return {status: 'UNAVAILABLE', info: info, attempts: fetched.attempts, message: hint + ' Detalhe: ' + (last.error || 'sem resposta')};
+  }
   var code = response.getResponseCode();
-  if (code === 401 || code === 403 || code === 429) return {status: 'CAPTCHA', info: info, http_status: code, message: 'O portal restringiu o acesso automatizado. Nenhuma tentativa de contorno foi feita.'};
-  if (code < 200 || code >= 300) return {status: 'UNAVAILABLE', info: info, http_status: code, message: 'Portal respondeu HTTP ' + code + '.'};
+  if (code === 401 || code === 403 || code === 429) return {status: 'CAPTCHA', info: info, http_status: code, attempts: fetched.attempts, message: 'O portal recusou o acesso automatizado (HTTP ' + code + '). Nenhuma tentativa de contorno foi feita.'};
+  if (code < 200 || code >= 300) return {status: 'UNAVAILABLE', info: info, http_status: code, attempts: fetched.attempts, message: 'O portal respondeu HTTP ' + code + '.'};
   var html = response.getContentText('UTF-8');
   if (/\uFFFD/.test(html)) html = response.getContentText('ISO-8859-1');
-  if (/captcha|g-recaptcha|h-captcha|hcaptcha|cf-challenge|turnstile|challenge-platform/i.test(html)) return {status: 'CAPTCHA', info: info, message: 'O portal exige CAPTCHA. Use a foto do cupom ou a entrada manual.'};
+  if (/g-recaptcha|h-captcha|hcaptcha|cf-challenge|turnstile|challenge-platform|captcha/i.test(html) && !/txtTit|Qtde|Vl\. Total|Valor total/i.test(html)) return {status: 'CAPTCHA', info: info, attempts: fetched.attempts, message: 'O portal exige CAPTCHA. Use a foto do cupom ou a entrada manual.'};
   var parsed = parseNfceHtml_(html);
-  if (parsed.items.length) { parsed.cnpj = parsed.cnpj || info.cnpj || ''; return {status: 'OK', info: info, purchase: parsed}; }
+  if (!parsed.items.length) { var fromText = parseNfceText_(htmlToText_(html)); if (fromText.items.length) { fromText.establishment = fromText.establishment || parsed.establishment; fromText.cnpj = fromText.cnpj || parsed.cnpj; fromText.date = fromText.date || parsed.date; fromText.total = fromText.total || parsed.total; parsed = fromText; } }
+  if (parsed.items.length) { parsed.cnpj = parsed.cnpj || info.cnpj || ''; return {status: 'OK', info: info, attempts: fetched.attempts, purchase: parsed}; }
   var textContent = htmlToText_(html);
-  if (textContent.length > 80) return {status: 'TEXT', info: info, text: textContent.slice(0, 45000)};
-  return {status: 'NO_ITEMS', info: info, message: 'A página pública não trouxe itens estruturados.'};
+  if (textContent.length > 80) return {status: 'TEXT', info: info, attempts: fetched.attempts, text: textContent.slice(0, 45000)};
+  return {status: 'NO_ITEMS', info: info, attempts: fetched.attempts, message: 'A página pública não trouxe itens (' + html.length + ' bytes).'};
+}
+
+/**
+ * Fallback por TEXTO da página (independe do HTML de cada estado). Cobre, entre outros:
+ * SVRS/SP: "DESCRIÇÃO (Código: 123) Qtde.:2 UN: UN Vl. Unit.: 18,90 Vl. Total 37,80"
+ * MG:      "DESCRIÇÃO (Código: 123) Qtde total de ítens: 1.0000 UN: UN Valor total R$: R$ 24,90"
+ */
+function parseNfceText_(text) {
+  var flat = String(text || '').replace(/[ \t]+/g, ' ');
+  var pattern = /([A-Za-zÀ-ÿ0-9][^()\n]{1,90}?)\s*\(\s*C[óo]d(?:igo|\.)?\s*:?\s*([0-9A-Za-z]*)\s*\)\s*Qtd?e?\.?(?:\s*total\s*de\s*[ií]tens)?\s*:?\s*([\d.,]+)\s*(?:UN\s*:?\s*([A-Za-z]{1,4}))?\s*(?:Vl\.?\s*Unit\.?\s*:?\s*(?:R\$\s*)?([\d.,]+))?\s*(?:Vl\.?\s*Total|Valor\s*total(?:\s*R\$)?)\s*:?\s*(?:R\$\s*)?([\d.,]+)/gi;
+  var items = [], match;
+  while ((match = pattern.exec(flat))) {
+    var description = match[1].replace(/^.*\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\s*/, '').replace(/^(?:\d+\s+)?/, '').replace(/\s+/g, ' ').trim(), quantity = parseNfceQuantity_(match[3]), unit = parseBrNumber_(match[5] || ''), total = parseBrNumber_(match[6]);
+    if (!description || !(total > 0)) continue;
+    var code = match[2] || '';
+    items.push({raw_text: match[0].trim(), description: description, quantity: quantity || 1, unit: match[4] || '', unit_price: unit || (quantity ? Math.round(total / quantity * 100) / 100 : total), total_price: total, code: code, barcode: /^\d{8,14}$/.test(code) && isValidGs1_(code) ? code : '', confidence: 0.95});
+  }
+  flat = flat.replace(/\s+/g, ' ');
+  var cnpj = ((flat.match(/CNPJ:?\s*([\d.\/-]{14,18})/i) || [])[1] || '').replace(/\D/g, '');
+  var emission = flat.match(/(?:Emiss[ãa]o|Data\s*de\s*Emiss[ãa]o)\s*:?\s*(\d{2})\/(\d{2})\/(\d{4})\s*(\d{2}:\d{2}(?::\d{2})?)?/i);
+  var totalMatch = flat.match(/Valor\s*a\s*pagar\s*R?\$?\s*:?\s*(?:R\$\s*)?([\d.]+,\d{2})/i) || flat.match(/Valor\s*total\s*(?:da\s*nota|R\$)?\s*:?\s*(?:R\$\s*)?([\d.]+,\d{2})\s*$/i);
+  return {source: 'NFCE', establishment: '', cnpj: cnpj, date: emission ? emission[3] + '-' + emission[2] + '-' + emission[1] : '', time: emission && emission[4] ? emission[4] : '', total: totalMatch ? parseBrNumber_(totalMatch[1]) : Math.round(items.reduce(function (sum, item) { return sum + item.total_price; }, 0) * 100) / 100, items: items};
+}
+
+/** Quantidade: "2", "0,532" (BR) ou "1.0000" (MG usa ponto com 4 casas). */
+function parseNfceQuantity_(value) {
+  var textValue = String(value || '').trim();
+  if (/^\d+\.\d{3,4}$/.test(textValue)) return Number(textValue);
+  return parseBrNumber_(textValue);
+}
+
+/**
+ * Diagnóstico para rodar no editor: consulta a última NFC-e lida e mostra o que o portal devolveu.
+ * Copie o log e envie para análise. Nada é gravado.
+ */
+function diagnoseLastNfce() {
+  var last = readTable_(TABLES.IMPORTS, {skipIncomplete: true}).filter(function (item) { return normalizeImportType_(item.tipo) === 'NFCE' && /^https?:/i.test(text_(item.origem) || text_(item.texto_raw)); }).pop();
+  assert_(last, 'Nenhuma NFC-e lida ainda. Leia o QR pelo app e rode novamente.');
+  var url = /^https?:/i.test(text_(last.origem)) ? text_(last.origem) : text_(last.texto_raw).split('\n')[0];
+  var info = parseNfceQr_(url), fetched = isAllowedNfceUrl_(info.url) ? fetchNfcePage_(info.url) : {attempts: [], response: null};
+  var report = {host: (url.match(/^https?:\/\/([^\/?#]+)/i) || [])[1], permitido: isAllowedNfceUrl_(info.url), tentativas: fetched.attempts};
+  if (fetched.response) {
+    var html = fetched.response.getContentText('UTF-8'), textContent = htmlToText_(html);
+    report.http_status = fetched.response.getResponseCode(); report.bytes = html.length;
+    report.itens_html = parseNfceHtml_(html).items.length; report.itens_texto = parseNfceText_(textContent).items.length;
+    report.parece_captcha = /captcha|recaptcha|turnstile/i.test(html);
+    report.amostra_texto = textContent.replace(/\d{44}/g, '[chave]').slice(0, 1500);
+  }
+  console.log(JSON.stringify(report, null, 2));
+  return report;
 }
 
 function decodeHtmlEntities_(value) {

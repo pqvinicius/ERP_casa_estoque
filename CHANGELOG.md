@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 3.2.6 | 7 | 2026-09-30 | Não | Sim | Dados do produto por código (bases abertas) · NFC-e MG e diagnóstico |
 | 3.2.5 | 7 | 2026-09-30 | Não | Sim | Modo mercado: adicionar fora da lista · filtro por categoria |
 | 3.2.4 | 7 | 2026-09-29 | Não | Sim | Lista › aba Sugestões (próximos do mínimo) |
 | 3.2.3 | 7 | 2026-09-29 | Não | Sim | Cadastro: obrigatórios marcados e autocomplete anti-duplicação |
@@ -17,6 +18,25 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [3.2.6] — 2026-09-30 · schema 7
+
+### Adicionado
+- **Código de barras desconhecido puxa os dados do produto**: consulta em paralelo, gratuita e sem chave, às bases abertas Open Food Facts, Open Products Facts, Open Beauty Facts e Open Pet Food Facts (`lookupBarcodeInfo`, cache de 6 h). O diálogo mostra nome, marca, embalagem, categoria sugerida e foto; *Cadastrar produto* já vem preenchido (nome, marca, descrição/embalagem padrão, categoria). Se houver produto parecido já cadastrado, oferece *Vincular o código a ele*. Só o código de barras é enviado.
+- NFC-e: `parseNfceText_` lê itens pelo **texto** da página (independe do HTML do estado), cobrindo o layout de MG ("Qtde total de ítens: 1.0000 · Valor total R$") e o SVRS/SP ("Qtde.: · Vl. Unit.: · Vl. Total").
+- NFC-e: `diagnoseLastNfce()` para rodar no editor e ver exatamente o que o portal devolveu (HTTP, bytes, itens encontrados, amostra do texto sem a chave).
+
+### Corrigido
+- NFC-e "O portal público não respondeu" sem explicação: a tela agora mostra o motivo real (permissão ausente, certificado, HTTP, rede) e oferece *Tentar novamente*.
+- NFC-e: portais .gov.br com certificado ICP-Brasil não reconhecido pelo Google falhavam na primeira tentativa; agora há nova tentativa sem validação de certificado (página pública, nada é enviado, resultado sempre revisado) e, em falha de rede, tentativa pelo outro esquema (http/https). QRs `http://` de portais `*.gov.br` passam a ser aceitos.
+
+### Implantação
+- Atualizar `Config.gs`, `code.gs`, `Barcodes.gs`, `Nfce.gs`, `Tests.gs`, `Styles.html`, `Scripts_Scanner`, `Scripts_Actions`. Sem migração. Nova versão da implantação.
+- A permissão "Conectar-se a um serviço externo" (já exigida pela NFC-e) cobre a consulta às bases abertas.
+
+### Limitações
+- Não foi possível testar o portal real da SEFAZ-MG a partir do ambiente de desenvolvimento (rede bloqueada); o parser de MG foi escrito a partir do layout conhecido e validado com exemplo sintético. Se ainda falhar, rodar `diagnoseLastNfce()` e enviar o log.
+- Cobertura das bases abertas para produtos brasileiros é boa em alimentos de marca e menor em itens de limpeza/higiene locais; quando não houver dado, o cadastro segue manual.
 
 ## [3.2.5] — 2026-09-30 · schema 7
 

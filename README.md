@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 3.2.5` · `SCHEMA_VERSION 7`.
+- **Versão:** `APP_VERSION 3.2.6` · `SCHEMA_VERSION 7`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -169,6 +169,7 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 - **OCR**: **Tesseract.js 5** (lazy, Web Worker, idioma `por`), pré-processamento em Canvas (resize, cinza, contraste, limiar de Otsu, rotação, recorte; opção de imagem original), progresso e cancelamento.
 - **Parser PT-BR**: estabelecimento, CNPJ, data, hora, itens (linha única, duas linhas, peso), total; aceita `5,49`, `R$ 5,49`, `1.234,56`.
 - **Matching** (sem IA): barcode → alias → nome exato → marca + nome → similaridade (tokens + Jaro-Winkler + Levenshtein). `≥ 0,93` forte (pré-selecionado), `0,80–0,929` sugestão (um toque para aceitar), `< 0,80` sem associação. Nenhum item é gravado sem **Confirmar importação**.
+- **NFC-e (diagnóstico)**: se a consulta falhar, a tela mostra o motivo real (permissão, certificado, HTTP, rede) e oferece *Tentar novamente*. No editor, `diagnoseLastNfce()` consulta a última NFC-e lida e registra no log o que o portal devolveu (sem gravar nada).
 - **NFC-e**: QR interpretado localmente (URL, chave, UF, CNPJ, modelo). Uma consulta gratuita à página pública (`https://*.gov.br`); se houver CAPTCHA, bloqueio ou falha, **não há contorno** — o app oferece foto do cupom, galeria ou entrada manual.
 - **Pipeline**: `BARCODE | OCR | NFCE | MANUAL → ParsedPurchase → Normalize → Match → Review → Confirm → Persist` (`confirmImportedPurchase` grava estoque, compras, movimentações, aliases, sessão e importação em um lock curto e devolve deltas).
 

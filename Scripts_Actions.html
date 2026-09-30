@@ -40,7 +40,7 @@ document.addEventListener('click',async event=>{
     if(action==='toggle-stock-filters')$('#stockFilters').classList.toggle('hidden');
     if(action==='open-product')openProduct();
     if(action==='edit-product')openProduct(productById(id));
-    if(action==='suggest-product'){const existing=productById(id);if(existing){openProduct(existing);toast('Produto já cadastrado: abrindo para editar (evita duplicação).');}}
+    if(action==='suggest-product'){const existing=productById(id),code=$('#productForm [name=barcode]').value,type=$('#productForm [name=barcode_type]').value;if(existing){openProduct(existing);if(code){$('#productForm [name=barcode]').value=code;$('#productForm [name=barcode_type]').value=type;}toast(code?'Produto já cadastrado: salve para vincular o código a ele.':'Produto já cadastrado: abrindo para editar (evita duplicação).');}}
     if(action==='stock')StockSync.click(id,number(button.dataset.delta),event.timeStamp);
     if(action==='zero-stock'){const ok=await confirmAction('Zerar estoque?','A alteração será registrada no histórico de movimentações.','Zerar');if(ok)StockSync.zero(id);}
     if(action==='archive-product')await archiveProduct(button);

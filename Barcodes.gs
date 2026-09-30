@@ -87,3 +87,77 @@ function findProductByBarcode_(barcode) {
   var product = findRecord_(TABLES.PRODUCTS, 'produto_id', record.produto_id);
   return product && truthy_(product.ativo) ? decorateProduct_(product, categoryMap_()) : null;
 }
+
+/* ------------------------- Dados do produto por código (bases abertas, gratuitas) ------------------------- */
+
+/** Bases abertas da família Open Food Facts: sem chave, sem cobrança, dados colaborativos (licença ODbL). */
+var OPEN_PRODUCT_SOURCES_ = [
+  {name: 'Open Food Facts', url: 'https://world.openfoodfacts.org/api/v2/product/', kind: 'food'},
+  {name: 'Open Products Facts', url: 'https://world.openproductsfacts.org/api/v2/product/', kind: 'products'},
+  {name: 'Open Beauty Facts', url: 'https://world.openbeautyfacts.org/api/v2/product/', kind: 'beauty'},
+  {name: 'Open Pet Food Facts', url: 'https://world.openpetfoodfacts.org/api/v2/product/', kind: 'pet'}
+];
+var OPEN_PRODUCT_FIELDS_ = 'product_name,product_name_pt,generic_name_pt,generic_name,brands,quantity,categories_tags,image_front_small_url';
+
+/** Categoria padrão sugerida a partir das tags da base aberta (só é usada se existir uma categoria com esse nome). */
+var CATEGORY_HINTS_ = [
+  [/pet-food|animal|dog|cat-food|pets/, 'Pet'],
+  [/cleaning|household|detergent|laundry|dishwashing|limpeza/, 'Limpeza'],
+  [/hygiene|beauty|shampoo|toothpaste|cosmetic|deodorant|soap|toilet-paper|diaper|higiene/, 'Higiene pessoal'],
+  [/frozen|ice-cream|congelad/, 'Congelados'],
+  [/dairies|milk|cheese|yogurt|butter|laticin|leite|queijo|iogurte/, 'Laticínios'],
+  [/beverages|drinks|waters|juices|sodas|beers|wines|bebida/, 'Bebidas'],
+  [/meats|poultry|sausages|fish|seafood|carne/, 'Carnes'],
+  [/fruits|vegetables|fresh-produce|hortifruti/, 'Hortifruti'],
+  [/breads|bakery|padaria/, 'Padaria'],
+  [/medicine|pharmacy|farmacia/, 'Farmácia']
+];
+
+function suggestCategoryId_(tags, kind) {
+  var joined = (tags || []).join(' ').toLowerCase(), name = '';
+  for (var index = 0; index < CATEGORY_HINTS_.length && !name; index++) if (CATEGORY_HINTS_[index][0].test(joined)) name = CATEGORY_HINTS_[index][1];
+  if (!name) name = kind === 'beauty' ? 'Higiene pessoal' : kind === 'pet' ? 'Pet' : kind === 'food' ? 'Mercearia' : '';
+  if (!name) return '';
+  var category = cachedReferenceTable_(TABLES.CATEGORIES).filter(function (item) { return truthy_(item.ativo) && normalizeName_(item.categoria) === normalizeName_(name); })[0];
+  return category ? String(category.categoria_id) : '';
+}
+
+function openProductFromJson_(json, source) {
+  if (!json || Number(json.status) !== 1 || !json.product) return null;
+  var product = json.product, name = text_(product.product_name_pt) || text_(product.product_name) || text_(product.generic_name_pt) || text_(product.generic_name);
+  if (!name) return null;
+  var quantity = text_(product.quantity), size = parsePackageSize_(quantity) || parsePackageSize_(name), brand = text_(product.brands).split(',')[0].trim();
+  return {found: true, source: source.name, name: name, brand: brand, quantity: quantity, package: size, categoria_id: suggestCategoryId_(product.categories_tags, source.kind), image: text_(product.image_front_small_url)};
+}
+
+/**
+ * Consulta um código nas bases abertas (em paralelo) e devolve o primeiro resultado por ordem de prioridade.
+ * Resultado em cache por 6 h (limite do CacheService). Somente o código de barras é enviado.
+ */
+function lookupBarcodeInfo_(barcode) {
+  var code = normalizeBarcode_(barcode);
+  assert_(/^\d{8,14}$/.test(code), 'Código inválido para consulta.');
+  var cache = CacheService.getScriptCache(), key = 'BCINFO_' + code, cached = null;
+  try { cached = JSON.parse(cache.get(key) || 'null'); } catch (error) {}
+  if (cached) return cached;
+  var requests = OPEN_PRODUCT_SOURCES_.map(function (source) {
+    return {url: source.url + code + '.json?fields=' + OPEN_PRODUCT_FIELDS_, muteHttpExceptions: true, headers: {'User-Agent': 'CasaEstoque/' + APP.VERSION + ' (uso domestico; Google Apps Script)'}};
+  });
+  var responses = [], errors = [];
+  try { responses = UrlFetchApp.fetchAll(requests); }
+  catch (error) {
+    responses = requests.map(function (request) { try { return UrlFetchApp.fetch(request.url, request); } catch (inner) { errors.push(inner.message); return null; } });
+  }
+  var result = null;
+  responses.forEach(function (response, index) {
+    if (result || !response || response.getResponseCode() !== 200) return;
+    try { result = openProductFromJson_(JSON.parse(response.getContentText('UTF-8')), OPEN_PRODUCT_SOURCES_[index]); } catch (error) { errors.push(error.message); }
+  });
+  if (!result) {
+    if (errors.length && errors.length === requests.length) return {found: false, code: code, error: 'Bases abertas indisponíveis: ' + errors[0]};
+    result = {found: false, code: code};
+  }
+  result.code = code;
+  try { cache.put(key, JSON.stringify(result), 21600); } catch (error) {}
+  return result;
+}

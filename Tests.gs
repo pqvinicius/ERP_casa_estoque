@@ -252,9 +252,37 @@ function importSuite_(test) {
     var feijao = readTable_(TABLES.PRODUCTS).filter(function (p) { return p.produto === 'Feijão 1kg'; })[0], arroz = readTable_(TABLES.PRODUCTS).filter(function (p) { return p.produto === 'Arroz'; })[0];
     assert_(feijao.unidade_comparacao === 'kg' && number_(feijao.conteudo_padrao) === 1 && number_(arroz.conteudo_padrao) === 5, 'migração: ' + feijao.unidade_comparacao + ' ' + feijao.conteudo_padrao);
   });
+  test('B1. código desconhecido busca dados abertos (nome, marca, embalagem, categoria)', function () {
+    var original = UrlFetchApp.fetch, originalAll = UrlFetchApp.fetchAll;
+    try {
+      UrlFetchApp.fetchAll = function (requests) { return requests.map(function (request) { var food = /openfoodfacts/.test(request.url); return {getResponseCode: function () { return food ? 200 : 404; }, getContentText: function () { return food ? JSON.stringify({status: 1, product: {product_name_pt: 'Leite Integral Piracanjuba', brands: 'Piracanjuba,Outra', quantity: '1 L', categories_tags: ['en:dairies', 'en:milks']}}) : '{"status":0}'; }}; }); };
+      var info = lookupBarcodeInfo('7898215151708');
+      var dairy = readTable_(TABLES.CATEGORIES).filter(function (c) { return c.categoria === 'Laticínios'; })[0];
+      assert_(info.found && info.name === 'Leite Integral Piracanjuba' && info.brand === 'Piracanjuba' && info.package.unit === 'L' && info.package.amount === 1 && info.categoria_id === String(dairy.categoria_id) && info.source === 'Open Food Facts', JSON.stringify(info));
+      UrlFetchApp.fetchAll = function () { throw new Error('network'); }; UrlFetchApp.fetch = function () { throw new Error('offline'); };
+      var down = lookupBarcodeInfo('7891000053508');
+      assert_(!down.found && /indisponíveis/.test(down.error), 'falha de rede deveria ser informada: ' + JSON.stringify(down));
+      var failed = false; try { lookupBarcodeInfo('abc'); } catch (error) { failed = true; } assert_(failed, 'código inválido aceito');
+    } finally { UrlFetchApp.fetch = original; UrlFetchApp.fetchAll = originalAll; invalidateAllCaches_(); }
+  });
   test('N1. QR NFC-e (URL + chave)', function () { var info = parseNfceQr('https://www.sefaz.rs.gov.br/NFCE/NFCE-COM.aspx?p=43240912345678000190650010000123451123456789|2|1|1|ABCDEF'); assert_(info.is_nfce && info.chave.length === 44 && info.uf === 'RS' && info.modelo === '65' && info.cnpj === '12345678000190', 'QR NFC-e não interpretado.'); });
   test('N2. QR comum não é NFC-e', function () { var info = parseNfceQr('https://example.com/promo'); assert_(!info.is_nfce, 'QR comum classificado como NFC-e.'); });
-  test('N3. URL não permitida não é consultada', function () { assert_(fetchNfcePublic('https://example.com/?p=43240912345678000190650010000123451123456789').status === 'NOT_ALLOWED' && fetchNfcePublic('http://www.sefaz.rs.gov.br/x').status === 'NOT_ALLOWED', 'URL fora de https://*.gov.br foi aceita.'); });
+  test('N3. URL não permitida não é consultada', function () { assert_(fetchNfcePublic('https://example.com/?p=43240912345678000190650010000123451123456789').status === 'NOT_ALLOWED' && fetchNfcePublic('https://sefaz.example.com/x').status === 'NOT_ALLOWED' && !isAllowedNfceUrl_('javascript:alert(1)'), 'URL fora de *.gov.br foi aceita.'); });
+  test('N5. layout MG por texto (Qtde total de ítens 1.0000 · Valor total R$)', function () {
+    var parsed = parseNfceText_('SUPERMERCADO BH LTDA\nCNPJ: 23.960.651/0001-29\nARROZ TIO JOAO 5KG (Código: 7896006744115)\nQtde total de ítens: 1.0000\nUN: UN\nValor total R$: R$ 24,90\nBANANA PRATA KG (Código: 123)\nQtde total de ítens: 0.5320 UN: KG Valor total R$: R$ 4,25\nValor a pagar R$: 29,15\nData de Emissão: 20/09/2026 10:15:00');
+    assert_(parsed.items.length === 2 && parsed.items[0].description === 'ARROZ TIO JOAO 5KG' && parsed.items[0].quantity === 1 && parsed.items[0].total_price === 24.9 && Math.abs(parsed.items[1].quantity - 0.532) < 1e-9 && parsed.total === 29.15 && parsed.date === '2026-09-20' && parsed.cnpj === '23960651000129', JSON.stringify(parsed));
+  });
+  test('N6. falha de certificado repete sem validação; permissão ausente é explicada', function () {
+    var original = UrlFetchApp.fetch, calls = [];
+    try {
+      UrlFetchApp.fetch = function (url, options) { calls.push(options.validateHttpsCertificates); if (options.validateHttpsCertificates) throw new Error('SSL handshake failed: certificate'); return {getResponseCode: function () { return 200; }, getContentText: function () { return 'ARROZ 5KG (Código: 1) Qtde.:1 UN: UN Vl. Unit.: 24,90 Vl. Total 24,90'; }}; };
+      var ok = fetchNfcePublic('https://portalsped.fazenda.mg.gov.br/portalnfce/sistema/qrcode.xhtml?p=31260923960651000129650010025860731988250691|2|1|1|X');
+      assert_(ok.status === 'OK' && ok.purchase.items.length === 1 && calls.join(',') === 'true,false', 'retry sem validação: ' + ok.status + ' ' + calls.join(','));
+      UrlFetchApp.fetch = function () { throw new Error('Você não tem permissão para chamar UrlFetchApp.fetch. Permissões necessárias: https://www.googleapis.com/auth/script.external_request'); };
+      var denied = fetchNfcePublic('https://portalsped.fazenda.mg.gov.br/x?p=31260923960651000129650010025860731988250691');
+      assert_(denied.status === 'UNAVAILABLE' && /Conectar-se a um serviço externo/.test(denied.message), denied.message);
+    } finally { UrlFetchApp.fetch = original; }
+  });
   test('N4. página pública estruturada', function () {
     var html = '<div id="u20" class="txtTopo">SUPERMERCADO EXEMPLO LTDA</div><div class="text">CNPJ: 12.345.678/0001-90</div><table id="tabResult"><tr id="Item + 1"><td><span class="txtTit">CAF&Eacute; PIL&Atilde;O 500G</span><span class="RCod">(C&oacute;digo: 7891000053508 )</span><span class="Rqtd"><strong>Qtde.:</strong>2</span><span class="RUN"><strong>UN: </strong>UN</span><span class="RvlUnit"><strong>Vl. Unit.:</strong>&nbsp;18,90</span></td><td><span class="valor">37,80</span></td></tr></table><span class="totalNumb txtMax">37,80</span><li><strong>Emiss&atilde;o: </strong>20/09/2026 10:15:00</li>';
     var parsed = parseNfceHtml_(html);
