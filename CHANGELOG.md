@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 3.2.9 | 8 | 2026-10-01 | Não | Sim | Mínimo = ideal: estoque no mínimo é OK (não vai para a lista nem alerta) |
 | 3.2.8 | 8 | 2026-10-01 | Automática no 1º acesso (ou `migrateToLatestVersion()`) | Sim | Associar cupom/QR a compra já registrada (anti-duplicação de estoque) |
 | 3.2.7 | 7 | 2026-09-30 | Não (autorizar Drive API) | Sim | Fallbacks gratuitos: colar NFC-e, Cosmos/UPCitemdb, GTIN aprendido, OCR do Drive, IA opcional |
 | 3.2.6 | 7 | 2026-09-30 | Não | Sim | Dados do produto por código (bases abertas) · NFC-e MG e diagnóstico |
@@ -20,6 +21,17 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [3.2.9] — 2026-10-01 · schema 8
+
+### Corrigido
+- Com **mínimo = ideal** (ex.: mín. 2 / ideal 2), estoque 2 era tratado como "estoque baixo" e o produto entrava na lista com quantidade 1. Agora, no mínimo = no ideal: **estoque OK**. Só entra na lista abaixo do mínimo.
+- A faixa "próximo do mínimo" não marca mais produto que já está **no ideal** (ex.: mín. 2 / ideal 3 com estoque 3 aparecia amarelo).
+- **Regra única** (`isLowStock_`/`isLowStock` + `stockStatus`): baixo = `estoque <= mínimo` e `estoque < ideal`; alerta = abaixo do ideal e dentro da faixa; no ideal ou acima = OK. Vale para a lista automática (ajuste por produto e sincronização diária), as Sugestões e as cores do estoque.
+- **Itens antigos na lista:** a sincronização diária passou a rodar de novo a cada versão, para tirar da lista os itens automáticos que entraram pela regra antiga (itens MANUAIS não são tocados).
+
+### Implantação
+- Atualizar `Config.gs`, `Utils.gs`, `StockFast.gs`, `ShoppingList.gs`, `Scripts_Core` e `Tests.gs`. Sem migração. Nova versão da implantação.
 
 ## [3.2.8] — 2026-10-01 · schema 8
 

@@ -10,6 +10,7 @@ function runRegressionTests() {
   report.suites.push(runTestSuite_('PARTE X — V2.2 backend', importSuite_));
   report.suites.push(runTestSuite_('PARTE F — fallbacks gratuitos', fallbackSuite_));
   report.suites.push(runTestSuite_('PARTE R — associar cupom a compra existente', reconcileSuite_));
+  report.suites.push(runTestSuite_('PARTE E — regras de estoque baixo/alerta', stockRuleSuite_));
   report.results = []; report.suites.forEach(function (suite) { report.results = report.results.concat(suite.results); });
   report.passed = report.results.filter(function (r) { return r.status === 'PASSOU'; }).length;
   report.failed = report.results.filter(function (r) { return r.status === 'FALHOU'; }).length;
@@ -437,5 +438,19 @@ function reconcileSuite_(test) {
     var market = saveMarket({mercado: 'Mercado R5'}), open = startPurchaseSession({mercado_id: market.mercado_id, orcamento: 0}).session, failed = false;
     try { confirmImportedPurchase({tipo: 'OCR', sessao_compra_id: open.sessao_compra_id, items: [{description: 'A', produto_id: arroz.produto_id, quantity: 1, unit_price: 1}]}); } catch (error) { failed = /não está finalizada/.test(error.message); }
     assert_(failed, 'sessão aberta aceita');
+  });
+}
+
+function stockRuleSuite_(test) {
+  test('E1. mínimo = ideal e estoque no mínimo: estoque OK, fora da lista', function () {
+    assert_(stockStatus_(2, 2, 2) === 'healthy' && stockStatus_(1, 2, 2) === 'low' && stockStatus_(0, 0, 0) === 'healthy', 'status mín = ideal');
+    assert_(stockStatus_(3, 2, 3) === 'healthy' && stockStatus_(2, 2, 3) === 'low' && stockStatus_(3, 2, 6) === 'warning' && stockStatus_(1, 1, 3) === 'low', 'regras com mínimo < ideal mudaram');
+    var product = saveProduct({produto: 'Sabão', categoria_id: 'CAT008', estoque_atual: 2, estoque_minimo: 2, estoque_ideal: 2, lista_auto: true}).product;
+    var pending = function () { return readTable_(TABLES.LIST).filter(function (i) { return i.produto_id === product.produto_id && upper_(i.status) === LIST_STATUS.PENDING; }); };
+    assert_(product.stock_status === 'healthy' && !pending().length, 'produto no ideal foi para a lista');
+    adjustStock(product.produto_id, -1, false);
+    assert_(pending().length === 1 && integer_(pending()[0].quantidade, 0) === 1, 'abaixo do mínimo deveria entrar na lista com 1');
+    adjustStock(product.produto_id, 1, false);
+    assert_(!pending().length, 'ao voltar ao ideal deveria sair da lista');
   });
 }

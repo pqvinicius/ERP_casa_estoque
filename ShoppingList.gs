@@ -66,7 +66,7 @@ function syncSmartList_() {
 
 /** Executa syncSmartList_ uma vez por dia (chave em CacheService); o caminho de estoque é incremental. */
 function syncSmartListDaily_() {
-  var cache = CacheService.getScriptCache(), key = 'SMART_SYNC_' + spreadsheetKey_() + '_' + isoDate_(now_());
+  var cache = CacheService.getScriptCache(), key = 'SMART_SYNC_' + APP.VERSION + '_' + spreadsheetKey_() + '_' + isoDate_(now_());
   try { if (cache.get(key)) return false; } catch (error) {}
   withDocumentLock_(syncSmartList_);
   try { cache.put(key, '1', 21600); } catch (error) {}
@@ -75,7 +75,7 @@ function syncSmartListDaily_() {
 
 function smartSuggestion_(product, history, config) {
   var stock = Math.max(0, integer_(product.estoque_atual, 0)), minimum = Math.max(0, integer_(product.estoque_minimo, 0)), ideal = Math.max(minimum, integer_(product.estoque_ideal, minimum));
-  if (truthy_(product.lista_auto) && stock <= minimum) return {quantity: Math.max(1, ideal - stock), origin: LIST_ORIGIN.LOW_STOCK, priority: 'ALTA', note: 'Adicionado automaticamente por estoque baixo'};
+  if (truthy_(product.lista_auto) && isLowStock_(stock, minimum, ideal)) return {quantity: Math.max(1, ideal - stock), origin: LIST_ORIGIN.LOW_STOCK, priority: 'ALTA', note: 'Adicionado automaticamente por estoque baixo'};
   history = (history || []).slice().sort(function (a, b) { return safeDate_(a.data_compra) - safeDate_(b.data_compra); });
   if (truthy_(product.recorrente) && integer_(product.intervalo_dias, 0) > 0 && history.length) {
     var elapsed = daysBetween_(history[history.length - 1].data_compra, now_());

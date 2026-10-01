@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 3.2.8` · `SCHEMA_VERSION 8`.
+- **Versão:** `APP_VERSION 3.2.9` · `SCHEMA_VERSION 8`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -140,9 +140,9 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 
 ## 6. Regras de negócio
 
-- Produto ativo com `lista_auto` entra na lista quando `estoque_atual <= estoque_minimo`, com quantidade `max(1, ideal − atual)`; sai quando o estoque volta acima do mínimo (itens `MANUAL` nunca saem automaticamente).
+- Produto ativo com `lista_auto` entra na lista quando `estoque_atual <= estoque_minimo` **e** `estoque_atual < estoque_ideal`, com quantidade `max(1, ideal − atual)`; sai quando deixa de estar baixo (itens `MANUAL` nunca saem automaticamente). Com **mínimo = ideal**, estar no mínimo é estar no ideal: estoque OK (só entra na lista abaixo do mínimo).
 - A lista é sincronizada **por produto** a cada ajuste; a sincronização global (recorrência/previsão) roda no máximo uma vez por dia e após compras.
-- **Próximo do mínimo** (bolinha amarela): estoque até `mínimo + max(1, ⌈25% × (ideal − mínimo)⌉)`. Ex.: mín. 2 / ideal 6 → alerta com estoque 3.
+- **Próximo do mínimo** (bolinha amarela): estoque **abaixo do ideal** e até `mínimo + max(1, ⌈25% × (ideal − mínimo)⌉)`. Ex.: mín. 2 / ideal 6 → alerta com estoque 3; mín. 2 / ideal 3 → estoque 3 já é OK. Estoque no ideal ou acima nunca gera alerta.
 - **Modo mercado › Adicionar produto fora da lista**: busca um produto cadastrado (ou cadastra um novo) e o coloca marcado no carrinho com quantidade/preço; ele vira item MANUAL da lista e entra no estoque ao finalizar a compra (se a compra for cancelada, continua na lista).
 - **Filtro por categoria** na Lista (inclusive Sugestões) e no modo mercado, com contagem por categoria; o filtro só muda a exibição (totais e contadores do carrinho consideram todos os itens).
 - **Lista › Sugestões**: produtos próximos do mínimo (ou abaixo do mínimo com lista automática desligada) que ainda não estão na lista. Nada entra sozinho; "Adicionar" cria item manual com quantidade `ideal − atual`.
@@ -188,12 +188,12 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 
 | Comando | O que valida |
 |---|---|
-| `runRegressionTests()` (editor do Apps Script) | 62 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA). Tokens e cotas reais são salvos e restaurados |
+| `runRegressionTests()` (editor do Apps Script) | 63 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA). Tokens e cotas reais são salvos e restaurados |
 | `runPerformanceBenchmark()` (editor do Apps Script) | P50/P95/máx **somente dos endpoints** (estoque, mercado, configurações, cancelamento, healthCheck, boot) em planilha temporária com volume realista |
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido |
 | `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
 | `node dev/run-frontend-tests.js` | parser PT-BR, matching e thresholds, QR NFC-e, GS1 |
-| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 39 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
+| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 40 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
 | `node dev/benchmark.js <versão_anterior>` | custo por operação (chamadas ao Sheets e células) — não mede tempo real |
 
 Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.
