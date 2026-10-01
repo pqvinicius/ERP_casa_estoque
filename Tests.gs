@@ -13,6 +13,7 @@ function runRegressionTests() {
   report.suites.push(runTestSuite_('PARTE E — regras de estoque baixo/alerta', stockRuleSuite_));
   report.suites.push(runTestSuite_('PARTE G — governança (flags e ambiente)', governanceSuite_));
   report.suites.push(runTestSuite_('PARTE S — analytics materializado', statsSuite_));
+  report.suites.push(runTestSuite_('PARTE I — inteligência de preço, orçamento e projeção', insightsSuite_));
   report.results = []; report.suites.forEach(function (suite) { report.results = report.results.concat(suite.results); });
   report.passed = report.results.filter(function (r) { return r.status === 'PASSOU'; }).length;
   report.failed = report.results.filter(function (r) { return r.status === 'FALHOU'; }).length;
@@ -503,7 +504,8 @@ function statsSuite_(test) {
     rebuildStats();
     var monthly = monthlyStatsRows_(), month = monthKey_(now_()), current = monthly.filter(function (row) { return row.month === month; })[0];
     var expected = readTable_(TABLES.SESSIONS).filter(function (s) { return monthKey_(s.data_fim || s.data_inicio) === month; }).reduce(function (sum, s) { return sum + number_(s.valor_total); }, 0);
-    assert_(current && number_(current.total_spent) === roundMoney_(expected) && String(current.cumulative_by_day).split(';').length === 31, 'mensal: ' + JSON.stringify(current));
+    var cumulative = String(current && current.cumulative_by_day).split(';').map(Number);
+    assert_(current && number_(current.total_spent) === roundMoney_(expected) && cumulative.length === 31 && cumulative[30] === roundMoney_(expected) && cumulative[now_().getDate() - 1] === roundMoney_(expected), 'mensal: ' + JSON.stringify(current));
     var dairy = categoryStatsRows_().filter(function (row) { return row.categoria_id === 'CAT003' && row.month === month; })[0];
     assert_(dairy && number_(dairy.total_spent) === 10 && number_(dairy.purchase_count) === 1, 'categoria: ' + JSON.stringify(dairy));
     var markets = marketStatsRows_().filter(function (row) { return row.produto_id === arroz.produto_id; });
@@ -517,5 +519,46 @@ function statsSuite_(test) {
     resetAllDataPreserveCategories({confirmationText: 'REDEFINIR'});
     getAppData();
     assert_(countOf_(TABLES.PRODUCT_STATS) === 0 && countOf_(TABLES.MONTHLY_STATS) === 0, 'reset não limpou as estatísticas');
+  });
+}
+
+function insightsSuite_(test) {
+  var cafe = saveProduct({produto: 'Café', categoria_id: 'CAT005', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 2, unidade_comparacao: 'kg', conteudo_padrao: 0.5}).product;
+  var carne = saveProduct({produto: 'Picanha', categoria_id: 'CAT002', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 1}).product;
+  test('I1. detalhes trazem Price Intelligence (R$/kg, medianas, faixa) e preço por mercado com amostra', function () {
+    [[170, 'Bahamas', 21], [120, 'Bahamas', 22], [80, 'EPA', 23], [40, 'Bahamas', 21.6], [3, 'EPA', 19.9]].forEach(function (e) { buyDaysAgo_(e[0], e[1], [{description: 'Café 500g', produto_id: cafe.produto_id, quantity: 1, unit_price: e[2], total_price: e[2]}]); });
+    var details = getProductDetails(cafe.produto_id), intel = details.intel;
+    assert_(intel && intel.por_unidade && intel.unidade === 'kg' && intel.referencia === 39.8 && intel.ultimo_pago === 19.9, 'referência: ' + JSON.stringify(intel));
+    assert_(intel.mediana_6m === 43.2 && intel.faixa === 'BAIXO' && intel.vs_mediana_pct === -7.87 && intel.observacoes_6m === 5, 'mediana/faixa: ' + JSON.stringify(intel));
+    var markets = details.market_prices, bahamas = markets.filter(function (m) { return m.mercado === 'Bahamas'; })[0], epa = markets.filter(function (m) { return m.mercado === 'EPA'; })[0];
+    assert_(bahamas && bahamas.observacoes_6m === 3 && bahamas.confiavel && bahamas.mediana_6m === 43.2 && epa && !epa.confiavel && epa.observacoes_6m === 2, 'mercados: ' + JSON.stringify(markets));
+  });
+  test('I2. orçamento por categoria: salvar, ler no boot com gasto do mês, 0 remove', function () {
+    buyDaysAgo_(0, 'Bahamas', [{description: 'Picanha', produto_id: carne.produto_id, quantity: 1, unit_price: 90, total_price: 90}]);
+    var saved = saveCategoryBudgets({CAT002: 120, CAT005: '200'});
+    assert_(saved.category_budgets.length === 2, 'budgets salvos: ' + JSON.stringify(saved.category_budgets));
+    var boot = getAppData(), meat = boot.category_budgets.filter(function (b) { return b.categoria_id === 'CAT002'; })[0];
+    assert_(meat && meat.orcamento === 120 && meat.gasto === 90 && meat.percentual === 75, 'gasto da categoria: ' + JSON.stringify(meat));
+    saveCategoryBudgets({CAT005: 0});
+    assert_(getAppData().category_budgets.length === 1, '0 deveria remover o orçamento');
+    var failed = false; try { saveCategoryBudgets({CAT002: -5}); } catch (error) { failed = true; } assert_(failed, 'orçamento negativo aceito');
+  });
+  test('I3. projeção do mês: ritmo histórico (≥ 2 meses) e linear sem histórico', function () {
+    var cumulative = function (perDay) { var out = [], run = 0; for (var d = 1; d <= 31; d++) { run += perDay(d); out.push(run); } return out.join(';'); };
+    var now = new Date(2026, 9, 10, 12), rows = [
+      {month: '2026-08', total_spent: 1000, cumulative_by_day: cumulative(function (d) { return d <= 10 ? 50 : 500 / 21; })},
+      {month: '2026-09', total_spent: 1000, cumulative_by_day: cumulative(function (d) { return d <= 10 ? 50 : 500 / 21; })}
+    ];
+    var historic = monthProjection_(600, rows, now);
+    assert_(historic.metodo === 'HISTORICO' && historic.tipico_pct === 50 && historic.valor === 1200 && historic.atual_pct === 60, JSON.stringify(historic));
+    var linear = monthProjection_(310, [], now);
+    assert_(linear.metodo === 'LINEAR' && linear.valor === 961, JSON.stringify(linear));
+  });
+  test('I4. compra fora do padrão: contexto com ticket mediano e categoria acima da mediana', function () {
+    [30, 20, 10].forEach(function (d) { buyDaysAgo_(d, 'Bahamas', [{description: 'Picanha', produto_id: carne.produto_id, quantity: 1, unit_price: 100, total_price: 100}]); });
+    rebuildStats();
+    var result = buyDaysAgo_(0, 'Bahamas', [{description: 'Picanha', produto_id: carne.produto_id, quantity: 3, unit_price: 100, total_price: 300}]);
+    var ctx = result.contexto;
+    assert_(ctx && ctx.suficiente && ctx.fora_do_padrao && ctx.variacao_pct >= 100 && ctx.categorias.length === 1 && ctx.categorias[0].categoria_id === 'CAT002', JSON.stringify(ctx));
   });
 }

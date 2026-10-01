@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 3.4.0 | 10 | 2026-10-01 | Automática no 1º acesso (ou `migrateToLatestVersion()`) | Sim | Price Intelligence, orçamento por categoria, projeção do mês, compra fora do padrão |
 | 3.3.0 | 9 | 2026-10-01 | Automática no 1º acesso (ou `migrateToLatestVersion()`) | Sim | Analytics materializado (`*_STATS`) |
 | 3.2.10 | 8 | 2026-10-01 | Não | Sim | Governança: docs×versão×testes, feature flags, DEV/PROD, desfecho das chamadas |
 | 3.2.9 | 8 | 2026-10-01 | Não | Sim | Mínimo = ideal: estoque no mínimo é OK (não vai para a lista nem alerta) |
@@ -23,6 +24,31 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [3.4.0] — 2026-10-01 · schema 10
+
+### Adicionado
+- **Price Intelligence** (`Insights.gs`, `Scripts_Insights.html`): card nos detalhes do produto com:
+  - último preço pago e preço normalizado (R$/kg, R$/L ou R$/un);
+  - medianas de 3, 6 e 12 meses e mínimo dos últimos 3 meses;
+  - faixa histórica (P25/P75 em 6 meses, com pelo menos 4 preços);
+  - variação vs. compra anterior e vs. mediana;
+  - número de observações.
+- **Preço por mercado** (a partir de `MARKET_STATS`): mediana de 6 meses, último preço e amostra. O app só aponta o mercado de menor mediana quando há amostra suficiente; o item 4 do plano foi antecipado.
+- **Orçamento por categoria**: coluna `CATEGORIAS.orcamento_mensal` (uma linha por categoria, por isso não virou tabela própria), seção nas Configurações (`saveCategoryBudgets`) e barras na Home, destacadas a partir de 80% e de 100%.
+- **Projeção do mês** pelo ritmo histórico (mediana da fatia já gasta até o mesmo dia nos últimos meses, mínimo de 2). Sem histórico, usa extrapolação linear com rótulo. Mostra "no dia N você normalmente já gastou X% do mês".
+- **Compra fora do padrão**: o resumo de `finalizePurchase` e da importação traz o ticket comparado à mediana de 12 meses e as categorias pelo menos 50% acima da mediana por compra (exige 3 compras anteriores). Falhas nesse contexto nunca derrubam a compra.
+- **Boot**: passa a incluir `projection`, `category_budgets` e `product_intel` (índice compacto, cacheado junto com as estatísticas).
+
+### Implantação
+- **Criar:** `Insights.gs` e `Scripts_Insights.html`.
+- **Atualizar:** `Config.gs`, `Stats.gs`, `Analytics.gs`, `Purchases.gs`, `Imports.gs`, `code.gs`, `Tests.gs`, `Index.html`, `App.html`, `Styles.html`, `Scripts_Init`, `Scripts_Render`, `Scripts_Actions`, `Scripts_Review`.
+- **Migração:** a coluna nova é criada no primeiro acesso.
+- **Implantação:** criar nova versão.
+
+### Limitações
+- O gasto por categoria da Home é atualizado na próxima abertura do app após uma compra, quando as estatísticas são reconstruídas.
+- A faixa compara o **último preço pago** com o histórico. Ela não diz se o preço de hoje na gôndola está bom.
 
 ## [3.3.0] — 2026-10-01 · schema 9
 

@@ -15,7 +15,7 @@ async function test(name, fn) {
   catch (error) {
     let context = '';
     try { context = await currentPage.evaluate(() => ' | diálogos=' + [...document.querySelectorAll('dialog[open]')].map(d => d.id).join(',') + ' toasts=' + [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' / ') + ' erros=' + [...document.querySelectorAll('.form-error:not(.hidden)')].map(e => e.id + ':' + e.textContent).join(' / ')); } catch (e) {}
-    results.push(['FALHOU', name, error.message.split('\n')[0] + context, Date.now() - started]);
+    results.push(['FALHOU', name, (process.env.E2E_STACK ? error.stack : error.message.split('\n')[0]) + context, Date.now() - started]);
   }
   try { await currentPage.evaluate(() => document.querySelectorAll('dialog[open]').forEach(d => d.close())); } catch (e) {}
 }
@@ -346,14 +346,15 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     await page.evaluate(pid => { State.data.list = State.data.list.filter(i => i.produto_id !== pid); renderMarket(); }, ovos);
     backend.resetRepositoryMemo_(); backend.readTable_('LISTA_COMPRAS').filter(i => i.produto_id === ovos && i.status === 'PENDENTE').forEach(i => backend.updateRecord_('LISTA_COMPRAS', 'lista_id', i.lista_id, {status: 'REMOVIDO'}));
     const ovosBefore = stockOf('Ovos');
-    await page.click('[data-action=market-add-product]'); await page.type('#marketAddSearch', 'ovo');
+    await page.click('[data-action=market-add-product]'); await page.waitForFunction(() => document.activeElement && document.activeElement.id === 'marketAddSearch', null, {timeout: 3000}); await page.type('#marketAddSearch', 'ovo');
     await page.waitForSelector('#marketAddResults [data-action=market-add-pick]', {timeout: 3000});
     await page.click(`#marketAddResults [data-id="${ovos}"]`);
     await page.fill('#marketAddForm [name=quantidade]', '2'); await page.fill('#marketAddForm [name=preco_unitario]', '15.5');
     await page.click('#marketAddButton'); await page.waitForFunction(() => !document.querySelector('#marketAddDialog').open, null, {timeout: 5000});
     const added = await page.evaluate(pid => { const item = State.data.list.find(i => i.produto_id === pid); const draft = item && State.market.items[item.lista_id]; return item && draft && {selected: draft.selected, q: draft.quantity, p: draft.price}; }, ovos);
     assert(added && added.selected && added.q === 2 && added.p === 15.5, 'item não entrou marcado no carrinho: ' + JSON.stringify(added));
-    await page.click('[data-action=market-add-product]'); await page.type('#marketAddSearch', 'Guardanapo'); await page.fill('#marketAddForm [name=preco_unitario]', '3.99');
+    await page.click('[data-action=market-add-product]'); await page.waitForFunction(() => document.activeElement && document.activeElement.id === 'marketAddSearch', null, {timeout: 3000});
+    await page.fill('#marketAddSearch', 'Guardanapo'); await page.fill('#marketAddForm [name=preco_unitario]', '3.99');
     await page.click('#marketAddDialog .dialog-actions [data-action=market-add-new-product]');
     await page.waitForSelector('#productDialog[open]'); const carried = await page.inputValue('#productNameInput'); assert(carried === 'Guardanapo', 'nome não levado ao cadastro: ' + JSON.stringify(carried));
     await page.selectOption('#productForm [name=categoria_id]', 'CAT012'); await page.click('#productForm [type=submit]');
@@ -489,6 +490,23 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     const outcomes = await page.evaluate(() => Perf.outcomes());
     assert(outcomes.some(o => o.method === 'saveSettings' && o.success >= 1), 'desfecho não registrado: ' + JSON.stringify(outcomes.slice(0, 3)));
     await page.evaluate(() => server('saveSettings', {FF_DRIVE_OCR: true}).then(r => { State.data.config = {...State.data.config, ...r.config}; }));
+  });
+  await test('T42. Price Intelligence nos detalhes, orçamento por categoria na Home e contexto da compra', async () => {
+    const name = await page.evaluate(() => State.data.products[0].produto), id = productId(name), day = d => new Date(Date.now() - d * 86400000).toISOString().slice(0, 10);
+    [[100, 10], [70, 11], [40, 12], [10, 13], [1, 9]].forEach(([d, price]) => backend.confirmImportedPurchase({tipo: 'MANUAL', data: day(d), estabelecimento: 'Bahamas', items: [{description: name, produto_id: id, quantity: 1, unit_price: price, total_price: price}]}));
+    await page.evaluate(i => showProductDetails(i), id); await page.waitForSelector('#detailsDialog[open] .price-intel', {timeout: 8000});
+    const card = await page.$eval('#detailsContent .price-intel', el => el.innerText);
+    assert(/Mediana 6 meses/.test(card) && /Faixa histórica: (BAIXO|NORMAL|ALTO)/.test(card) && /\d+ preço\(s\) em 6 meses/.test(card) && /vs compra anterior/.test(card), card);
+    assert(/Amostra ainda pequena|menor mediana/.test(await page.textContent('#detailsContent')), 'preço por mercado sem amostra');
+    await page.click('#detailsDialog [data-close-dialog=detailsDialog]');
+    const category = await page.evaluate(i => productById(i).categoria_id, id);
+    await page.click('[data-action=open-settings]'); await page.waitForSelector('#settingsDialog[open]');
+    await page.fill(`#categoryBudgetFields [name="${category}"]`, '50');
+    await page.click('#saveCategoryBudgetsButton'); await page.waitForFunction(() => (State.data.category_budgets || []).length >= 1, null, {timeout: 6000});
+    await page.click('#settingsDialog [data-close-dialog=settingsDialog]'); await page.click('[data-nav=home]');
+    const budgets = await page.textContent('#categoryBudgets');
+    assert(/Orçamento por categoria/.test(budgets) && /R\$\s?50,00/.test(budgets), budgets);
+    assert(/Projeção do mês/.test(await page.textContent('#heroSummary')), 'projeção ausente');
   });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);

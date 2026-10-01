@@ -10,6 +10,7 @@
   <main class="content" id="mainContent">
     <section class="view active" data-view="home">
       <div id="heroSummary"></div>
+      <div id="categoryBudgets"></div>
       <div id="alerts"></div>
       <div class="section-heading"><div><span class="section-kicker">Visão geral</span><h2>Resumo da casa</h2></div></div>
       <div id="summaryCards" class="kpi-grid"></div>
@@ -109,6 +110,7 @@
 <dialog id="settingsDialog" class="sheet-dialog">
   <div class="dialog-head"><div><span class="section-kicker">Administração</span><h2>Configurações</h2></div><button type="button" class="icon-button" data-close-dialog="settingsDialog"><span class="material-symbols-rounded">close</span></button></div>
   <form id="settingsForm"><div id="settingsError" class="form-error hidden"></div><label class="field"><span>Orçamento mensal</span><input name="ORCAMENTO_MENSAL" type="number" min="0" step="0.01"></label><label class="field"><span>Mercado padrão</span><select name="MERCADO_PADRAO"><option value="">Nenhum</option></select></label><label class="field"><span>Próxima compra</span><input name="PROXIMA_COMPRA" type="date"></label><label class="switch-row"><span><b>Lista automática</b><small>Ativar regras de estoque</small></span><input name="LISTA_AUTOMATICA" type="checkbox" role="switch"></label><label class="switch-row"><span><b>Mostrar preços</b><small>Exibir valores no estoque</small></span><input name="MOSTRAR_PRECOS" type="checkbox" role="switch"></label><label class="switch-row"><span><b>Previsões</b><small>Exige ao menos três compras</small></span><input name="PREVISAO_ATIVA" type="checkbox" role="switch"></label><details class="feature-flags"><summary><b>Recursos</b> <small class="muted">ligar/desligar sem nova implantação</small></summary><div id="featureFlags"></div></details><button id="saveSettingsButton" class="button full-width" type="submit">Salvar configurações</button></form>
+  <div class="settings-section"><div class="section-heading"><div><span class="section-kicker">Opcional</span><h3>Orçamento por categoria</h3></div></div><form id="categoryBudgetForm"><div id="categoryBudgetError" class="form-error hidden"></div><p class="meta">Deixe vazio para não limitar. A Home mostra o uso do mês e destaca a partir de 80%.</p><div id="categoryBudgetFields" class="budget-fields"></div><button id="saveCategoryBudgetsButton" class="button secondary full-width" type="submit">Salvar orçamentos</button></form></div>
   <div class="settings-section"><div class="section-heading"><h3>Mercados</h3><button class="text-button" data-action="new-market">Adicionar</button></div><div id="settingsMarkets"></div></div>
   <div class="settings-section"><div class="section-heading"><h3>Categorias</h3><button class="text-button" data-action="new-category">Adicionar</button></div><div id="settingsCategories"></div></div>
   <div class="settings-section"><div class="section-heading"><div><span class="section-kicker">Opcional</span><h3>Fontes gratuitas de fallback</h3></div></div>

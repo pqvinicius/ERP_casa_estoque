@@ -127,7 +127,7 @@ function buildMonthlyStats_(sessions, stamp) {
   sessions.filter(function (session) { return upper_(session.status) === SESSION_STATUS.FINISHED; }).forEach(function (session) {
     var date = safeDate_(session.data_fim || session.data_inicio); if (!date) return;
     var key = monthKey_(date), entry = months[key] || (months[key] = {tickets: [], items: 0, byDay: []});
-    var value = number_(session.valor_total, 0), day = Number(Utilities.formatDate(date, APP.TIME_ZONE, 'd'));
+    var value = number_(session.valor_total, 0), day = date.getDate();
     entry.tickets.push(value); entry.items += integer_(session.total_itens, 0);
     entry.byDay[day] = (entry.byDay[day] || 0) + value;
   });
@@ -200,6 +200,7 @@ function computeBootAnalytics_(sessions) {
     gasto_mes: roundMoney_(spentOf(month)), gasto_mes_anterior: roundMoney_(spentOf(previousMonth)), ticket_medio: totalCount ? roundMoney_(totalSpent / totalCount) : 0,
     monthly: monthly.slice(-12).map(function (row) { return {month: row.month, value: number_(row.total_spent, 0)}; }),
     by_category: Object.keys(byCategory).map(function (name) { return {label: name, value: byCategory[name]}; }).sort(function (a, b) { return b.value - a.value; }).slice(0, 8),
-    by_market: spendingByMarket_(finished), monthly_rows: monthly
+    by_market: spendingByMarket_(finished), monthly_rows: monthly,
+    product_intel: productIntelIndex_(), category_spent: categorySpentThisMonth_()
   };
 }

@@ -7,7 +7,8 @@ function renderAll(){
 
 function renderHome(){
   const s=State.data.summary,pct=Math.min(100,Math.max(0,number(s.orcamento_percentual)));
-  $('#heroSummary').innerHTML=`<div class="hero"><small>Gasto neste mês</small><div class="hero-value">${money(s.gasto_mes)}</div><div class="budget-track"><i style="width:${pct}%"></i></div><div class="hero-row"><span>${number(s.orcamento_percentual).toFixed(0)}% do orçamento</span><span>${money(s.orcamento_mensal)}</span></div></div>`;
+  $('#heroSummary').innerHTML=`<div class="hero"><small>Gasto neste mês</small><div class="hero-value">${money(s.gasto_mes)}</div><div class="budget-track"><i style="width:${pct}%"></i></div><div class="hero-row"><span>${number(s.orcamento_percentual).toFixed(0)}% do orçamento</span><span>${money(s.orcamento_mensal)}</span></div>${projectionHtml()}</div>`;
+  renderCategoryBudgets();
   $('#alerts').innerHTML=State.data.alerts.length?`<div class="alerts">${State.data.alerts.map(text=>`<div class="alert"><span class="material-symbols-rounded">lightbulb</span>${esc(text)}</div>`).join('')}</div>`:'';
   const cards=[['inventory_2',s.produtos_ativos,'Produtos'],['category',s.categorias_ativas,'Categorias'],['production_quantity_limits',s.estoques_baixos,'Estoque baixo'],['checklist',s.itens_lista,'Na lista']];
   $('#summaryCards').innerHTML=cards.map(([icon,value,label])=>`<div class="kpi"><span class="kpi-icon"><span class="material-symbols-rounded">${icon}</span></span><b>${value||0}</b><small>${label}</small></div>`).join('');
@@ -101,6 +102,7 @@ function renderSettings(){
   $('#settingsMarkets').innerHTML=State.data.markets.length?State.data.markets.map(m=>`<div class="manage-row"><span>${esc(m.mercado)}</span><button class="text-button" data-action="edit-market" data-id="${esc(m.mercado_id)}">Editar</button></div>`).join(''):'<p class="meta">Nenhum mercado cadastrado.</p>';
   $('#settingsDiagnostics').innerHTML=typeof renderDiagnosticsSummary==='function'?renderDiagnosticsSummary():'';
   if(typeof renderIntegrations==='function')renderIntegrations();
+  renderCategoryBudgetSettings();
   $('#featureFlags').innerHTML=(State.data.features||[]).map(flag=>`<label class="switch-row"><span><b>${esc(flag.label)}</b><small>${esc(flag.description)}</small></span><input name="${esc(flag.key)}" data-feature-flag type="checkbox" role="switch" ${feature(flag.key)?'checked':''}></label>`).join('');
   $('#settingsCategories').innerHTML=State.data.categories.map((c,index)=>`<div class="manage-row"><span>${esc(c.categoria)}</span><span><button class="text-button" data-action="move-category" data-id="${esc(c.categoria_id)}" data-direction="-1" ${index===0?'disabled':''}>↑</button><button class="text-button" data-action="move-category" data-id="${esc(c.categoria_id)}" data-direction="1" ${index===State.data.categories.length-1?'disabled':''}>↓</button><button class="text-button" data-action="edit-category" data-id="${esc(c.categoria_id)}">Editar</button></span></div>`).join('');
   fillProductOptions();

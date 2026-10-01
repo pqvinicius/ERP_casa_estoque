@@ -155,7 +155,7 @@ function updateQuickUnitPrice(){
  * genérico (ex.: #confirmDialog): isso impede o diálogo de fechar e a confirmação nunca resolve
  * (causa raiz do "Cancelar compra trava").
  */
-const APP_FORMS=['productForm','listForm','quickPurchaseForm','settingsForm','marketForm','promptForm','sessionForm','marketAddForm','integrationsForm'];
+const APP_FORMS=['productForm','listForm','quickPurchaseForm','settingsForm','marketForm','promptForm','sessionForm','marketAddForm','integrationsForm','categoryBudgetForm'];
 document.addEventListener('submit',async event=>{
   if(!APP_FORMS.includes(event.target.id))return;
   event.preventDefault();
@@ -169,6 +169,7 @@ document.addEventListener('submit',async event=>{
     if(event.target.id==='sessionForm')await submitSession(event.target);
     if(event.target.id==='marketAddForm')await submitMarketAdd(event.target);
     if(event.target.id==='integrationsForm')await submitIntegrations(event.target);
+    if(event.target.id==='categoryBudgetForm')await submitCategoryBudgets(event.target);
   }catch(error){console.error(error);}
 });
 
@@ -427,7 +428,7 @@ async function finishPurchase(button){
 
 function showPurchaseSummary(result){
   $('#detailsTitle').textContent='Compra registrada';
-  $('#detailsContent').innerHTML=`<div class="hero"><small>${esc(result.mercado)}</small><div class="hero-value">${money(result.valor_total)}</div><div class="hero-row"><span>${result.total_itens} itens</span>${result.orcamento?`<span>${result.saldo>=0?'Saldo':'Excedente'}: ${money(Math.abs(result.saldo))}</span>`:''}</div></div>${result.maiores_itens?.length?`<div class="section-heading"><h3>Maiores valores</h3></div>${result.maiores_itens.map(i=>`<div class="manage-row"><span>${esc(i.produto)}</span><b>${money(i.valor)}</b></div>`).join('')}`:''}${result.variacoes?.length?`<div class="section-heading"><h3>Variações de preço</h3></div>${result.variacoes.map(i=>`<div class="manage-row"><span>${esc(i.produto)}</span><b>${number(i.variacao)>0?'+':''}${number(i.variacao).toFixed(1)}%</b></div>`).join('')}`:''}`;
+  $('#detailsContent').innerHTML=`<div class="hero"><small>${esc(result.mercado)}</small><div class="hero-value">${money(result.valor_total)}</div><div class="hero-row"><span>${result.total_itens} itens</span>${result.orcamento?`<span>${result.saldo>=0?'Saldo':'Excedente'}: ${money(Math.abs(result.saldo))}</span>`:''}</div></div>${result.maiores_itens?.length?`<div class="section-heading"><h3>Maiores valores</h3></div>${result.maiores_itens.map(i=>`<div class="manage-row"><span>${esc(i.produto)}</span><b>${money(i.valor)}</b></div>`).join('')}`:''}${result.variacoes?.length?`<div class="section-heading"><h3>Variações de preço</h3></div>${result.variacoes.map(i=>`<div class="manage-row"><span>${esc(i.produto)}</span><b>${number(i.variacao)>0?'+':''}${number(i.variacao).toFixed(1)}%</b></div>`).join('')}`:''}${purchaseContextHtml(result.contexto)}`;
   openDialog('detailsDialog');
 }
 
@@ -441,11 +442,12 @@ async function showProductDetails(id){
     const variation=s.variacao===''?'':`<div class="alert"><span class="material-symbols-rounded">${number(s.variacao)>0?'trending_up':'trending_down'}</span>${number(s.variacao)>0?'↑':'↓'} ${Math.abs(number(s.variacao)).toFixed(1)}% vs compra anterior${unit?' (por '+esc(unit)+')':''}</div>`;
     const recent=data.history.slice().reverse().slice(0,8).map(i=>`<div class="manage-row"><span>${esc(i.mercado_nome||'Sem mercado')}<br><small class="muted">${formatDate(i.data_compra)} · ${number(i.quantidade)} × ${money(i.preco_unitario)}${i.conteudo_embalagem?` · emb. ${esc(formatPackage(i.conteudo_embalagem,i.unidade_comparacao))}`:''}</small></span><b>${unit&&i.preco_por_unidade?`${esc(formatUnitPrice(i.preco_por_unidade,unit))}${i.preco_unidade_estimado?'*':''}`:money(i.preco_unitario)}</b></div>`).join('');
     $('#detailsTitle').textContent=data.product.produto;
-    $('#detailsContent').innerHTML=`${unit?`<p class="meta">Comparação por <b>${esc(unit)}</b>${cmp.conteudo_padrao?` · embalagem padrão ${esc(formatPackage(cmp.conteudo_padrao,unit))}`:''}${cmp.estimados?` · * ${cmp.estimados} compra(s) antiga(s) estimada(s) pela embalagem padrão`:''}</p>`:'<p class="meta">Defina a embalagem padrão no cadastro para comparar por kg, L ou unidade.</p>'}
+    const intelCard=priceIntelHtml(data.intel,data.product.produto);
+    $('#detailsContent').innerHTML=`${intelCard}${unit?`<p class="meta">Comparação por <b>${esc(unit)}</b>${cmp.conteudo_padrao?` · embalagem padrão ${esc(formatPackage(cmp.conteudo_padrao,unit))}`:''}${cmp.estimados?` · * ${cmp.estimados} compra(s) antiga(s) estimada(s) pela embalagem padrão`:''}</p>`:'<p class="meta">Defina a embalagem padrão no cadastro para comparar por kg, L ou unidade.</p>'}
       <div class="kpi-grid"><div class="kpi"><small>Último</small><b>${fmt(s.ultimo)}</b></div><div class="kpi"><small>Mediana</small><b>${fmt(s.mediana)}</b></div><div class="kpi"><small>P25</small><b>${fmt(s.p25)}</b></div><div class="kpi"><small>P75</small><b>${fmt(s.p75)}</b></div><div class="kpi"><small>Mínimo</small><b>${fmt(s.minimo)}</b></div><div class="kpi"><small>Máximo</small><b>${fmt(s.maximo)}</b></div></div>
       <div class="alert" style="margin-top:10px"><span class="material-symbols-rounded">sell</span>${esc(s.classificacao)} · ${s.observacoes} observações</div>${variation}
       ${chartCard(unit?`Evolução do preço por ${unit}`:'Evolução do preço',data.history.filter(i=>unit?number(i.preco_por_unidade)>0:number(i.preco_unitario)>0).map(i=>({label:formatDate(i.data_compra),value:unit?i.preco_por_unidade:i.preco_unitario})))}
-      ${data.markets.length?`<div class="section-heading"><h3>Por mercado${suffix}</h3></div>${data.markets.map(m=>`<div class="manage-row"><span>${esc(m.market)} <small class="muted">(${m.samples} obs. · melhor ${fmt(m.best)})</small></span><b>${fmt(m.last)}</b></div>`).join('')}<p class="meta">Último preço observado em cada mercado; não é uma comparação de cesta.</p>`:''}
+      ${data.market_prices?.length&&feature('PRICE_INTEL')?marketPricesHtml(data.market_prices,unit):data.markets.length?`<div class="section-heading"><h3>Por mercado${suffix}</h3></div>${data.markets.map(m=>`<div class="manage-row"><span>${esc(m.market)} <small class="muted">(${m.samples} obs. · melhor ${fmt(m.best)})</small></span><b>${fmt(m.last)}</b></div>`).join('')}<p class="meta">Último preço observado em cada mercado; não é uma comparação de cesta.</p>`:''}
       ${recent?`<div class="section-heading"><h3>Últimas compras</h3></div>${recent}`:''}
       ${data.forecast.eligible?`<div class="chart-card"><h3>Indicadores aproximados de consumo</h3><p class="meta">${esc(data.forecast.warning)} Intervalo mediano: ${data.forecast.median_interval} dias · Cobertura aproximada: ${data.forecast.approximate_coverage_days} dias · Sugestão atual: ${data.forecast.suggested}</p></div>`:''}`;
     closeDialog('productDialog');openDialog('detailsDialog');

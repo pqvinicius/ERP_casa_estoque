@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 3.3.0` · `SCHEMA_VERSION 9`.
+- **Versão:** `APP_VERSION 3.4.0` · `SCHEMA_VERSION 10`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -40,6 +40,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 | `ImportReconcile.gs` | Associar cupom/QR a uma compra **já registrada**: nota já importada (chave de 44 dígitos), compras recentes com itens, ações por item (não somar / somar a diferença / somar tudo) |
 | `Nfce.gs` | Interpretação do QR da NFC-e, consulta pública gratuita (sem contorno de CAPTCHA) e leitura do texto colado da página |
 | `Stats.gs` | Analytics materializado: reconstrução das abas `*_STATS`, janelas móveis de preço, consumo aparente, leitura barata no boot |
+| `Insights.gs` | Price Intelligence, preço por mercado com amostra, orçamento por categoria, projeção do mês pelo ritmo histórico, contexto da compra (fora do padrão) |
 | `Analytics.gs` | Payload de boot (`buildAppData_`), agregados de gasto em cache, detalhes, P50/P95 |
 | `Reset.gs` | Redefinir predefinições e redefinir tudo (preservando categorias reais) |
 | `Backup.gs` | Backup manual e trigger semanal opcional |
@@ -55,6 +56,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 | `Styles.html` | Design system responsivo (mobile com navegação inferior; desktop com barra lateral) |
 | `Scripts_Core.html` | Estado, `server()` **com timeout obrigatório**, `Store` (aplicação de deltas e resumo local) |
 | `Scripts_Render.html` | Renderização das telas |
+| `Scripts_Insights.html` | Projeção e orçamentos na Home, card de preço do produto, preço por mercado, contexto da compra, orçamento por categoria nas configurações |
 | `Scripts_Perf.html` | Baseline de performance (P50/P95 persistidos no aparelho, gate v3.2) |
 | `Scripts_Stock.html` | UI otimista + **coalescing** do estoque (`StockSync`), rollback e reconciliação |
 | `Scripts_Actions.html` | Eventos e fluxos (produtos, lista, mercado, compras, configurações) |
@@ -84,7 +86,7 @@ Nenhuma mutation chama `getAppData()` nem recarrega o app.
 | Aba | Chave | Campos principais |
 |---|---|---|
 | `PRODUTOS` | `produto_id` | nome, categoria, estoque atual/mínimo/ideal, flags, preços, recorrência, marca, `unidade_comparacao` (kg/L/un), `conteudo_padrao`, `ultimo_preco_unidade`, auditoria (`barcode`/`barcode_type` são legados) |
-| `CATEGORIAS` | `categoria_id` | nome, ícone, ordem, ativo |
+| `CATEGORIAS` | `categoria_id` | nome, ícone, ordem, ativo, `orcamento_mensal` (opcional) |
 | `LISTA_COMPRAS` | `lista_id` | produto, quantidade, origem (`MANUAL`, `ESTOQUE_BAIXO`, `RECORRENCIA`, `PREVISAO`), status, prioridade |
 | `COMPRAS` | `compra_id` | uma linha por item comprado, vinculada à sessão; `conteudo_embalagem`, `unidade_comparacao`, `preco_por_unidade` |
 | `SESSOES_COMPRA` | `sessao_compra_id` | mercado, orçamento, total, status (`ABERTA`, `FINALIZADA`, `CANCELADA`) |
@@ -160,6 +162,14 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 - **Redefinir predefinições** restaura apenas as chaves de preferência (`PREFERENCE_KEYS`) a partir de `getDefaultConfig_()`.
 - **Redefinir tudo** exige digitar `REDEFINIR` (validado também no backend) e preserva: schemas, cabeçalhos, **categorias reais**, `APP_VERSION`, `SCHEMA_VERSION`. Apaga dados de todas as demais abas com `clearContent()` em faixa (sem `deleteRow` em loop), reescreve `CONFIG` com defaults, invalida caches, limpa o estado local e valida contagens (categorias > 0, demais = 0, zero órfãos). Qualquer divergência restaura os snapshots. `APP_LOGS` (se existir) é preservada como auditoria.
 
+### Inteligência de preço e orçamento (v3.4)
+
+- **Detalhes do produto**: último preço pago, preço normalizado (R$/kg, R$/L, R$/un), medianas de 3, 6 e 12 meses, mínimo recente, faixa histórica (`BAIXO` ≤ P25, `ALTO` ≥ P75, `NORMAL` entre; `INSUFICIENTE` com menos de 4 preços em 6 meses), variação vs. compra anterior e vs. mediana. A janela é móvel para a inflação não fazer todo preço novo parecer alto.
+- **Preço por mercado**: mediana de 6 meses e último preço, sempre com o número de observações; o app só aponta o mercado de menor mediana quando ≥ 2 mercados têm ≥ 3 preços em 6 meses.
+- **Orçamento por categoria** (*Configurações › Orçamento por categoria*): limite mensal opcional por categoria; a Home mostra uso do mês e destaca a partir de 80% e 100%.
+- **Projeção do mês**: com ≥ 2 meses anteriores, usa o ritmo histórico (no dia N você costuma ter gasto X% do mês) — projeção = gasto atual ÷ fatia típica; sem histórico, extrapolação linear rotulada.
+- **Compra fora do padrão**: no resumo da compra, ticket vs. mediana de 12 meses e categorias ≥ 50% acima da mediana por compra (com ≥ 3 compras anteriores). Só informa.
+
 ### Preço por kg, litro ou unidade
 
 - No cadastro: **Embalagem padrão** + **Comparar preço por** (kg, g, L, ml ou unidade). O app sugere a partir do nome ("Arroz 5kg", "Papel 12 rolos").
@@ -196,12 +206,12 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 
 | Comando | O que valida |
 |---|---|
-| `runRegressionTests()` (editor do Apps Script) | 68 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente e estatísticas materializadas. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
+| `runRegressionTests()` (editor do Apps Script) | 72 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente, estatísticas materializadas, inteligência de preço, orçamento por categoria e projeção. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
 | `runPerformanceBenchmark()` (editor do Apps Script) | P50/P95/máx **somente dos endpoints** (estoque, mercado, configurações, cancelamento, healthCheck, boot) em planilha temporária com volume realista |
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido e **governança da documentação** (versão e contagem real de testes em README, CHANGELOG, ROADMAP e checklist) |
 | `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
 | `node dev/run-frontend-tests.js` | 26 casos de lógica pura: parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
-| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 41 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
+| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 42 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
 | `node dev/benchmark.js <versão_anterior>` | custo por operação (chamadas ao Sheets e células) — não mede tempo real |
 
 Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.

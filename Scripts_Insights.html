@@ -1,0 +1,74 @@
+<script>
+/**
+ * Inteligência exibida (dados vêm prontos do backend: Stats.gs + Insights.gs).
+ * Home: projeção do mês e orçamentos por categoria. Produto: Price Intelligence e preço por mercado com amostra.
+ * Compra: contexto (ticket e categorias vs. mediana). Configurações: orçamento por categoria.
+ */
+const BAND_LABEL={BAIXO:'Faixa histórica: BAIXO',NORMAL:'Faixa histórica: NORMAL',ALTO:'Faixa histórica: ALTO',INSUFICIENTE:'Histórico insuficiente (menos de 4 preços em 6 meses)'};
+
+function intelByProduct(id){return (State.data.product_intel||[]).find(item=>String(item.produto_id)===String(id))||null;}
+
+/** Linha da projeção no hero (ritmo histórico quando há ≥ 2 meses; senão linear, rotulada). */
+function projectionHtml(){
+  const p=State.data.projection;if(!p||!feature('CATEGORY_BUDGET'))return '';
+  const budget=number(State.data.summary.orcamento_mensal),over=budget&&p.valor>budget;
+  const pacing=p.metodo==='HISTORICO'?`<br><small>No dia ${p.dia} você normalmente já gastou ${p.tipico_pct}% do mês${p.atual_pct!==''?` · este mês: ${p.atual_pct}% de um mês típico (${money(p.mes_tipico)})`:''}.</small>`:'<br><small>Projeção simples (ritmo linear): ainda há menos de 2 meses de histórico.</small>';
+  return `<div class="projection ${over?'over':''}"><span>Projeção do mês</span><b>~${money(p.valor)}</b>${pacing}</div>`;
+}
+
+function renderCategoryBudgets(){
+  const box=$('#categoryBudgets');if(!box)return;
+  const budgets=State.data.category_budgets||[];
+  if(!feature('CATEGORY_BUDGET')||!budgets.length){box.innerHTML='';return;}
+  box.innerHTML=`<div class="chart-card"><div class="row"><h3>Orçamento por categoria</h3><button class="text-button" data-action="open-category-budgets">Editar</button></div>${budgets.map(b=>`<div class="budget-row ${b.percentual>=100?'over':b.percentual>=80?'warn':''}"><div class="row"><span>${esc(b.categoria)}</span><small>${money(b.gasto)} / ${money(b.orcamento)} · <b>${Math.round(b.percentual)}%</b></small></div><div class="budget-track small"><i style="width:${Math.min(100,b.percentual)}%"></i></div></div>`).join('')}<p class="meta">Gasto do mês por categoria, atualizado após cada compra registrada.</p></div>`;
+}
+
+/** Card de preço do produto (exemplo: "Último R$ 19,90 · R$ 39,80/kg · mediana 6m R$ 43,20/kg · BAIXO · ↓7,9%"). */
+function priceIntelHtml(intel,productName){
+  if(!intel||!feature('PRICE_INTEL'))return '';
+  const unit=intel.por_unidade?intel.unidade:'',fmt=value=>value===''||value==null?'—':unit?formatUnitPrice(value,unit):money(value);
+  const change=intel.variacao_pct===''?'':`<span class="${number(intel.variacao_pct)>0?'up':'down'}">${number(intel.variacao_pct)>0?'↑':'↓'} ${Math.abs(number(intel.variacao_pct)).toFixed(1).replace('.',',')}% vs compra anterior</span>`;
+  const vsMedian=intel.vs_mediana_pct===''?'':`${number(intel.vs_mediana_pct)>0?'+':''}${number(intel.vs_mediana_pct).toFixed(1).replace('.',',')}% vs mediana de 6 meses`;
+  return `<div class="price-intel band-${esc(intel.faixa)}"><small>${esc(productName||'')}</small>
+    <div class="row"><span>Último preço pago</span><b>${money(intel.ultimo_pago)}</b></div>
+    ${unit?`<div class="row"><span>Preço normalizado</span><b>${fmt(intel.referencia)}</b></div>`:''}
+    <div class="row"><span>Mediana 6 meses</span><b>${fmt(intel.mediana_6m)}</b></div>
+    <div class="row muted"><span>Mediana 3 m · 12 m</span><span>${fmt(intel.mediana_3m)} · ${fmt(intel.mediana_12m)}</span></div>
+    <div class="row muted"><span>Mínimo recente (3 m)</span><span>${fmt(intel.minimo_3m)}</span></div>
+    <p class="band">${esc(BAND_LABEL[intel.faixa]||intel.faixa)}${vsMedian?` · ${esc(vsMedian)}`:''}</p>
+    <p class="meta">${change}${change?' · ':''}${intel.observacoes_6m} preço(s) em 6 meses · ${intel.compras} compra(s) no total. Janela móvel: preços antigos não distorcem a faixa.</p></div>`;
+}
+
+/** Preço por mercado: mediana 6 meses + último, sempre com a amostra; nunca afirma "mais barato" com amostra pequena. */
+function marketPricesHtml(markets,unit){
+  if(!markets?.length||!feature('PRICE_INTEL'))return '';
+  const fmt=value=>value===''||value==null?'—':unit?formatUnitPrice(value,unit):money(value),reliable=markets.filter(m=>m.confiavel);
+  const note=reliable.length>=2?`Com amostra suficiente (≥ 3 preços em 6 meses), a menor mediana está em <b>${esc(reliable[0].mercado)}</b>.`:'Amostra ainda pequena para dizer qual mercado é mais barato (é preciso ≥ 3 preços em 6 meses em pelo menos 2 mercados).';
+  return `<div class="section-heading"><h3>Preço por mercado${unit?` <small class="muted">/${esc(unit)}</small>`:''}</h3></div>${markets.map(m=>`<div class="manage-row"><span>${esc(m.mercado)}<br><small class="muted">mediana 6m ${fmt(m.mediana_6m)} · ${m.observacoes_6m} obs. em 6 m (${m.observacoes} no total)${m.confiavel?'':' · amostra pequena'}</small></span><b>${fmt(m.ultimo)}</b></div>`).join('')}<p class="meta">${note} Valor à direita: último preço.</p>`;
+}
+
+/** Contexto da compra recém-registrada: só informa, sem alarmismo. */
+function purchaseContextHtml(context){
+  if(!context)return '';
+  if(!context.suficiente)return `<p class="meta">Contexto do gasto aparece após ${3-number(context.compras_base)} compra(s) a mais.</p>`;
+  const change=number(context.variacao_pct),text=Math.abs(change)<10?'dentro do habitual':`${Math.abs(change).toFixed(0)}% ${change>0?'maior':'menor'} que o habitual`;
+  return `<div class="chart-card"><h3>Contexto</h3><div class="manage-row"><span>Seu ticket mediano (12 meses)</span><b>${money(context.ticket_mediano)}</b></div><p class="meta">Esta compra foi ${text}.</p>${context.categorias.map(c=>`<div class="manage-row"><span>${esc(c.categoria)}<br><small class="muted">mediana por compra ${money(c.mediana)}</small></span><b>${money(c.gasto)} <small class="muted">(+${number(c.variacao_pct).toFixed(0)}%)</small></b></div>`).join('')}</div>`;
+}
+
+function renderCategoryBudgetSettings(){
+  const box=$('#categoryBudgetFields');if(!box)return;
+  const current=Object.fromEntries((State.data.category_budgets||[]).map(b=>[b.categoria_id,b.orcamento]));
+  box.innerHTML=State.data.categories.map(c=>`<label class="field inline"><span>${esc(c.categoria)}</span><input name="${esc(c.categoria_id)}" type="number" min="0" step="0.01" inputmode="decimal" placeholder="sem limite" value="${current[c.categoria_id]||number(c.orcamento_mensal)||''}"></label>`).join('');
+}
+
+async function submitCategoryBudgets(form){
+  const payload={};$$('input',form).forEach(input=>{payload[input.name]=input.value;});
+  const result=await runMutation($('#saveCategoryBudgetsButton'),'saveCategoryBudgets',[payload],{errorBox:'categoryBudgetError'});
+  if(!result)return;State.data.categories=result.categories;State.data.category_budgets=result.category_budgets;renderCategoryBudgets();renderCategoryBudgetSettings();toast('Orçamentos por categoria salvos');
+}
+
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-action]'),action=button?.dataset.action;
+  if(action==='open-category-budgets'){renderSettings();openDialog('settingsDialog');setTimeout(()=>$('#categoryBudgetForm')?.scrollIntoView({block:'start'}),60);}
+});
+</script>

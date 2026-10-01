@@ -61,6 +61,7 @@ function removeFromList(listId) { return mutation_('removeFromList', function ()
 function saveCategory(payload) { return mutation_('saveCategory', function () { return upsertCategory_(payload); }); }
 function reorderCategories(categoryIds) { return mutation_('reorderCategories', function () { return {categories: reorderCategories_(categoryIds)}; }); }
 function setCategoryArchived(categoryId, archived) { return mutation_('setCategoryArchived', function () { return setCategoryArchived_(categoryId, archived); }); }
+function saveCategoryBudgets(payload) { return mutation_('saveCategoryBudgets', function () { return saveCategoryBudgets_(payload); }); }
 function saveMarket(payload) { return mutation_('saveMarket', function () { return upsertMarket_(payload); }); }
 function setMarketArchived(marketId, archived) { return mutation_('setMarketArchived', function () { return setMarketArchived_(marketId, archived); }); }
 
@@ -161,7 +162,7 @@ function publicEndpointMap_() {
     saveProduct: typeof saveProduct === 'function', setProductArchived: typeof setProductArchived === 'function',
     saveListItem: typeof saveListItem === 'function', removeFromList: typeof removeFromList === 'function',
     saveCategory: typeof saveCategory === 'function', reorderCategories: typeof reorderCategories === 'function', setCategoryArchived: typeof setCategoryArchived === 'function',
-    saveMarket: typeof saveMarket === 'function', setMarketArchived: typeof setMarketArchived === 'function', saveSettings: typeof saveSettings === 'function',
+    saveMarket: typeof saveMarket === 'function', saveCategoryBudgets: typeof saveCategoryBudgets === 'function', setMarketArchived: typeof setMarketArchived === 'function', saveSettings: typeof saveSettings === 'function',
     resetPreferencesToDefaults: typeof resetPreferencesToDefaults === 'function', resetAllDataPreserveCategories: typeof resetAllDataPreserveCategories === 'function',
     startPurchaseSession: typeof startPurchaseSession === 'function', cancelPurchaseSession: typeof cancelPurchaseSession === 'function',
     finalizePurchase: typeof finalizePurchase === 'function', recordQuickPurchase: typeof recordQuickPurchase === 'function',

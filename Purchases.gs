@@ -98,6 +98,7 @@ function finalizePurchase_(payload) {
     sessao_compra_id: sessionId, mercado: session.mercado_nome, valor_total: prepared.total, orcamento: number_(session.orcamento), saldo: roundMoney_(number_(session.orcamento) - prepared.total), total_itens: prepared.purchases.length,
     maiores_itens: byTotal.slice(0, 3).map(function (item) { return {produto: productName(item.produto_id), valor: item.valor_total}; }),
     variacoes: prepared.purchases.filter(function (item) { return item.variacao_preco_pct !== ''; }).map(function (item) { return {produto: productName(item.produto_id), variacao: item.variacao_preco_pct}; }),
+    contexto: safeContext_(function () { return purchaseContext_(sessionId, prepared.total, prepared.purchases, productIndexById_(products)); }),
     delta: {products: prepared.touched.map(function (entry) { return decorateProduct_(entry.product, categories); }), purchased_list_ids: listItems.map(function (item) { return String(item.lista_id); }), list: listDeltas, session: publicObject_(session)}
   };
 }

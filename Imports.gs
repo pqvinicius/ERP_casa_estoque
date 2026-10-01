@@ -167,7 +167,7 @@ function confirmImportedPurchase_(payload) {
     return {
       importacao_id: importRecord ? String(importRecord.importacao_id) : String(newImport.importacao_id), sessao_compra_id: sessionId, compra_existente: !!existing,
       valor_total: roundMoney_(session.valor_total), valor_adicionado: roundMoney_(spendingAdded), total_itens: prepared.purchases.length, itens_ja_registrados: reconciled.skipped,
-      mercado: marketName, aliases_salvos: learned, barcodes_aprendidos: learnedCodes.barcodes.length, barcodes_conflito: learnedCodes.conflicts,
+      mercado: marketName, contexto: prepared.purchases.length ? safeContext_(function () { return purchaseContext_(sessionId, roundMoney_(session.valor_total), purchases.filter(function (p) { return String(p.sessao_compra_id) === sessionId; }).concat(prepared.purchases), productIndexById_(products)); }) : null, aliases_salvos: learned, barcodes_aprendidos: learnedCodes.barcodes.length, barcodes_conflito: learnedCodes.conflicts,
       delta: {barcodes: learnedCodes.barcodes, products: prepared.touched.map(function (entry) { return decorateProduct_(entry.product, categories); }), list: listDeltas, session: publicSession, spending_added: roundMoney_(spendingAdded), aliases: aliases.filter(function (alias) { return alias.produto_id; }).map(function (alias) { return {alias_id: String(alias.alias_id), produto_id: String(alias.produto_id), texto_normalizado: text_(alias.texto_normalizado), vezes_utilizado: integer_(alias.vezes_utilizado, 0)}; })}
     };
   }, 30000, perf);

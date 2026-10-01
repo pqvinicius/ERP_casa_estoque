@@ -78,7 +78,7 @@ const ImportPipeline={
       Perf.record('confirmImportedPurchase',performance.now()-started,result.perf);
       applyImportDelta(result);State.importDraft=null;closeDialog('ocrReviewDialog');
       toast(`${result.total_itens} ${result.total_itens===1?'item somado':'itens somados'} ao estoque${result.itens_ja_registrados?` · ${result.itens_ja_registrados} já registrado(s), não somado(s)`:''}${result.aliases_salvos?` · ${result.aliases_salvos} associação(ões) lembrada(s)`:''}${result.barcodes_aprendidos?` · ${result.barcodes_aprendidos} código(s) de barras aprendido(s)`:''}`);
-      showPurchaseSummary({mercado:result.compra_existente?`${result.mercado} (compra já registrada)`:result.mercado,valor_total:result.valor_total,total_itens:result.total_itens,saldo:0,maiores_itens:[],variacoes:[]});
+      showPurchaseSummary({contexto:result.contexto,mercado:result.compra_existente?`${result.mercado} (compra já registrada)`:result.mercado,valor_total:result.valor_total,total_itens:result.total_itens,saldo:0,maiores_itens:[],variacoes:[]});
     }catch(err){showFormError('ocrReviewError',err.message);toast(err.message,'error');}
     finally{setButtonLoading(button,false);}
   }
