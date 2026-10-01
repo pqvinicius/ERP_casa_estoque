@@ -32,6 +32,7 @@ function getAppData() {
   syncSmartListDaily_(); perf.mark('dailySync');
   resetRepositoryMemo_();
   var data = buildAppData_(); perf.mark('build');
+  data.integrations = integrationStatus_();
   data.perf = perf.done();
   return data;
 }
@@ -114,6 +115,7 @@ function saveProductBarcode(productId, barcode, barcodeType) {
     return ensureProductBarcode_(String(product.produto_id), barcode, barcodeType);
   });
 }
+function lookupBarcodeInfo(barcode) { return lookupBarcodeInfo_(barcode); }
 function setBarcodeActive(barcodeId, active) { return mutation_('setBarcodeActive', function () { return setBarcodeActive_(barcodeId, active); }); }
 
 /* ------------------------------ Importação ------------------------------ */
@@ -127,6 +129,14 @@ function confirmImportedPurchase(payload) { return confirmImportedPurchase_(payl
 function confirmImport(payload) { return confirmImportedPurchase_(payload); }
 function parseNfceQr(raw) { return parseNfceQr_(raw); }
 function fetchNfcePublic(url) { return fetchNfcePublic_(url); }
+function parseNfceText(content) { return parsePastedNfce_(content); }
+
+/* ------------------------------ Fallbacks gratuitos (opcionais) ------------------------------ */
+
+function ocrImageWithDrive(payload) { return ocrImageWithDrive_(payload); }
+function extractReceiptWithAi(payload) { return extractReceiptWithAi_(payload); }
+function getIntegrationStatus() { return integrationStatus_(); }
+function saveIntegrationSettings(payload) { return saveIntegrationSettings_(payload); }
 
 /* ------------------------------ Diagnóstico ------------------------------ */
 
@@ -150,10 +160,11 @@ function publicEndpointMap_() {
     startPurchaseSession: typeof startPurchaseSession === 'function', cancelPurchaseSession: typeof cancelPurchaseSession === 'function',
     finalizePurchase: typeof finalizePurchase === 'function', recordQuickPurchase: typeof recordQuickPurchase === 'function',
     getProductDetails: typeof getProductDetails === 'function', getPurchaseDetails: typeof getPurchaseDetails === 'function', getArchivedRecords: typeof getArchivedRecords === 'function',
-    findProductByBarcode: typeof findProductByBarcode === 'function', saveProductBarcode: typeof saveProductBarcode === 'function', setBarcodeActive: typeof setBarcodeActive === 'function',
+    findProductByBarcode: typeof findProductByBarcode === 'function', lookupBarcodeInfo: typeof lookupBarcodeInfo === 'function', saveProductBarcode: typeof saveProductBarcode === 'function', setBarcodeActive: typeof setBarcodeActive === 'function',
     recordBarcodeScan: typeof recordBarcodeScan === 'function', completeBarcodeImport: typeof completeBarcodeImport === 'function',
     getImportReferenceData: typeof getImportReferenceData === 'function', saveImportDraft: typeof saveImportDraft === 'function', cancelImport: typeof cancelImport === 'function',
-    confirmImportedPurchase: typeof confirmImportedPurchase === 'function', parseNfceQr: typeof parseNfceQr === 'function', fetchNfcePublic: typeof fetchNfcePublic === 'function',
+    confirmImportedPurchase: typeof confirmImportedPurchase === 'function', parseNfceQr: typeof parseNfceQr === 'function', fetchNfcePublic: typeof fetchNfcePublic === 'function', parseNfceText: typeof parseNfceText === 'function',
+    ocrImageWithDrive: typeof ocrImageWithDrive === 'function', extractReceiptWithAi: typeof extractReceiptWithAi === 'function', getIntegrationStatus: typeof getIntegrationStatus === 'function', saveIntegrationSettings: typeof saveIntegrationSettings === 'function',
     getDiagnostics: typeof getDiagnostics === 'function', createBackup: typeof createBackup === 'function', createWeeklyBackupTrigger: typeof createWeeklyBackupTrigger === 'function',
     migrateToLatestVersion: typeof migrateToLatestVersion === 'function', healthCheck: typeof healthCheck === 'function'
   };

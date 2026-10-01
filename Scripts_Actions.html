@@ -40,7 +40,7 @@ document.addEventListener('click',async event=>{
     if(action==='toggle-stock-filters')$('#stockFilters').classList.toggle('hidden');
     if(action==='open-product')openProduct();
     if(action==='edit-product')openProduct(productById(id));
-    if(action==='suggest-product'){const existing=productById(id);if(existing){openProduct(existing);toast('Produto já cadastrado: abrindo para editar (evita duplicação).');}}
+    if(action==='suggest-product'){const existing=productById(id),code=$('#productForm [name=barcode]').value,type=$('#productForm [name=barcode_type]').value;if(existing){openProduct(existing);if(code){$('#productForm [name=barcode]').value=code;$('#productForm [name=barcode_type]').value=type;}toast(code?'Produto já cadastrado: salve para vincular o código a ele.':'Produto já cadastrado: abrindo para editar (evita duplicação).');}}
     if(action==='stock')StockSync.click(id,number(button.dataset.delta),event.timeStamp);
     if(action==='zero-stock'){const ok=await confirmAction('Zerar estoque?','A alteração será registrada no histórico de movimentações.','Zerar');if(ok)StockSync.zero(id);}
     if(action==='archive-product')await archiveProduct(button);
@@ -155,7 +155,7 @@ function updateQuickUnitPrice(){
  * genérico (ex.: #confirmDialog): isso impede o diálogo de fechar e a confirmação nunca resolve
  * (causa raiz do "Cancelar compra trava").
  */
-const APP_FORMS=['productForm','listForm','quickPurchaseForm','settingsForm','marketForm','promptForm','sessionForm','marketAddForm'];
+const APP_FORMS=['productForm','listForm','quickPurchaseForm','settingsForm','marketForm','promptForm','sessionForm','marketAddForm','integrationsForm'];
 document.addEventListener('submit',async event=>{
   if(!APP_FORMS.includes(event.target.id))return;
   event.preventDefault();
@@ -168,6 +168,7 @@ document.addEventListener('submit',async event=>{
     if(event.target.id==='promptForm')await submitManaged(event.target);
     if(event.target.id==='sessionForm')await submitSession(event.target);
     if(event.target.id==='marketAddForm')await submitMarketAdd(event.target);
+    if(event.target.id==='integrationsForm')await submitIntegrations(event.target);
   }catch(error){console.error(error);}
 });
 

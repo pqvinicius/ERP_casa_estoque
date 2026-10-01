@@ -1,0 +1,38 @@
+<script>
+/**
+ * Configurações das fontes gratuitas de fallback (Cosmos, UPCitemdb, Gemini).
+ * Segredos só trafegam na ida (salvar); o servidor devolve apenas status: configurado, uso do dia e limite.
+ */
+function renderIntegrations(){
+  const form=$('#integrationsForm');if(!form)return;
+  const status=State.data.integrations||{},cosmos=status.cosmos||{},upc=status.upcitemdb||{},gemini=status.gemini||{};
+  form.elements.cosmos_token.value='';form.elements.gemini_key.value='';
+  form.elements.cosmos_token.placeholder=cosmos.configured?'Token salvo (deixe vazio para manter)':'Cole o token gratuito (cosmos.bluesoft.com.br)';
+  form.elements.gemini_key.placeholder=gemini.configured?'Chave salva (deixe vazio para manter)':'Cole a chave gratuita (aistudio.google.com)';
+  form.elements.upcitemdb_enabled.checked=upc.enabled!==false;form.elements.gemini_enabled.checked=Boolean(gemini.enabled);
+  form.elements.gemini_model.value=gemini.model||'';
+  $('#integrationCosmosStatus').textContent=cosmos.configured?`Ativo · ${number(cosmos.used)}/${number(cosmos.limit)} consultas hoje`:'Não configurado: códigos brasileiros sem dados nas bases abertas ficam sem sugestão.';
+  $('#integrationUpcStatus').textContent=`Última tentativa para códigos desconhecidos (sem cadastro) · ${number(upc.used)}/${number(upc.limit)} hoje`;
+  $('#integrationGeminiStatus').textContent=gemini.enabled?`Ativo · ${number(gemini.used)}/${number(gemini.limit)} leituras hoje · botão "Ler com IA" na foto do cupom`:gemini.configured?'Chave salva, leitura por IA desligada.':'Desligado.';
+  $('#clearCosmosButton').classList.toggle('hidden',!cosmos.configured);$('#clearGeminiButton').classList.toggle('hidden',!gemini.configured);
+}
+
+async function submitIntegrations(form){
+  const values=Object.fromEntries(new FormData(form).entries());
+  const payload={cosmos_token:String(values.cosmos_token||'').trim(),gemini_key:String(values.gemini_key||'').trim(),gemini_model:String(values.gemini_model||'').trim(),upcitemdb_enabled:form.elements.upcitemdb_enabled.checked,gemini_enabled:form.elements.gemini_enabled.checked};
+  const status=await runMutation($('#saveIntegrationsButton'),'saveIntegrationSettings',[payload],{errorBox:'integrationsError'});
+  if(!status)return;State.data.integrations=status;renderIntegrations();toast('Fontes de fallback salvas');
+}
+
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-action]'),action=button?.dataset.action;
+  if(action==='integration-clear')await clearIntegration(button).catch(error=>console.warn(error));
+});
+
+async function clearIntegration(button){
+  const key=button.dataset.key,label=key==='cosmos'?'o token do Cosmos':'a chave do Gemini';
+  if(!await confirmAction('Remover credencial?',`Remover ${label} deste app?`,'Remover'))return;
+  const status=await runMutation(button,'saveIntegrationSettings',[key==='cosmos'?{clear_cosmos:true}:{clear_gemini:true}],{errorBox:'integrationsError'});
+  if(status){State.data.integrations=status;renderIntegrations();toast('Credencial removida');}
+}
+</script>

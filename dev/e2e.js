@@ -28,7 +28,12 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
   fs.mkdirSync(shots, {recursive: true});
   const {server, context: backend} = createApp({nfcePages: {
     'https://www.sefaz.rs.gov.br/NFCE/ok': {html: NFCE_OK},
-    'https://www.fazenda.sp.gov.br/captcha': {html: '<html><div class="g-recaptcha"></div></html>'}
+    'https://www.fazenda.sp.gov.br/captcha': {html: '<html><div class="g-recaptcha"></div></html>'},
+    'https://world.openfoodfacts.org/api/v2/product/7898215151708': {html: JSON.stringify({status: 1, product: {product_name_pt: 'LEITE INTEGRAL PIRACANJUBA', brands: 'Piracanjuba', quantity: '1 L', categories_tags: ['en:dairies']}})},
+    'https://api.cosmos.bluesoft.com.br/gtins/7896098900208': {html: JSON.stringify({description: 'DETERGENTE LIQUIDO YPE NEUTRO 500ML', brand: {name: 'YPE'}, ncm: {code: '34022000'}})},
+    'https://www.googleapis.com/upload/drive/v3/files': {html: JSON.stringify({id: 'DOCE2E'})},
+    'https://www.googleapis.com/drive/v3/files/DOCE2E/export': {html: 'MERCADO EXEMPLO LTDA\nARROZ TIO JOAO 5KG 1 X 24,90 24,90\nTOTAL R$ 24,90'},
+    'https://www.googleapis.com/drive/v3/files/DOCE2E': {code: 204, html: ''}
   }});
   await new Promise(resolve => server.listen(0, resolve));
   const base = `http://localhost:${server.address().port}`, crossBase = `http://127.0.0.1:${server.address().port}`;
@@ -349,8 +354,8 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     const added = await page.evaluate(pid => { const item = State.data.list.find(i => i.produto_id === pid); const draft = item && State.market.items[item.lista_id]; return item && draft && {selected: draft.selected, q: draft.quantity, p: draft.price}; }, ovos);
     assert(added && added.selected && added.q === 2 && added.p === 15.5, 'item não entrou marcado no carrinho: ' + JSON.stringify(added));
     await page.click('[data-action=market-add-product]'); await page.type('#marketAddSearch', 'Guardanapo'); await page.fill('#marketAddForm [name=preco_unitario]', '3.99');
-    await page.waitForSelector('#marketAddResults [data-action=market-add-new-product]', {timeout: 3000}); await page.click('#marketAddResults [data-action=market-add-new-product]');
-    await page.waitForSelector('#productDialog[open]'); assert(await page.inputValue('#productNameInput') === 'Guardanapo', 'nome não levado ao cadastro');
+    await page.click('#marketAddDialog .dialog-actions [data-action=market-add-new-product]');
+    await page.waitForSelector('#productDialog[open]'); const carried = await page.inputValue('#productNameInput'); assert(carried === 'Guardanapo', 'nome não levado ao cadastro: ' + JSON.stringify(carried));
     await page.selectOption('#productForm [name=categoria_id]', 'CAT012'); await page.click('#productForm [type=submit]');
     await page.waitForFunction(() => State.data.list.some(i => i.produto === 'Guardanapo' && State.market.items[i.lista_id]?.selected), null, {timeout: 6000});
     const selectedIds = await page.evaluate(() => State.data.list.filter(i => State.market.items[i.lista_id]?.selected).map(i => i.lista_id));
@@ -379,6 +384,64 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert(market.cards === market.expected && new RegExp('/ ' + (await page.evaluate(() => State.data.list.length)) + ' itens').test(market.total), 'filtro do mercado: ' + JSON.stringify(market));
     await page.click('[data-action=cancel-session]'); await page.click('#confirmButton');
     await page.waitForFunction(() => !State.data.open_session, null, {timeout: 5000});
+  });
+  await test('T33. código desconhecido: busca dados abertos e pré-preenche o cadastro', async () => {
+    await page.evaluate(() => { Scanner.mode = 'product'; handleScanResult({value: '7898215151708', format: 'EAN_13'}); });
+    await page.waitForSelector('#barcodeLookupResult .lookup-card', {timeout: 8000});
+    assert(/Open Food Facts/.test(await page.textContent('#barcodeLookupStatus')), 'fonte não exibida');
+    await page.click('#barcodeResultDialog [data-action=scan-register]'); await page.waitForSelector('#productDialog[open]');
+    const form = await page.evaluate(() => { const f = document.querySelector('#productForm').elements; return {nome: f.produto.value, marca: f.marca.value, cat: f.categoria_id.options[f.categoria_id.selectedIndex].text, qtd: f.embalagem_qtd.value, un: f.embalagem_unidade.value, code: f.barcode.value}; });
+    assert(form.nome === 'Leite Integral Piracanjuba' && form.marca === 'Piracanjuba' && form.cat === 'Laticínios' && form.qtd === '1' && form.un === 'L' && form.code === '7898215151708', JSON.stringify(form));
+    await page.click('#productDialog [data-close-dialog=productDialog]');
+  });
+  await test('T34. NFC-e sem resposta do servidor: abrir no navegador + colar texto → revisão → GTIN aprendido', async () => {
+    const url = 'https://portalsped.fazenda.mg.gov.br/portalnfce/sistema/qrcode.xhtml?p=31260923960651000129650010025860731988250691|2|1|1|ABC';
+    await page.evaluate(u => handleNfceQr(u), url);
+    await page.waitForSelector('[data-action=nfce-open-paste]', {timeout: 8000});
+    assert(await page.getAttribute('#nfceActions a[data-nfce-portal]', 'href') === url, 'link do portal ausente');
+    await page.click('[data-action=nfce-open-paste]'); await page.waitForSelector('#nfcePasteDialog[open]');
+    assert(await page.isVisible('#nfcePastePortalLink'), 'passo "abrir portal" oculto');
+    await page.click('[data-action=nfce-paste-parse]');
+    assert(/Cole o conteúdo/.test(await page.textContent('#nfcePasteError')), 'validação de campo vazio');
+    await page.fill('#nfcePasteText', 'SUPERMERCADO BOM PRECO LTDA\nCNPJ: 23.960.651/0001-29\nFEIJAO CARIOCA 1KG (Código: 7896006744115)\nQtde total de ítens: 2.0000 UN: UN Valor total R$: R$ 15,80\nValor a pagar R$: 15,80');
+    await page.click('[data-action=nfce-paste-parse]'); await page.waitForSelector('#ocrReviewDialog[open]', {timeout: 8000});
+    assert(/texto colado/.test(await page.textContent('#ocrReviewSource')) && /Código 7896006744115/.test(await page.textContent('#ocrReviewItems')), 'revisão sem origem/código');
+    const target = await page.evaluate(() => { const p = State.data.products[0]; const select = document.querySelector('[data-review-item="0"] [data-review-field=produto_id]'); select.value = p.produto_id; select.dispatchEvent(new Event('change', {bubbles: true})); return p.produto_id; });
+    await page.click('#confirmImportButton');
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /código\(s\) de barras aprendido/.test(t.textContent)), null, {timeout: 8000});
+    backend.resetRepositoryMemo_();
+    const saved = backend.readTable_('PRODUTO_BARCODES').find(b => b.barcode === '7896006744115');
+    assert(saved && saved.produto_id === target && await page.evaluate(() => State.data.barcodes.some(b => b.barcode === '7896006744115')), 'GTIN não aprendido');
+    await noAppDataSinceBoot(page);
+  });
+  await test('T35. fontes de fallback: token salvo sem vazar; IA exige chave; gravação atômica', async () => {
+    await page.click('[data-action=open-settings]'); await page.waitForSelector('#settingsDialog[open]');
+    await page.fill('#integrationsForm [name=cosmos_token]', 'tokenE2E12345');
+    await page.check('#integrationsForm [name=gemini_enabled]', {force: true});
+    await page.click('#saveIntegrationsButton');
+    await page.waitForFunction(() => /chave do Gemini/.test(document.querySelector('#integrationsError').textContent), null, {timeout: 6000});
+    assert(!backend.integrationStatus_().cosmos.configured, 'gravação parcial com erro de validação');
+    await page.uncheck('#integrationsForm [name=gemini_enabled]', {force: true});
+    await page.click('#saveIntegrationsButton');
+    await page.waitForFunction(() => /Ativo · 0\/23/.test(document.querySelector('#integrationCosmosStatus').textContent), null, {timeout: 6000});
+    const leaked = await page.evaluate(() => JSON.stringify(State.data.integrations).includes('tokenE2E12345') || document.querySelector('#integrationsForm [name=cosmos_token]').value !== '');
+    assert(!leaked && await page.isVisible('#clearCosmosButton'), 'token exposto no frontend');
+    await page.click('#settingsDialog [data-close-dialog=settingsDialog]');
+  });
+  await test('T36. código só existente no Cosmos: cascata sugere nome, marca e categoria por NCM', async () => {
+    await page.evaluate(() => { Scanner.mode = 'product'; handleScanResult({value: '7896098900208', format: 'EAN_13'}); });
+    await page.waitForSelector('#barcodeLookupResult .lookup-card', {timeout: 10000});
+    assert(/Cosmos/.test(await page.textContent('#barcodeLookupStatus')) && /Limpeza/.test(await page.textContent('#barcodeLookupResult')), await page.textContent('#barcodeResultContent'));
+    await page.click('#barcodeResultDialog [data-action=cancel-barcode-import]');
+  });
+  await test('T37. OCR do Google Drive como fallback da foto (temporário excluído) → revisão', async () => {
+    await page.evaluate(async () => { const c = document.createElement('canvas'); c.width = 400; c.height = 300; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 400, 300); x.fillStyle = '#000'; x.font = '20px monospace'; x.fillText('ARROZ 5KG 24,90', 20, 60); const blob = await new Promise(r => c.toBlob(r, 'image/png')); await prepareReceiptImage(new File([blob], 'cupom.png', {type: 'image/png'})); });
+    await page.waitForSelector('#ocrPrepareDialog[open]');
+    assert(!(await page.isVisible('#ocrRunAiButton')), 'botão de IA visível com IA desligada');
+    await page.click('[data-action=ocr-run-drive]'); await page.waitForSelector('#ocrReviewDialog[open]', {timeout: 10000});
+    assert(/Google Drive/.test(await page.textContent('#ocrReviewSource')) && await page.evaluate(() => State.importDraft.items.some(i => /ARROZ/.test(i.description))), 'OCR do Drive não chegou à revisão');
+    assert(!(await page.isVisible('#reviewDriveOcrButton')), 'botão repetido');
+    await page.click('#ocrReviewDialog [data-action=cancel-import]');
   });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);

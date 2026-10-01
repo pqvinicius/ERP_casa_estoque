@@ -123,7 +123,8 @@ function createGas(options = {}) {
     removeAll(keys) { stats.cache++; keys.forEach(key => delete cacheStore[key]); }
   };
   const propertyStore = {};
-  const properties = {getProperty(key) { stats.properties++; return key in propertyStore ? propertyStore[key] : null; }, setProperty(key, value) { stats.properties++; propertyStore[key] = String(value); return properties; }};
+  const properties = {getProperty(key) { stats.properties++; return key in propertyStore ? propertyStore[key] : null; }, setProperty(key, value) { stats.properties++; propertyStore[key] = String(value); return properties; },
+    getProperties() { stats.properties++; return Object.assign({}, propertyStore); }, deleteProperty(key) { stats.properties++; delete propertyStore[key]; return properties; }};
   let locked = false;
   const lock = {tryLock() { stats.lock++; if (locked && !options.reentrantLock) return false; locked = true; return true; }, waitLock() { stats.lock++; locked = true; }, releaseLock() { locked = false; }, hasLock() { return locked; }};
 
@@ -142,12 +143,15 @@ function createGas(options = {}) {
     Utilities: {
       getUuid: () => crypto.randomUUID(),
       formatDate(date, tz, pattern) { const d = new Date(date); return pattern.replace("'T'", 'T').replace('yyyy', d.getFullYear()).replace('MM', pad(d.getMonth() + 1)).replace('dd', pad(d.getDate())).replace('HH', pad(d.getHours())).replace('mm', pad(d.getMinutes())).replace('ss', pad(d.getSeconds())); },
-      sleep() {}
+      sleep() {},
+      base64Decode: data => Array.from(Buffer.from(String(data), 'base64')),
+      base64Encode: bytes => Buffer.from(typeof bytes === 'string' ? bytes : bytes).toString('base64'),
+      newBlob(data, contentType, name) { const bytes = typeof data === 'string' ? Array.from(Buffer.from(data, 'utf8')) : Array.from(data || []); return {getBytes: () => bytes.slice(), getContentType: () => contentType || '', getName: () => name || '', getDataAsString: () => Buffer.from(bytes).toString('utf8')}; }
     },
     DriveApp: {getFileById: id => ({setTrashed() { delete spreadsheets[id]; }, makeCopy: name => ({getId: () => 'COPY', getName: () => name, getUrl: () => 'https://drive/copy'})}), getFolderById: () => ({})},
-    ScriptApp: {getProjectTriggers: () => [], newTrigger: () => ({timeBased: () => ({everyWeeks: () => ({atHour: () => ({create: () => ({getUniqueId: () => 'T1'})})})})}), deleteTrigger() {}},
+    ScriptApp: {getOAuthToken: () => 'TOKEN_MOCK', getProjectTriggers: () => [], newTrigger: () => ({timeBased: () => ({everyWeeks: () => ({atHour: () => ({create: () => ({getUniqueId: () => 'T1'})})})})}), deleteTrigger() {}},
     HtmlService: {createTemplateFromFile: () => ({evaluate: () => ({setTitle() { return this; }, addMetaTag() { return this; }, setXFrameOptionsMode() { return this; }})}), createHtmlOutputFromFile: () => ({getContent: () => ''}), XFrameOptionsMode: {ALLOWALL: 'ALLOWALL'}},
-    UrlFetchApp: {fetch: options.urlFetch || (() => { throw new Error('UrlFetchApp indisponível no mock'); })},
+    UrlFetchApp: {fetch: options.urlFetch || (() => { throw new Error('UrlFetchApp indisponível no mock'); }), fetchAll(requests) { return requests.map(request => globals.UrlFetchApp.fetch(request.url, request)); }},
     console: options.quiet ? {log() {}, warn() {}, error() {}} : console
   };
   const main = new Spreadsheet('MAIN');

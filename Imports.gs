@@ -79,7 +79,7 @@ function validateImportedPurchase_(payload) {
     var quantity = number_(item.quantity != null ? item.quantity : item.quantidade, 1), unit = number_(item.unit_price != null ? item.unit_price : item.preco_unitario, 0), total = number_(item.total_price != null ? item.total_price : item.valor_total, 0);
     assert_(quantity > 0 && quantity < 10000, 'Quantidade inválida em "' + text_(item.description) + '".');
     assert_(unit >= 0 && total >= 0, 'Preço inválido em "' + text_(item.description) + '".');
-    return {produto_id: text_(item.produto_id || item.product_id), quantidade: quantity, preco_unitario: unit, valor_total: total, description: text_(item.description || item.raw_text).slice(0, 300), conteudo_embalagem: number_(item.conteudo_embalagem, 0) || '', unidade_comparacao: text_(item.unidade_comparacao), remember_alias: item.remember_alias !== false, confidence: Math.max(0, Math.min(1, number_(item.confidence_match != null ? item.confidence_match : item.confidence, 1))), observacao: 'Importado'};
+    return {produto_id: text_(item.produto_id || item.product_id), quantidade: quantity, preco_unitario: unit, valor_total: total, description: text_(item.description || item.raw_text).slice(0, 300), conteudo_embalagem: number_(item.conteudo_embalagem, 0) || '', unidade_comparacao: text_(item.unidade_comparacao), barcode: normalizeBarcode_(item.barcode), remember_alias: item.remember_alias !== false, confidence: Math.max(0, Math.min(1, number_(item.confidence_match != null ? item.confidence_match : item.confidence, 1))), observacao: 'Importado'};
   });
   assert_(items.length, 'Nenhum item selecionado para importar.');
   items.forEach(function (item) { assert_(item.produto_id, 'Associe um produto a "' + item.description + '" ou marque como ignorado.'); });
@@ -105,7 +105,8 @@ function upsertAliasInMemory_(aliases, uow, productId, original, origin, confide
 
 /**
  * Confirmação após revisão obrigatória: estoque, compras, movimentações, aliases, sessão e importação
- * gravados em batch dentro de UM lock curto. Retorna somente deltas.
+ * gravados em batch dentro de UM lock curto. Códigos GTIN dos itens associados são aprendidos (PRODUTO_BARCODES).
+ * Retorna somente deltas.
  */
 function confirmImportedPurchase_(payload) {
   var perf = perf_('confirmImportedPurchase'), input = validateImportedPurchase_(payload); perf.mark('validate');
@@ -115,7 +116,7 @@ function confirmImportedPurchase_(payload) {
       assert_(importRecord, 'Importação não encontrada.');
       assert_(['REVISAO','PROCESSANDO'].indexOf(upper_(importRecord.status)) >= 0, 'Importação não está disponível para confirmação (status ' + importRecord.status + ').');
     }
-    var products = readTable_(TABLES.PRODUCTS, {skipIncomplete: true}), aliases = readTable_(TABLES.ALIASES, {skipIncomplete: true});
+    var products = readTable_(TABLES.PRODUCTS, {skipIncomplete: true}), aliases = readTable_(TABLES.ALIASES, {skipIncomplete: true}), barcodeRecords = readTable_(TABLES.BARCODES, {skipIncomplete: true});
     var marketName = input.establishment || 'Importação de cupom';
     if (input.marketId) { var market = cachedReferenceTable_(TABLES.MARKETS).filter(function (m) { return String(m.mercado_id) === input.marketId; })[0]; assert_(market && truthy_(market.ativo), 'Mercado associado não está ativo.'); marketName = market.mercado; }
     perf.mark('read');
@@ -124,6 +125,7 @@ function confirmImportedPurchase_(payload) {
     prepared.touched.forEach(function (entry) { uow.update(TABLES.PRODUCTS, entry.product); });
     uow.append(TABLES.PURCHASES, prepared.purchases); uow.append(TABLES.MOVEMENTS, prepared.movements);
     input.items.forEach(function (item) { if (item.remember_alias && item.description && upsertAliasInMemory_(aliases, uow, item.produto_id, item.description, input.type, item.confidence)) learned++; });
+    var learnedCodes = learnImportBarcodes_(input.items, barcodeRecords, uow);
     var total = roundMoney_(input.total > 0 ? input.total : prepared.total);
     var session = {sessao_compra_id: sessionId, data_inicio: input.date, data_fim: now_(), mercado_id: input.marketId, mercado_nome: marketName, orcamento: 0, valor_total: total, total_itens: prepared.purchases.length, status: SESSION_STATUS.FINISHED};
     uow.append(TABLES.SESSIONS, [session]);
@@ -141,8 +143,8 @@ function confirmImportedPurchase_(payload) {
     perf.mark('syncSmartList');
     var categories = categoryMap_();
     return {
-      importacao_id: importRecord ? String(importRecord.importacao_id) : String(newImport.importacao_id), sessao_compra_id: sessionId, valor_total: total, total_itens: prepared.purchases.length, mercado: marketName, aliases_salvos: learned,
-      delta: {products: prepared.touched.map(function (entry) { return decorateProduct_(entry.product, categories); }), list: listDeltas, session: publicObject_(session), aliases: aliases.filter(function (alias) { return alias.produto_id; }).map(function (alias) { return {alias_id: String(alias.alias_id), produto_id: String(alias.produto_id), texto_normalizado: text_(alias.texto_normalizado), vezes_utilizado: integer_(alias.vezes_utilizado, 0)}; })}
+      importacao_id: importRecord ? String(importRecord.importacao_id) : String(newImport.importacao_id), sessao_compra_id: sessionId, valor_total: total, total_itens: prepared.purchases.length, mercado: marketName, aliases_salvos: learned, barcodes_aprendidos: learnedCodes.barcodes.length, barcodes_conflito: learnedCodes.conflicts,
+      delta: {barcodes: learnedCodes.barcodes, products: prepared.touched.map(function (entry) { return decorateProduct_(entry.product, categories); }), list: listDeltas, session: publicObject_(session), aliases: aliases.filter(function (alias) { return alias.produto_id; }).map(function (alias) { return {alias_id: String(alias.alias_id), produto_id: String(alias.produto_id), texto_normalizado: text_(alias.texto_normalizado), vezes_utilizado: integer_(alias.vezes_utilizado, 0)}; })}
     };
   }, 30000, perf);
   invalidateAnalyticsCache_();

@@ -7,6 +7,8 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 3.2.7 | 7 | 2026-09-30 | Não (autorizar Drive API) | Sim | Fallbacks gratuitos: colar NFC-e, Cosmos/UPCitemdb, GTIN aprendido, OCR do Drive, IA opcional |
+| 3.2.6 | 7 | 2026-09-30 | Não | Sim | Dados do produto por código (bases abertas) · NFC-e MG e diagnóstico |
 | 3.2.5 | 7 | 2026-09-30 | Não | Sim | Modo mercado: adicionar fora da lista · filtro por categoria |
 | 3.2.4 | 7 | 2026-09-29 | Não | Sim | Lista › aba Sugestões (próximos do mínimo) |
 | 3.2.3 | 7 | 2026-09-29 | Não | Sim | Cadastro: obrigatórios marcados e autocomplete anti-duplicação |
@@ -17,6 +19,54 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [3.2.7] — 2026-09-30 · schema 7
+
+### Adicionado
+- **NFC-e: abrir no navegador e colar.** Quando o portal da SEFAZ não responde ao servidor do Google (caso de MG) ou exige CAPTCHA, o app oferece *Abrir nota no navegador e colar*: a página abre no navegador do usuário, com a conexão dele; o usuário copia o conteúdo e cola no diálogo *Colar texto da nota* (também no menu da câmera). `parseNfceText(content)` aceita o texto ou o HTML da página e usa os parsers existentes (SVRS/MG); se o servidor falhar, o parser local de cupom é usado. Nenhuma consulta automatizada adicional, nenhum contorno.
+- **Cascata gratuita para dados do produto por código** (`ProductLookup.gs`): Open Food Facts (família) → **Cosmos (Bluesoft)**, com token gratuito, categoria sugerida pelo NCM e parada em 23 consultas/dia → **UPCitemdb** trial, sem cadastro, parada em 90/dia e desligável. A UI mostra a fonte, as fontes tentadas e o motivo quando uma cota se esgota. Falhas transitórias não entram no cache.
+- **Aprendizado de GTIN**: `confirmImportedPurchase` grava em `PRODUTO_BARCODES` o código de barras de cada item confirmado (a NFC-e traz o código do item). Não sobrescreve código ativo de outro produto (conta como conflito) e reativa um vínculo inativo em vez de duplicar. A resposta traz `barcodes_aprendidos` e `delta.barcodes`; o índice local é atualizado sem `getAppData`.
+- **OCR do Google Drive** (`DriveOcr.gs`) como fallback do Tesseract: botões na preparação da foto e na revisão. O arquivo temporário é excluído permanentemente no mesmo pedido, inclusive em caso de erro. Usa o serviço avançado Drive API quando ativo; sem ele, a API REST do Drive com o token do script.
+- **Leitura de cupom por IA (Gemini, plano gratuito sem billing)** (`AiExtract.gs`): opcional e **desligada por padrão**. Exige chave e ativação em *Configurações › Fontes gratuitas*. A resposta usa esquema JSON e é saneada (tipos, faixas, GS1, CNPJ, data); os itens chegam com confiança 0,75 e a revisão é obrigatória. Limite próprio de 40 leituras/dia.
+- **Configurações › Fontes gratuitas de fallback** (`Integrations.gs`, `Scripts_Integrations.html`): token do Cosmos, UPCitemdb liga/desliga, chave, modelo e ativação do Gemini, uso do dia de cada fonte. Segredos ficam em Script Properties (nunca na planilha); o frontend recebe só o status. A gravação é atômica: tudo é validado antes de gravar.
+
+### Alterado
+- `lookupBarcodeInfo_` e as dicas de categoria saíram de `Barcodes.gs` para `ProductLookup.gs`. O cache passou a usar a chave `BCINFO2_`, porque o resultado agora inclui `tried` e `notes`.
+- `getAppData` passa a incluir `integrations`, com status público e sem segredos.
+- A revisão mostra a origem real (OCR local, OCR do Drive, IA, texto colado) e o código de barras de cada item.
+
+### Implantação
+- Criar `ProductLookup.gs`, `Integrations.gs`, `DriveOcr.gs`, `AiExtract.gs` e `Scripts_Integrations.html`.
+- Atualizar `Config.gs`, `code.gs`, `Barcodes.gs`, `Imports.gs`, `Nfce.gs`, `Tests.gs`, `Index.html`, `App.html`, `Camera.html`, `Styles.html`, `Scripts_Init`, `Scripts_Actions`, `Scripts_Render`, `Scripts_Scanner`, `Scripts_Ocr`, `Scripts_Review`, `Scripts_ImportCore` e `appsscript.json` (ativa o serviço avançado Drive API v3).
+- Sem migração de schema. Rodar `migrateToLatestVersion()` (ou qualquer função) no editor e **autorizar** os escopos. Nova versão da implantação.
+- Opcional: criar conta gratuita em cosmos.bluesoft.com.br e colar o token em *Configurações › Fontes gratuitas*.
+
+### Limitações e riscos
+- Cotas gratuitas (Cosmos 25/dia, UPCitemdb 100/dia, Gemini variável) são definidas pelos fornecedores e podem mudar. O app para antes do limite e degrada para a próxima fonte.
+- UPCitemdb tem cobertura fraca para produtos brasileiros; o Cosmos é a melhor base BR, mas exige cadastro.
+- Gemini no plano gratuito: o Google pode usar o conteúdo enviado para melhorar produtos; a leitura pode errar ou inventar itens (por isso a confiança é baixa e a revisão é obrigatória).
+- O OCR do Drive grava a foto por alguns segundos no Drive de quem implantou o app. Se a exclusão falhar, o arquivo vai para a lixeira e o erro fica no log de execuções.
+- Com a implantação "Qualquer pessoa", quem tiver o link consegue acionar esses endpoints (inclusive gastar as cotas). Recomendação mantida: restringir o acesso da implantação.
+- No Apps Script real, com a Drive API ativa, o teste F5 (OCR do Drive) é pulado, para não criar arquivos reais; ele roda no mock.
+
+## [3.2.6] — 2026-09-30 · schema 7
+
+### Adicionado
+- **Código de barras desconhecido puxa os dados do produto**: consulta em paralelo, gratuita e sem chave, às bases abertas Open Food Facts, Open Products Facts, Open Beauty Facts e Open Pet Food Facts (`lookupBarcodeInfo`, cache de 6 h). O diálogo mostra nome, marca, embalagem, categoria sugerida e foto; *Cadastrar produto* já vem preenchido (nome, marca, descrição/embalagem padrão, categoria). Se houver produto parecido já cadastrado, oferece *Vincular o código a ele*. Só o código de barras é enviado.
+- NFC-e: `parseNfceText_` lê itens pelo **texto** da página (independe do HTML do estado), cobrindo o layout de MG ("Qtde total de ítens: 1.0000 · Valor total R$") e o SVRS/SP ("Qtde.: · Vl. Unit.: · Vl. Total").
+- NFC-e: `diagnoseLastNfce()` para rodar no editor e ver exatamente o que o portal devolveu (HTTP, bytes, itens encontrados, amostra do texto sem a chave).
+
+### Corrigido
+- NFC-e "O portal público não respondeu" sem explicação: a tela agora mostra o motivo real (permissão ausente, certificado, HTTP, rede) e oferece *Tentar novamente*.
+- NFC-e: portais .gov.br com certificado ICP-Brasil não reconhecido pelo Google falhavam na primeira tentativa; agora há nova tentativa sem validação de certificado (página pública, nada é enviado, resultado sempre revisado) e, em falha de rede, tentativa pelo outro esquema (http/https). QRs `http://` de portais `*.gov.br` passam a ser aceitos.
+
+### Implantação
+- Atualizar `Config.gs`, `code.gs`, `Barcodes.gs`, `Nfce.gs`, `Tests.gs`, `Styles.html`, `Scripts_Scanner`, `Scripts_Actions`. Sem migração. Nova versão da implantação.
+- A permissão "Conectar-se a um serviço externo" (já exigida pela NFC-e) cobre a consulta às bases abertas.
+
+### Limitações
+- Não foi possível testar o portal real da SEFAZ-MG a partir do ambiente de desenvolvimento (rede bloqueada); o parser de MG foi escrito a partir do layout conhecido e validado com exemplo sintético. Se ainda falhar, rodar `diagnoseLastNfce()` e enviar o log.
+- Cobertura das bases abertas para produtos brasileiros é boa em alimentos de marca e menor em itens de limpeza/higiene locais; quando não houver dado, o cadastro segue manual.
 
 ## [3.2.5] — 2026-09-30 · schema 7
 

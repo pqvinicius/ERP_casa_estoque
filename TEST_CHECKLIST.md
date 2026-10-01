@@ -1,4 +1,4 @@
-# Checklist pós-deploy (v3.2.1)
+# Checklist pós-deploy (v3.2.7)
 
 Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) e no dispositivo indicado.
 
@@ -6,7 +6,7 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 
 1. `migrateToLatestVersion()` → `ok: true`, `avisos: []`.
 2. `healthCheck()` → `ok: true`, `contagens.orfaos = 0`.
-3. `runRegressionTests()` → `failed: 0` (44 casos, planilhas temporárias).
+3. `runRegressionTests()` → `failed: 0` (57 casos, planilhas temporárias; tokens e cotas reais são preservados).
 
 ## 2. Estoque e desempenho percebido (celular)
 
@@ -33,12 +33,15 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 - Escanear produto: se a câmera ao vivo não for permitida no iframe, a mensagem é "Câmera ao vivo não está disponível neste contexto" (nunca "negada").
 - **Tirar foto do código** (EAN-13, EAN-8, UPC) → produto conhecido abre ações rápidas.
 - Código desconhecido → *Cadastrar produto* com o código preenchido.
+- Código de produto brasileiro sem dados no Open Food Facts, com token do Cosmos salvo → aparece "Encontrado em Cosmos (Bluesoft)" e o contador em *Configurações › Fontes gratuitas* sobe 1.
 - Fechar o scanner/navegar: o indicador de câmera do sistema apaga.
 
 ## 6. OCR
 
 - Cupom claro, escuro e inclinado (use Girar); valores com vírgula.
 - Cancelar durante a leitura; *Refazer OCR* com "Imagem original".
+- *OCR do Google Drive* no mesmo cupom → revisão abre com origem "OCR do Google Drive"; no Drive não sobra arquivo `casa-estoque-ocr-temporario` (confira também a lixeira).
+- Com a IA ativada: *Ler com IA* → revisão com origem "IA Gemini"; com a IA desligada, o botão não aparece.
 - Revisão: forte (≥ 93%) pré-selecionado, sugestão (80–92%) com botão *Associar*, sem associação (< 80%).
 - O estoque só muda após **Confirmar importação**; na 2ª importação do mesmo cupom os itens vêm como "alias aprendido".
 
@@ -46,7 +49,8 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 
 - QR de NFC-e do seu estado: se o portal responder, a revisão abre com os itens.
 - QR comum: mensagem "não representa uma NFC-e".
-- Portal com CAPTCHA/indisponível: opções Fotografar/Escolher foto/Inserir manualmente, sem tentativa de contorno.
+- Portal com CAPTCHA/indisponível: opções Abrir nota no navegador e colar/Colar texto/Fotografar/Escolher foto/Inserir manualmente, sem tentativa de contorno.
+- **MG**: *Abrir nota no navegador e colar* → na página da SEFAZ, *Selecionar tudo → Copiar* → voltar → colar → *Ler itens* → revisão com os itens e "Código 789…"; ao confirmar, o toast informa códigos aprendidos e, na próxima leitura desse código de barras, o produto é encontrado localmente.
 
 ## 8. Layout
 

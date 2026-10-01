@@ -14,6 +14,9 @@ document.addEventListener('click',async event=>{
     if(action==='open-ocr-gallery'){closeDialog('cameraMenuDialog');$('#ocrGalleryInput').click();}
     if(action==='ocr-rotate'){Ocr.rotation=(Ocr.rotation+number(button.dataset.degrees)+360)%360;drawOcrPreview();}
     if(action==='ocr-run'){closeDialog('ocrPrepareDialog');await runReceiptOcr();}
+    if(action==='ocr-run-drive'){closeDialog('ocrPrepareDialog');await runCloudOcr('drive');}
+    if(action==='ocr-run-ai'){closeDialog('ocrPrepareDialog');await runCloudOcr('ai');}
+    if(action==='review-drive-ocr'||action==='review-ai-ocr'){await ImportPipeline.cancel({silent:true});await runCloudOcr(action==='review-ai-ocr'?'ai':'drive');}
     if(action==='cancel-ocr')await cancelOcr();
     if(action==='retry-ocr'){if(!Ocr.bitmap){$('#ocrImageInput').click();return;}await ImportPipeline.cancel({silent:true});$('#ocrMode').value='original';openDialog('ocrPrepareDialog');drawOcrPreview();}
   }catch(error){toast(error.message,'error');}
@@ -26,6 +29,7 @@ $('#ocrPrepareDialog').addEventListener('cancel',event=>{event.preventDefault();
 async function prepareReceiptImage(file){
   try{Ocr.bitmap?.close?.();Ocr.bitmap=await createImageBitmap(file);}catch(error){toast('Não foi possível abrir a imagem selecionada.','error');return;}
   Ocr.file={name:file.name||'foto',size:file.size};Ocr.rotation=0;$('#ocrMode').value='enhanced';$('#ocrCrop').checked=true;
+  const aiEnabled=Boolean(State.data?.integrations?.gemini?.enabled);$('#ocrRunAiButton').classList.toggle('hidden',!aiEnabled);$('#ocrAiNote').classList.toggle('hidden',!aiEnabled);
   openDialog('ocrPrepareDialog');drawOcrPreview();
 }
 
@@ -82,6 +86,34 @@ async function runReceiptOcr(){
     closeDialog('ocrProgressDialog');if(isCancelled())return;
     server('saveImportDraft',{tipo:'OCR',status:'ERRO',origem:Ocr.file?.name||'foto',erro:error.message,itens_detectados:0}).catch(()=>{});
     toast(`OCR não concluído: ${error.message}`,'error');
+  }
+}
+
+/**
+ * Fallbacks na nuvem, acionados só por clique: 'drive' (OCR gratuito do Google Drive, arquivo temporário excluído)
+ * ou 'ai' (Gemini gratuito, opcional). A imagem vai reduzida em JPEG; nada é salvo na planilha além do texto.
+ */
+async function runCloudOcr(engine){
+  if(!Ocr.bitmap){$('#ocrImageInput').click();return;}
+  const runId=++Ocr.runId,isCancelled=()=>Ocr.cancelled||runId!==Ocr.runId,label=engine==='ai'?'IA (Gemini)':'Google Drive',origin=engine==='ai'?'Gemini (IA)':'Google Drive OCR';Ocr.cancelled=false;
+  openDialog('ocrProgressDialog');updateOcrProgress('Preparando imagem',0.05);
+  try{
+    const mode=$('#ocrMode').value==='enhanced'?'contrast':$('#ocrMode').value,canvas=preprocessReceipt(Ocr.bitmap,{rotation:Ocr.rotation,mode:engine==='ai'?'original':mode,crop:$('#ocrCrop').checked,max:engine==='ai'?1600:2200});
+    const data=canvas.toDataURL('image/jpeg',0.85).split(',')[1];if(isCancelled())return;
+    updateOcrProgress(`Lendo com ${label}`,0.3);
+    const started=performance.now(),method=engine==='ai'?'extractReceiptWithAi':'ocrImageWithDrive',result=await server(method,{data,mimeType:'image/jpeg'},opts({timeout:120000}));
+    if(isCancelled())return;Perf.record(method,performance.now()-started);
+    updateOcrProgress('Interpretando',0.9);
+    let parsed;
+    if(engine==='ai'){parsed=fromNfceStructured(result.purchase);Ocr.lastText=parsed.items.map(item=>`${item.description} ${item.quantity} x ${item.unit_price} ${item.total_price}`).join('\n');}
+    else{Ocr.lastText=result.text||'';parsed=parseReceiptText(Ocr.lastText,{source:'OCR'});}
+    if(engine==='ai'&&State.data.integrations?.gemini)State.data.integrations.gemini.used=number(State.data.integrations.gemini.used)+1;
+    closeDialog('ocrProgressDialog');
+    await ImportPipeline.start(parsed,{tipo:'OCR',texto_raw:Ocr.lastText,origem:origin,engine:engine==='ai'?'AI':'DRIVE'});
+  }catch(error){
+    closeDialog('ocrProgressDialog');if(isCancelled())return;
+    server('saveImportDraft',{tipo:'OCR',status:'ERRO',origem:origin,erro:error.message,itens_detectados:0}).catch(()=>{});
+    toast(`${label}: ${error.message}`,'error');
   }
 }
 

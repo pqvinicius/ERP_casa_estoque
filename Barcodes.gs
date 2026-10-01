@@ -87,3 +87,25 @@ function findProductByBarcode_(barcode) {
   var product = findRecord_(TABLES.PRODUCTS, 'produto_id', record.produto_id);
   return product && truthy_(product.ativo) ? decorateProduct_(product, categoryMap_()) : null;
 }
+
+/**
+ * Aprende códigos GTIN de itens importados e confirmados na revisão (NFC-e traz o código de cada item).
+ * Nunca "rouba" um código ativo de outro produto: conflitos são apenas contados. Chamar dentro do lock.
+ * records: PRODUTO_BARCODES já lidos; uow: unidade de trabalho da confirmação.
+ */
+function learnImportBarcodes_(items, records, uow) {
+  var learned = [], conflicts = 0, seen = {};
+  items.forEach(function (item) {
+    var code = normalizeBarcode_(item.barcode), productId = String(item.produto_id || '');
+    if (!code || !productId || seen[code] || !/^\d{8,14}$/.test(code) || !isValidGs1_(code)) return;
+    seen[code] = true;
+    var active = records.filter(function (record) { return truthy_(record.ativo) && normalizeBarcode_(record.barcode) === code; })[0];
+    if (active) { if (String(active.produto_id) !== productId) conflicts++; return; }
+    var inactive = records.filter(function (record) { return String(record.produto_id) === productId && normalizeBarcode_(record.barcode) === code; })[0];
+    if (inactive && inactive._row) { inactive.ativo = true; inactive.atualizado_em = now_(); uow.update(TABLES.BARCODES, inactive); learned.push(inactive); return; }
+    var record = {barcode_id: uid_('BAR'), produto_id: productId, barcode: code, barcode_type: inferBarcodeType_(code), ativo: true, criado_em: now_(), atualizado_em: now_()};
+    records.push(record); learned.push(record);
+  });
+  uow.append(TABLES.BARCODES, learned.filter(function (record) { return !record._row; }));
+  return {barcodes: learned.map(publicBarcode_), conflicts: conflicts};
+}
