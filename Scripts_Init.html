@@ -26,6 +26,8 @@ async function boot(){
   if(blocking.length){document.getElementById('loadingScreen').innerHTML=`<div class="brand-mark"><span class="material-symbols-rounded">error</span></div><h2>Instalação incompleta</h2><p>Crie ou atualize no projeto Apps Script: <b>${blocking.join(', ')}</b>, confira os includes do <b>Index.html</b> e publique uma nova versão.</p><button class="button" onclick="location.reload()">Tentar novamente</button>`;return;}
   let cached=null;
   try{cached=await LocalStore.loadSnapshot();}catch(error){cached=null;}
+  try{await Outbox.load();}catch(error){}
+  if(cached&&Outbox.ops.length)applyOutboxToProducts(cached.products,Outbox.ops);
   if(cached){State.data=cached;paintApp();showSyncBanner(`Dados salvos ${timeAgo(cached.saved_at||cached.generated_at)} · atualizando…`);Perf.record('boot_cached',performance.now()-started);}
   try{
     const call=cached?server('getChangesSince',{since:cached.generated_at,version:cached.version,schema_version:cached.schema_version},opts({timeout:60000})):server('getAppData',opts({timeout:60000}));

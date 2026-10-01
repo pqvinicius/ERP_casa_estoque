@@ -16,8 +16,20 @@ function preserveLocalStock(products,localById,activeIds){
   (activeIds||[]).forEach(id=>{const product=(products||[]).find(item=>String(item.produto_id)===String(id)),local=localById[String(id)];if(product&&local!=null)product.estoque_atual=local;});
   return products;
 }
+/** Erro de rede/timeout (candidato à fila offline) × erro de regra (não adianta reenviar). */
+function isNetworkError(error,online=true){
+  if(!online)return true;if(!error)return false;if(error.timeout)return true;
+  return /network|failed to fetch|NetworkError|conex[aã]o|connection|offline|load failed|não respondeu a tempo/i.test(String(error.message||error));
+}
+/** Aplica ajustes ainda na fila (offline) sobre valores do servidor, na ordem em que foram feitos. */
+function applyOutboxToProducts(products,ops){
+  (ops||[]).slice().sort((a,b)=>a.created_at-b.created_at).forEach(op=>{const product=(products||[]).find(item=>String(item.produto_id)===String(op.produto_id));if(!product)return;product.estoque_atual=op.zero?0:Math.max(0,(Number(product.estoque_atual)||0)+(Number(op.delta)||0));});
+  return products;
+}
+function newOperationId(){return 'op_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);}
+
 function snapshotIsUsable(snapshot,expected){
   return Boolean(snapshot&&snapshot.version===expected.version&&snapshot.schema_version===expected.schema&&snapshot.generated_at&&snapshot.config&&snapshot.config.FF_LOCAL_CACHE!==false&&String(snapshot.config.FF_LOCAL_CACHE)!=='false');
 }
-if(typeof module!=='undefined')module.exports={mergeSyncPayload,preserveLocalStock,snapshotIsUsable};
+if(typeof module!=='undefined')module.exports={mergeSyncPayload,preserveLocalStock,snapshotIsUsable,isNetworkError,applyOutboxToProducts,newOperationId};
 </script>

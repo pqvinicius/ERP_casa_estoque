@@ -712,6 +712,7 @@ function undoImportSuite_(test) {
 }
 
 function syncSuite_(test) {
+  var c = saveProduct({produto: 'Sabão', categoria_id: 'CAT008', estoque_atual: 5, estoque_minimo: 0, estoque_ideal: 6}).product;
   var a = saveProduct({produto: 'Arroz', categoria_id: 'CAT005', estoque_atual: 2, estoque_minimo: 0, estoque_ideal: 3}).product;
   var b = saveProduct({produto: 'Feijão', categoria_id: 'CAT005', estoque_atual: 2, estoque_minimo: 0, estoque_ideal: 3}).product;
   test('Y1. getChangesSince: só produtos alterados + arquivados; resto completo; versão diferente → completo', function () {
@@ -729,5 +730,28 @@ function syncSuite_(test) {
     assert_(other.mode === 'full' && other.reason === 'versao' && old.mode === 'full' && old.reason === 'antigo', 'modos completos');
     var endpoint = getChangesSince({since: boot.generated_at, version: APP.VERSION, schema_version: APP.SCHEMA_VERSION});
     assert_(endpoint.mode === 'delta' && endpoint.features && endpoint.perf, 'endpoint');
+  });
+  test('Y2. concorrência: versão só muda em escrita absoluta; conflito detectado; force sobrescreve; estoque não enviado é preservado', function () {
+    var v1 = integer_(getProduct(c.produto_id).versao, 0);
+    adjustStock(c.produto_id, -2, false);
+    assert_(integer_(getProduct(c.produto_id).versao, 0) === v1, 'delta de estoque mudou a versão');
+    var edited = saveProduct({produto_id: c.produto_id, produto: 'Sabão em pó', categoria_id: 'CAT008', estoque_minimo: 0, estoque_ideal: 6, expected_version: v1}).product;
+    assert_(edited.versao === v1 + 1 && edited.estoque_atual === 3, 'edição sem estoque deveria preservar o delta: ' + edited.estoque_atual);
+    var failed = false; try { saveProduct({produto_id: c.produto_id, produto: 'Sabão líquido', categoria_id: 'CAT008', estoque_minimo: 0, estoque_ideal: 6, expected_version: v1}); } catch (error) { failed = /CONFLITO_VERSAO/.test(error.message); }
+    assert_(failed && getProduct(c.produto_id).produto === 'Sabão em pó', 'conflito não detectado');
+    var forced = saveProduct({produto_id: c.produto_id, produto: 'Sabão líquido', categoria_id: 'CAT008', estoque_minimo: 0, estoque_ideal: 6, expected_version: v1, force: true}).product;
+    assert_(forced.produto === 'Sabão líquido' && forced.versao === v1 + 2, 'force');
+    setProductArchived(c.produto_id, true); setProductArchived(c.produto_id, false);
+    assert_(integer_(getProduct(c.produto_id).versao, 0) === v1 + 4, 'arquivar/restaurar deveria versionar');
+  });
+  test('Y3. idempotência: o mesmo operation_id nunca aplica duas vezes (cache e, sem cache, pela movimentação)', function () {
+    var before = productStock_(c.produto_id), op = 'op_test_' + Date.now();
+    var first = adjustStock(c.produto_id, 3, false, {operation_id: op}), second = adjustStock(c.produto_id, 3, false, {operation_id: op});
+    assert_(first.estoque_atual === before + 3 && second.duplicate && productStock_(c.produto_id) === before + 3, 'cache: ' + productStock_(c.produto_id));
+    CacheService.getScriptCache().remove('OP_' + op);
+    var third = adjustStock(c.produto_id, 3, false, {operation_id: op});
+    assert_(third.duplicate && productStock_(c.produto_id) === before + 3, 'durável: ' + productStock_(c.produto_id));
+    assert_(readTable_(TABLES.MOVEMENTS).filter(function (m) { return m.referencia_id === op; }).length === 1, 'movimentação duplicada');
+    var invalid = false; try { adjustStock(c.produto_id, 1, false, {operation_id: 'x'}); } catch (error) { invalid = /operation_id/.test(error.message); } assert_(invalid, 'operation_id inválido aceito');
   });
 }

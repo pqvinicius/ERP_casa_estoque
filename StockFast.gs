@@ -9,14 +9,16 @@ function adjustStockFast_(productId, delta, setToZero, options) {
   productId = assertId_(productId, 'Produto');
   delta = integer_(delta, 0);
   assert_(Math.abs(delta) <= 100000, 'Ajuste de estoque inválido.');
-  var perf = perf_('adjustStock'), result = null;
+  var perf = perf_('adjustStock'), result = null, operationId = text_(options.operation_id);
+  if (operationId) assert_(/^[A-Za-z0-9_-]{8,64}$/.test(operationId), 'operation_id inválido.');
   withDocumentLock_(function () {
+    if (operationId) { var replay = replayedOperation_(operationId, productId); if (replay) { result = replay; return; } }
     var products = readTable_(TABLES.PRODUCTS); perf.mark('readProducts');
     var product = products.filter(function (item) { return String(item.produto_id) === productId; })[0]; perf.mark('findProduct');
     assert_(product, 'Produto não encontrado.');
     assert_(truthy_(product.ativo), 'Produto arquivado não pode ter estoque alterado.');
     var before = Math.max(0, integer_(product.estoque_atual, 0)), after = setToZero ? 0 : Math.max(0, before + delta);
-    if (after === before) { result = stockMutationResponse_(product, before, {action: 'NONE', item: null}, before); return; }
+    if (after === before) { result = stockMutationResponse_(product, before, {action: 'NONE', item: null}, before); if (operationId) rememberOperation_(operationId, result); return; }
     var original = Object.assign({}, product);
     product.estoque_atual = after; product.atualizado_em = now_();
     writeRecords_(TABLES.PRODUCTS, [product]); perf.mark('writeStock');
@@ -24,7 +26,7 @@ function adjustStockFast_(productId, delta, setToZero, options) {
     try {
       listMutation = syncSmartListForProduct_(product, before); perf.mark('syncSmartList');
       var origin = options.origin || (setToZero ? 'ZEROU' : 'AJUSTE_APP'), note = options.note || (Math.abs(delta) > 1 ? 'Ajuste agrupado (' + (delta > 0 ? '+' : '') + delta + ')' : '');
-      var movement = movementRecord_(productId, after > before ? 'ENTRADA' : 'SAIDA', Math.abs(after - before), before, after, origin, '', note);
+      var movement = movementRecord_(productId, after > before ? 'ENTRADA' : 'SAIDA', Math.abs(after - before), before, after, origin, operationId, note);
       appendLog_(TABLES.MOVEMENTS, [movement]); perf.mark('writeMovement');
       if (options.afterMovement) options.afterMovement(product, before, after, movement);
     } catch (error) {
@@ -33,6 +35,7 @@ function adjustStockFast_(productId, delta, setToZero, options) {
       throw new Error('Não foi possível persistir o estoque. ' + error.message);
     }
     result = stockMutationResponse_(product, after, listMutation, before);
+    if (operationId) rememberOperation_(operationId, result);
   }, APP.FAST_LOCK_TIMEOUT_MS, perf);
   perf.mark('unlockFlush');
   result.perf = perf.done();
@@ -111,4 +114,25 @@ function stockSnapshot_(productId) {
   var product = findRecord_(TABLES.PRODUCTS, 'produto_id', productId); assert_(product, 'Produto não encontrado.');
   var pending = readTable_(TABLES.LIST, {skipIncomplete: true}).filter(function (item) { return String(item.produto_id) === productId && upper_(item.status) === LIST_STATUS.PENDING; })[0];
   return {produto_id: productId, estoque_atual: integer_(product.estoque_atual, 0), stock_status: stockStatus_(product.estoque_atual, product.estoque_minimo, product.estoque_ideal), version: isoDateTime_(product.atualizado_em), list_item: pending ? decorateListItem_(pending, product, categoryMap_()) : null};
+}
+
+/**
+ * Idempotência da fila offline (v4.3): o mesmo operation_id nunca é aplicado duas vezes.
+ * 1) CacheService (6 h) devolve a resposta original; 2) de forma durável, MOVIMENTACOES.referencia_id
+ *    (TextFinder, sem varrer a aba) indica que já foi aplicado → devolve o estado atual do produto.
+ */
+function replayedOperation_(operationId, productId) {
+  var cached = null;
+  try { cached = JSON.parse(CacheService.getScriptCache().get('OP_' + operationId) || 'null'); } catch (error) {}
+  if (cached) { cached.duplicate = true; return cached; }
+  var movement = findRowById_(TABLES.MOVEMENTS, 'referencia_id', operationId);
+  if (!movement) return null;
+  var product = findRecord_(TABLES.PRODUCTS, 'produto_id', productId);
+  var response = stockMutationResponse_(product, integer_(product.estoque_atual, 0), {action: 'NONE', item: null}, integer_(product.estoque_atual, 0));
+  response.duplicate = true;
+  return response;
+}
+
+function rememberOperation_(operationId, result) {
+  try { CacheService.getScriptCache().put('OP_' + operationId, JSON.stringify(result), 21600); } catch (error) {}
 }

@@ -1,6 +1,6 @@
 # Roadmap
 
-Versão atual: `4.0.0` · schema 14. Sequência acordada (itens do plano de evolução, exceto **13 — receitas** e **14 — validade/lotes**, descartados pelo dono do produto).
+Versão atual: `4.3.0` · schema 15. Sequência acordada (itens do plano de evolução, exceto **13 — receitas** e **14 — validade/lotes**, descartados pelo dono do produto).
 
 > Regra: cada versão só é considerada entregue com testes automatizados verdes, documentação alinhada (`node dev/static-check.js`) e entrada no `CHANGELOG.md`.
 
@@ -40,8 +40,8 @@ No projeto real, uma vez por versão publicada:
 | 3.10 | Desfazer, histórico de importações, revisar só pendências, aprendizado OCR por mercado | ✅ |
 | 4.0 | IndexedDB: abrir com dados locais e sincronizar | ✅ |
 | 4.1 | Sync incremental (`getChangesSince`) | ✅ (entregue junto na 4.0.0) |
-| 4.2 | Concorrência: `expected_version` → `CONFLICT` em escritas absolutas (deltas de estoque continuam comutativos) | planejado |
-| 4.3 | Outbox offline com `operation_id` idempotente | planejado |
+| 4.2 | Concorrência: `expected_version` → `CONFLICT` em escritas absolutas (deltas de estoque continuam comutativos) | ✅ (entregue na 4.3.0) |
+| 4.3 | Outbox offline com `operation_id` idempotente | ✅ |
 
 ## Decisões e ressalvas
 
@@ -50,3 +50,9 @@ No projeto real, uma vez por versão publicada:
 - **Consumo aparente ≠ consumo**: baseado em compras registradas; sempre exibido com esse aviso.
 - **Service Worker / PWA completa (item 26): fora do escopo.** O HTML Service serve o app num iframe sandbox em `*.googleusercontent.com`; não é possível registrar Service Worker nesse contexto. O ganho equivalente vem de IndexedDB (4.0) + outbox (4.3). Só faria sentido migrando o frontend para hospedagem própria.
 - **Arquitetura (item 27)**: `Repository.gs` já isola o Sheets; manter domínio → serviços → repositório. Migração de banco não está planejada.
+
+## Próximos passos possíveis (não planejados)
+
+- Fila offline para itens de lista (exige ids temporários e reconciliação de duplicados).
+- Concorrência otimista também para configurações, categorias e mercados (hoje: último a salvar vence; risco baixo em uso doméstico).
+- Coletar o baseline real de P50/P95 da fase 4 (*Diagnóstico › Copiar relatório*) antes de qualquer otimização adicional.

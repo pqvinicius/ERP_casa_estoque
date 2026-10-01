@@ -1,4 +1,4 @@
-# Checklist pós-deploy (v4.0.0)
+# Checklist pós-deploy (v4.3.0)
 
 Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) e no dispositivo indicado.
 
@@ -6,7 +6,7 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 
 1. `migrateToLatestVersion()` → `ok: true`, `avisos: []`.
 2. `healthCheck()` → `ok: true`, `contagens.orfaos = 0`.
-3. `runRegressionTests()` → `failed: 0` (85 casos, planilhas temporárias; tokens e cotas reais são preservados).
+3. `runRegressionTests()` → `failed: 0` (87 casos, planilhas temporárias; tokens e cotas reais são preservados).
 
 4. No projeto DEV: `setEnvironment('DEV')` → o selo **DEV** aparece no topo. No real: `setEnvironment('PROD')` → sem selo.
 6. Depois da migração, as abas `PRODUCT_STATS`, `MONTHLY_STATS`, `CATEGORY_STATS` e `MARKET_STATS` existem; após abrir o app, têm linhas (se houver compras). *Diagnóstico* mostra "estatísticas: atualizadas hoje".
@@ -102,3 +102,5 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 - Alterar um estoque em outro aparelho e reabrir neste: o valor atualizado aparece após a sincronização.
 - Modo avião e abrir o app: aparece "Sem conexão com o servidor: mostrando os dados salvos neste aparelho".
 - *Diagnóstico*: "Abrir com dados locais (IndexedDB)" com P95 < 800 ms.
+- Modo avião → tocar `+` em um produto: aparece "Sem conexão: ajuste guardado…" e a faixa "1 ajuste(s) aguardando conexão". Voltar a conexão: a faixa some e o valor na planilha aumenta **uma** vez.
+- Dois aparelhos: abrir o mesmo produto nos dois, salvar no primeiro e depois no segundo → o segundo pergunta "Alterado em outro aparelho".

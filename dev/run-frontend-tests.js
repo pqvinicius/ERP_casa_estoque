@@ -153,6 +153,14 @@ test('sync local-first: mescla delta, remove arquivados, preserva estoque otimis
   assert(sync.snapshotIsUsable(snap, {version: '4.0.0', schema: '14'}) && !sync.snapshotIsUsable(snap, {version: '4.0.1', schema: '14'}) && !sync.snapshotIsUsable({...snap, config: {FF_LOCAL_CACHE: false}}, {version: '4.0.0', schema: '14'}) && !sync.snapshotIsUsable(null, {}), 'validação do snapshot');
 });
 
+test('fila offline: erro de rede × regra; ajustes pendentes aplicados em ordem sobre o servidor', () => {
+  assert(sync.isNetworkError({timeout: true}) && sync.isNetworkError(new Error('NetworkError when attempting to fetch')) && sync.isNetworkError(new Error('qualquer'), false) && !sync.isNetworkError(new Error('Produto arquivado não pode ter estoque alterado.')), 'classificação');
+  const products = [{produto_id: 'A', estoque_atual: 4}, {produto_id: 'B', estoque_atual: 2}];
+  sync.applyOutboxToProducts(products, [{produto_id: 'A', delta: -1, created_at: 2}, {produto_id: 'A', zero: true, created_at: 1}, {produto_id: 'B', delta: 3, created_at: 1}]);
+  assert(products[0].estoque_atual === 0 && products[1].estoque_atual === 5, JSON.stringify(products));
+  assert(/^op_/.test(sync.newOperationId()) && sync.newOperationId() !== sync.newOperationId(), 'operation_id');
+});
+
 results.forEach(([status, name, error]) => console.log(`${status}  ${name}${error ? '  → ' + error : ''}`));
 const failed = results.filter(r => r[0] === 'FALHOU').length;
 console.log(`\nTotal: ${results.length - failed} passaram, ${failed} falharam`);

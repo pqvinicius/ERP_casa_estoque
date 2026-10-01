@@ -570,6 +570,34 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     await page.click('#detailsDialog [data-close-dialog=detailsDialog]');
     await noAppDataSinceBoot(page);
   });
+  await test('T48. offline: ajuste guardado na fila, enviado ao voltar a conexão, sem duplicar', async () => {
+    await page.click('[data-nav=stock]');
+    const id = await page.evaluate(() => document.querySelector('[data-product-card] [data-action=stock][data-delta="1"]').dataset.id);
+    const name = await page.evaluate(i => productById(i).produto, id), before = stockOf(name);
+    await page.evaluate(() => { window.__networkDown = true; });
+    await page.click(`[data-product-card="${id}"] [data-action=stock][data-delta="1"]`);
+    await page.waitForFunction(() => Outbox.ops.length === 1 && !document.querySelector('#outboxBadge').classList.contains('hidden'), null, {timeout: 8000});
+    assert(stockOf(name) === before && await page.evaluate(i => productById(i).estoque_atual, id) === before + 1, 'valor otimista/servidor');
+    const stored = await page.evaluate(async () => (await LocalStore.all('outbox')).length);
+    assert(stored === 1, 'não persistiu no IndexedDB');
+    await page.evaluate(() => { window.__networkDown = false; return Outbox.flush(); });
+    await page.waitForFunction(() => Outbox.ops.length === 0, null, {timeout: 8000});
+    assert(stockOf(name) === before + 1, 'não aplicado: ' + stockOf(name));
+    await page.evaluate(() => Outbox.flush());
+    assert(stockOf(name) === before + 1 && await page.evaluate(() => document.querySelector('#outboxBadge').classList.contains('hidden')), 'duplicou ou badge ficou');
+  });
+  await test('T49. conflito: produto editado em outro aparelho → escolher manter as minhas alterações', async () => {
+    const p = await page.evaluate(() => { const x = State.data.products[0]; openProduct(x); return {id: x.produto_id, name: x.produto, cat: x.categoria_id, min: x.estoque_minimo, ideal: x.estoque_ideal}; });
+    backend.saveProduct({produto_id: p.id, produto: p.name + ' (outro aparelho)', categoria_id: p.cat, estoque_minimo: p.min, estoque_ideal: p.ideal});
+    await page.fill('#productNameInput', p.name + ' (meu)');
+    await page.click('#productForm [type=submit]');
+    await page.waitForFunction(() => document.querySelector('#confirmDialog').open && /outro aparelho/.test(document.querySelector('#confirmTitle').textContent), null, {timeout: 8000});
+    await page.click('#confirmButton');
+    await page.waitForFunction(() => !document.querySelector('#productDialog').open, null, {timeout: 8000});
+    backend.resetRepositoryMemo_();
+    const saved = backend.readTable_('PRODUTOS').find(x => x.produto_id === p.id);
+    assert(saved.produto === p.name + ' (meu)' && Number(saved.versao) >= 2, 'sobrescrita: ' + saved.produto + ' v' + saved.versao);
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);

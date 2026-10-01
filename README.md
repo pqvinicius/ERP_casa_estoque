@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 4.0.0` · `SCHEMA_VERSION 14`.
+- **Versão:** `APP_VERSION 4.3.0` · `SCHEMA_VERSION 15`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -16,6 +16,17 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 ## 1. Arquitetura
 
 `code.gs` é uma fachada fina de endpoints; `Index.html` é só a composição dos parciais. Regras de negócio ficam no módulo do domínio; acesso ao Sheets fica **somente** em `Repository.gs`.
+
+### Camadas (item 27 do plano)
+
+```
+Frontend (Scripts_*.html)  → google.script.run → code.gs (fachada fina)
+code.gs                    → serviços de domínio (Products, StockFast, Purchases, Imports, ShoppingList, Stats, Insights, Waste, Baskets, Sync…)
+serviços de domínio        → Repository.gs (único ponto que conhece o Google Sheets)
+Repository.gs              → SpreadsheetApp (planilha)
+```
+
+Regras: domínio não chama `SpreadsheetApp` diretamente; abas derivadas (`*_STATS`) só são escritas por `Stats.gs`; lógica pura do frontend (`Scripts_ImportCore`, `Scripts_Planning`, `Scripts_SyncCore`) não toca DOM nem servidor e é testada em Node. Trocar o Sheets por outro banco significa reimplementar `Repository.gs` (não está planejado).
 
 ### Backend (`.gs`)
 
@@ -92,7 +103,7 @@ Nenhuma mutation chama `getAppData()` nem recarrega o app.
 
 | Aba | Chave | Campos principais |
 |---|---|---|
-| `PRODUTOS` | `produto_id` | nome, categoria, estoque atual/mínimo/ideal, flags, preços, recorrência, marca, `unidade_comparacao` (kg/L/un), `conteudo_padrao`, `ultimo_preco_unidade`, `local_estoque`, auditoria (`barcode`/`barcode_type` são legados) |
+| `PRODUTOS` | `produto_id` | nome, categoria, estoque atual/mínimo/ideal, flags, preços, recorrência, marca, `unidade_comparacao` (kg/L/un), `conteudo_padrao`, `ultimo_preco_unidade`, `local_estoque`, `versao` (concorrência), auditoria (`barcode`/`barcode_type` são legados) |
 | `CATEGORIAS` | `categoria_id` | nome, ícone, ordem, ativo, `orcamento_mensal` (opcional) |
 | `LISTA_COMPRAS` | `lista_id` | produto, quantidade, origem (motivo dominante), `motivos` (`MANUAL`, `ESTOQUE_BAIXO`, `PREVISAO`, `RECORRENCIA` — vários por item), status, prioridade |
 | `COMPRAS` | `compra_id` | uma linha por item comprado, vinculada à sessão; `conteudo_embalagem`, `unidade_comparacao`, `preco_por_unidade` |
@@ -188,6 +199,12 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 - Ajustes de estoque ainda não confirmados são preservados ao aplicar os dados do servidor. *Redefinir tudo* apaga o snapshot. Flag `FF_LOCAL_CACHE`.
 - Sem snapshot (primeiro acesso), o boot continua sendo a única chamada `getAppData()`.
 
+### Concorrência e fila offline (v4.2–4.3)
+
+- **Concorrência otimista** em escritas absolutas do produto: `PRODUTOS.versao` só muda ao editar/arquivar (ajustes de estoque por delta não mudam — são comutativos e nunca conflitam). O formulário envia a versão que abriu; se outro aparelho salvou antes, o app pergunta: *manter as minhas alterações* (sobrescreve) ou *carregar a versão atual*. O campo "Atual" (estoque) só é enviado se você o alterou — editar o nome nunca apaga um `−` feito em outro aparelho.
+- **Fila offline** (flag `FF_OUTBOX`): sem conexão, `+`/`−`/*Zerou* ficam na tela e no IndexedDB ("N ajuste(s) aguardando conexão") e são reenviados em ordem quando a conexão volta (evento `online`, a cada 30 s e no próximo boot). Cada ajuste tem `operation_id`; o servidor não aplica o mesmo duas vezes (CacheService 6 h + `MOVIMENTACOES.referencia_id` via TextFinder, durável). Erros de regra (ex.: produto arquivado) descartam o ajuste com aviso e reconciliam.
+- Escopo: a fila cobre ajustes de estoque (a ação offline mais comum). Adicionar itens à lista, compras e importações continuam exigindo conexão.
+
 ### Desfazer, importações e aprendizado por mercado (v3.10)
 
 - **Desfazer** (flag `FF_UNDO`): após `+`/`−`/*Zerou*, *Consumir/Acabou* e remover item da lista aparece um toast **DESFAZER** por ~6 s. Estoque: envia o delta inverso (registrado como `CORRECAO`, origem `DESFAZER`); lista: reativa o item sem duplicar. Com desfazer ligado, remover da lista não pede confirmação.
@@ -240,12 +257,12 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 
 | Comando | O que valida |
 |---|---|
-| `runRegressionTests()` (editor do Apps Script) | 85 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente, estatísticas materializadas, inteligência de preço, orçamento por categoria, projeção, comparador de cesta, consumo, lista 2.0, naturezas de movimentação, descarte, cestas, desfazer, histórico de importações, alias por mercado e sync incremental. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
+| `runRegressionTests()` (editor do Apps Script) | 87 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente, estatísticas materializadas, inteligência de preço, orçamento por categoria, projeção, comparador de cesta, consumo, lista 2.0, naturezas de movimentação, descarte, cestas, desfazer, histórico de importações, alias por mercado, sync incremental, concorrência e idempotência. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
 | `runPerformanceBenchmark()` (editor do Apps Script) | P50/P95/máx **somente dos endpoints** (estoque, mercado, configurações, cancelamento, healthCheck, boot) em planilha temporária com volume realista |
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido e **governança da documentação** (versão e contagem real de testes em README, CHANGELOG, ROADMAP e checklist) |
 | `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
-| `node dev/run-frontend-tests.js` | 30 casos de lógica pura: sync local-first, alias por mercado e resumo da revisão, planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
-| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 47 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
+| `node dev/run-frontend-tests.js` | 31 casos de lógica pura: fila offline, sync local-first, alias por mercado e resumo da revisão, planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
+| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 49 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
 | `node dev/benchmark.js <versão_anterior>` | custo por operação (chamadas ao Sheets e células) — não mede tempo real |
 
 Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.

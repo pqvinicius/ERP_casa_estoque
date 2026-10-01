@@ -56,9 +56,12 @@ function getAppData() {
 
 /** options.origin aceita somente 'DESFAZER' (desfazer = delta inverso, registrado como CORRECAO). */
 function adjustStock(productId, delta, setToZero, options) {
-  var origin = options && upper_(options.origin) === 'DESFAZER' ? 'DESFAZER' : '';
-  return adjustStockFast_(productId, delta, setToZero, origin ? {origin: origin, note: 'Desfeito pelo usuário'} : undefined);
+  options = options || {};
+  var safe = {operation_id: text_(options.operation_id)};
+  if (upper_(options.origin) === 'DESFAZER') { safe.origin = 'DESFAZER'; safe.note = 'Desfeito pelo usuário'; }
+  return adjustStockFast_(productId, delta, setToZero, safe);
 }
+function getProduct(productId) { return getProduct_(productId); }
 function getStockSnapshot(productId) { return stockSnapshot_(productId); }
 function consumeStock(productId, quantity, finished) { return consumeStock_(productId, quantity, finished); }
 function discardStock(payload) { return discardStock_(payload); }
@@ -191,7 +194,7 @@ function publicEndpointMap_() {
   return {
     getAppData: typeof getAppData === 'function', getChangesSince: typeof getChangesSince === 'function', adjustStock: typeof adjustStock === 'function', getStockSnapshot: typeof getStockSnapshot === 'function', consumeStock: typeof consumeStock === 'function', discardStock: typeof discardStock === 'function', getWasteSummary: typeof getWasteSummary === 'function',
     getBaskets: typeof getBaskets === 'function', saveBasket: typeof saveBasket === 'function', archiveBasket: typeof archiveBasket === 'function', addBasketToList: typeof addBasketToList === 'function',
-    saveProduct: typeof saveProduct === 'function', setProductArchived: typeof setProductArchived === 'function',
+    saveProduct: typeof saveProduct === 'function', getProduct: typeof getProduct === 'function', setProductArchived: typeof setProductArchived === 'function',
     saveListItem: typeof saveListItem === 'function', removeFromList: typeof removeFromList === 'function',
     saveCategory: typeof saveCategory === 'function', reorderCategories: typeof reorderCategories === 'function', setCategoryArchived: typeof setCategoryArchived === 'function',
     saveMarket: typeof saveMarket === 'function', saveCategoryBudgets: typeof saveCategoryBudgets === 'function', setMarketArchived: typeof setMarketArchived === 'function', saveSettings: typeof saveSettings === 'function',

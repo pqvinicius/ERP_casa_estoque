@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 4.3.0 | 15 | 2026-10-01 | Automática no 1º acesso | Sim | Concorrência otimista + fila offline idempotente |
 | 4.0.0 | 14 | 2026-10-01 | Não | Sim | Local-first: IndexedDB + sync incremental |
 | 3.10.0 | 14 | 2026-10-01 | Automática no 1º acesso | Sim | Desfazer, histórico de importações, só pendências, alias por mercado |
 | 3.9.0 | 13 | 2026-10-01 | Automática no 1º acesso | Sim | Consumo/descarte com natureza, desperdício, local do produto, cestas |
@@ -29,6 +30,33 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [4.3.0] — 2026-10-01 · schema 15
+
+Os itens 4.2 (concorrência) e 4.3 (fila offline) foram entregues juntos.
+
+### Adicionado
+- **Concorrência otimista** em escritas absolutas do produto:
+  - `PRODUTOS.versao` sobe em `saveProduct`, arquivar e restaurar; deltas de estoque não mexem nela;
+  - o formulário envia `expected_version`; se divergir, a resposta é `CONFLITO_VERSAO` e nada é gravado;
+  - no app, a pessoa escolhe *manter as minhas* (`force`) ou *carregar a versão atual* (`getProduct`).
+- **Estoque não alterado no formulário não é enviado**: editar outros campos preserva ajustes feitos em outro aparelho.
+- **Fila offline** (`Outbox`, store `outbox` no IndexedDB, flag `FF_OUTBOX`):
+  - uma falha de **rede** num `+`/`−`/*Zerou* mantém o valor otimista, guarda o ajuste e mostra um aviso;
+  - o reenvio acontece em ordem no evento `online`, a cada 30 s e no boot;
+  - a sincronização reaplica os ajustes pendentes sobre os dados do servidor (`applyOutboxToProducts`);
+  - erros de **regra** descartam o ajuste com aviso.
+- **Idempotência no servidor:** `adjustStock(…, {operation_id})` consulta o `CacheService` (6 h) e, de forma durável, `MOVIMENTACOES.referencia_id` via TextFinder. Um `operation_id` repetido devolve `duplicate: true` sem aplicar de novo.
+- **E2E:** o simulador ganhou "rede caída" (`__networkDown`).
+
+### Implantação
+- **Atualizar:** `Config.gs`, `Products.gs`, `StockFast.gs`, `code.gs`, `Tests.gs`, `App.html`, `Scripts_SyncCore`, `Scripts_LocalStore`, `Scripts_Stock`, `Scripts_Init`, `Scripts_Actions`.
+- **Migração:** a coluna `versao` é criada no primeiro acesso; produtos antigos começam na versão 0.
+- **Implantação:** criar nova versão.
+
+### Fora do escopo (com motivo)
+- **Service Worker / PWA completa (item 26):** o HTML Service roda num iframe sandbox em `*.googleusercontent.com`, onde não é possível registrar Service Worker. IndexedDB e a fila offline entregam o ganho equivalente dentro do Apps Script.
+- **Fila offline para lista e compras:** exige ids temporários e deduplicação. Está fora desta versão.
 
 ## [4.0.0] — 2026-10-01 · schema 14
 

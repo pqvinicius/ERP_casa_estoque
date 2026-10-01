@@ -180,10 +180,22 @@ function openProduct(product){
   const form=$('#productForm');form.reset();
   const values=product||{estoque_atual:0,estoque_minimo:1,estoque_ideal:2,unidade_padrao:'unidade',lista_auto:true};
   const pack=packageFormValues(values.conteudo_padrao,values.unidade_comparacao);
-  setFormValues(form,{...values,barcode:'',barcode_type:'',embalagem_qtd:pack.amount,embalagem_unidade:pack.unit});form.dataset.packageTouched=product?.unidade_comparacao?'1':'';$('#productDialogTitle').textContent=product?'Editar produto':'Novo produto';
+  setFormValues(form,{...values,barcode:'',barcode_type:'',embalagem_qtd:pack.amount,embalagem_unidade:pack.unit});form.dataset.version=product?String(product.versao??0):'';form.dataset.originalStock=product?String(product.estoque_atual):'';form.dataset.packageTouched=product?.unidade_comparacao?'1':'';$('#productDialogTitle').textContent=product?'Editar produto':'Novo produto';
   $('#archiveProductButton').classList.toggle('hidden',!product);$('#productDetailsButton').classList.toggle('hidden',!product);$('#productQuickActions').classList.toggle('hidden',!product);renderStorageOptions();
   $('.recurrence-field').classList.toggle('hidden',!bool(values.recorrente));renderProductBarcodes(product?.produto_id);
   showFormError('productDuplicate','');$('[type=submit]',form).disabled=false;hideProductSuggestions();syncPackageRequired(form);openDialog('productDialog');
+}
+
+/**
+ * Concorrência (v4.2): o produto foi alterado em outro aparelho desde que este formulário abriu.
+ * O usuário escolhe: usar a versão do servidor (recarrega o formulário) ou manter a sua (sobrescreve com force).
+ */
+async function resolveProductConflict(form,payload){
+  const server_=await server('getProduct',payload.produto_id,opts({timeout:20000}));
+  Store.upsertProduct(server_);Store.refreshViews('stock','home');
+  const keepMine=await confirmAction('Alterado em outro aparelho',`${server_.produto} foi editado em outro aparelho depois que você abriu este formulário. Manter as SUAS alterações (sobrescreve as do outro aparelho) ou carregar a versão atual?`,'Manter as minhas');
+  if(!keepMine){openProduct(server_);toast('Carregada a versão mais recente. Revise e salve de novo, se precisar.');return null;}
+  return runMutation(form.querySelector('[type=submit]'),'saveProduct',[{...payload,force:true}]);
 }
 
 async function submitProduct(form){
@@ -194,7 +206,13 @@ async function submitProduct(form){
   payload.unidade_comparacao=pack?pack.unit:'';payload.conteudo_padrao=pack?pack.amount:'';delete payload.embalagem_qtd;delete payload.embalagem_unidade;
   if(payload.barcode){const code=normalizeBarcode(payload.barcode);if(isGs1Format(payload.barcode_type,code)&&!isValidGs1(code)){toast('Código de barras inválido (dígito verificador).','error');return;}payload.barcode=code;}
   const queue=StockSync.queues[payload.produto_id];if(queue&&(queue.inFlight||queue.pending)){toast('Aguarde o ajuste de estoque em andamento terminar.','error');return;}
-  const result=await runMutation(form.querySelector('[type=submit]'),'saveProduct',[payload]);
+  if(payload.produto_id){
+    payload.expected_version=form.dataset.version||'0';
+    if(String(payload.estoque_atual)===String(form.dataset.originalStock))delete payload.estoque_atual;
+  }
+  let result;
+  try{result=await runMutation(form.querySelector('[type=submit]'),'saveProduct',[payload]);}
+  catch(error){if(!/CONFLITO_VERSAO/.test(error.message))throw error;result=await resolveProductConflict(form,payload);if(!result)return;}
   const marketAdd=State.pendingMarketAdd;State.pendingMarketAdd=null;
   Store.upsertProduct(result.product);Store.applyListDelta(result.lista_delta);Store.setProductBarcodes(result.product.produto_id,result.barcodes);
   delete StockSync.queues[result.product.produto_id];

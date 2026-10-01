@@ -35,9 +35,43 @@ function applyFreshData(fresh,current){
   const active=Object.entries(StockSync.queues||{}).filter(([,queue])=>queue.pending||queue.inFlight||queue.zero).map(([id])=>id);
   const local={};active.forEach(id=>{const product=current?.products?.find(item=>String(item.produto_id)===String(id));if(product)local[id]=product.estoque_atual;});
   preserveLocalStock(merged.products,local,active);
+  if(typeof Outbox!=='undefined'&&Outbox.ops.length)applyOutboxToProducts(merged.products,Outbox.ops.filter(op=>!active.includes(String(op.produto_id))));
   delete merged.perf;merged.barcodes=merged.barcodes||[];
   State.data=merged;return merged;
 }
+
+/**
+ * Fila offline (v4.3, flag FF_OUTBOX): ajustes de estoque feitos sem conexão ficam guardados no IndexedDB e são
+ * reenviados em ordem quando a conexão volta. Cada ajuste tem operation_id: o servidor nunca aplica o mesmo duas vezes.
+ */
+const Outbox={
+  ops:[],busy:false,timer:null,
+  async load(){this.ops=(await LocalStore.all('outbox')).sort((a,b)=>a.created_at-b.created_at);this.paint();return this.ops;},
+  async enqueue(op){op.created_at=op.created_at||Date.now();this.ops.push(op);await LocalStore.set('outbox',op.operation_id,op);this.paint();this.schedule();},
+  async remove(id){this.ops=this.ops.filter(op=>op.operation_id!==id);await LocalStore.del('outbox',id);this.paint();},
+  pendingFor(id){return this.ops.filter(op=>String(op.produto_id)===String(id));},
+  paint(){const badge=$('#outboxBadge');if(!badge)return;badge.textContent=this.ops.length?`${this.ops.length} ajuste(s) aguardando conexão`:'';badge.classList.toggle('hidden',!this.ops.length);},
+  schedule(){clearTimeout(this.timer);if(this.ops.length)this.timer=setTimeout(()=>this.flush(),30000);},
+  async flush(){
+    if(this.busy||!this.ops.length||!navigator.onLine)return this.schedule();
+    this.busy=true;
+    try{
+      for(const op of this.ops.slice()){
+        try{
+          const result=await server('adjustStock',op.produto_id,op.zero?0:op.delta,Boolean(op.zero),{operation_id:op.operation_id},opts({timeout:30000}));
+          await this.remove(op.operation_id);
+          const product=productById(op.produto_id),queue=StockSync.queues[op.produto_id];
+          if(product&&!(queue&&(queue.pending||queue.inFlight))){const rest=this.pendingFor(op.produto_id);product.estoque_atual=applyOutboxToProducts([{produto_id:op.produto_id,estoque_atual:result.estoque_atual}],rest)[0].estoque_atual;product.stock_status=stockStatus(product);if(queue)queue.confirmed=number(result.estoque_atual);Store.applyListDelta(result.lista_delta);StockSync.paint(op.produto_id);}
+        }catch(error){
+          if(isNetworkError(error,navigator.onLine))break;
+          await this.remove(op.operation_id);toast(`Ajuste offline descartado (${error.message}).`,'error');StockSync.reconcile(op.produto_id);
+        }
+      }
+      if(!this.ops.length)toast('Ajustes feitos sem conexão foram enviados.');Store.refreshViews('home','stock','list');
+    }finally{this.busy=false;this.schedule();}
+  }
+};
+window.addEventListener('online',()=>Outbox.flush());
 
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')LocalStore.saveNow();});
 </script>
