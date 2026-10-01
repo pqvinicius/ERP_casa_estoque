@@ -8,9 +8,10 @@ function upsertProduct_(payload) {
   var category = readTable_(TABLES.CATEGORIES, {skipIncomplete: true}).filter(function (item) { return String(item.categoria_id) === categoryId; })[0];
   assert_(category && truthy_(category.ativo), 'Selecione uma categoria ativa.');
   var stockProvided = payload.estoque_atual !== undefined && payload.estoque_atual !== null && payload.estoque_atual !== '';
-  var stock = Math.max(0, integer_(payload.estoque_atual, 0));
-  var minimum = Math.max(0, integer_(payload.estoque_minimo, 0));
-  var ideal = Math.max(0, integer_(payload.estoque_ideal, 0));
+  var stockFields = normalizeStockProfile_(payload), profile = stockFields._profile; delete stockFields._profile;
+  var stock = roundStock_(profile, payload.estoque_atual);
+  var minimum = roundStock_(profile, payload.estoque_minimo);
+  var ideal = roundStock_(profile, payload.estoque_ideal);
   assert_(ideal >= minimum, 'O estoque ideal deve ser maior ou igual ao mínimo.');
   var id = text_(payload.produto_id);
   var products = readTable_(TABLES.PRODUCTS, {skipIncomplete: true});
@@ -18,6 +19,7 @@ function upsertProduct_(payload) {
     return String(product.produto_id) !== id && truthy_(product.ativo) && normalizeName_(product.produto) === normalizeName_(name);
   }), 'Já existe um produto ativo com esse nome.');
   var packageUnit = normalizeProductUnit_(payload.unidade_comparacao, payload.conteudo_padrao);
+  if (!packageUnit.unit) { var auto = autoComparisonFromProfile_(profile); if (auto) packageUnit = {unit: auto.unit, amount: auto.amount}; }
   var barcode = normalizeBarcode_(payload.barcode);
   if (barcode) assertBarcodeAvailable_(barcode, id);
   var changes = {
@@ -27,14 +29,15 @@ function upsertProduct_(payload) {
     unidade_padrao: text_(payload.unidade_padrao) || 'unidade', observacao: text_(payload.observacao),
     recorrente: truthy_(payload.recorrente), intervalo_dias: truthy_(payload.recorrente) ? Math.max(1, integer_(payload.intervalo_dias, 30)) : '',
     marca: text_(payload.marca), descricao_embalagem: text_(payload.descricao_embalagem),
-    unidade_comparacao: packageUnit.unit, conteudo_padrao: packageUnit.amount, local_estoque: text_(payload.local_estoque).slice(0, 40), atualizado_em: now_()
+    unidade_comparacao: packageUnit.unit, conteudo_padrao: packageUnit.amount, local_estoque: text_(payload.local_estoque).slice(0, 40), atualizado_em: now_(),
+    tipo_estoque: stockFields.tipo_estoque, unidade_estoque: stockFields.unidade_estoque, unidade_compra: stockFields.unidade_compra, fator_conversao: stockFields.fator_conversao, passo_estoque: stockFields.passo_estoque, decimais_estoque: stockFields.decimais_estoque
   };
   var product, previousStock;
   if (id) {
     product = products.filter(function (item) { return String(item.produto_id) === id; })[0];
     assert_(product, 'Produto não encontrado.');
     assertProductVersion_(product, payload);
-    previousStock = integer_(product.estoque_atual, 0);
+    previousStock = stockNum_(product.estoque_atual);
     if (!stockProvided) { stock = previousStock; changes.estoque_atual = previousStock; }
     changes.versao = integer_(product.versao, 0) + 1;
     Object.keys(changes).forEach(function (key) { product[key] = changes[key]; });
@@ -105,10 +108,11 @@ function decorateProduct_(product, categories) {
   var copy = publicObject_(product), cat = categories[String(product.categoria_id)];
   copy.produto_id = String(product.produto_id);
   copy.categoria = cat ? cat.categoria : 'Outros'; copy.categoria_icone = cat && cat.icone ? cat.icone : 'category';
-  copy.estoque_atual = integer_(product.estoque_atual); copy.estoque_minimo = integer_(product.estoque_minimo); copy.estoque_ideal = integer_(product.estoque_ideal);
+  copy.estoque_atual = stockNum_(product.estoque_atual); copy.estoque_minimo = stockNum_(product.estoque_minimo); copy.estoque_ideal = stockNum_(product.estoque_ideal);
+  Object.assign(copy, publicStockProfile_(product));
   copy.ultimo_preco = number_(product.ultimo_preco); copy.preco_medio = number_(product.preco_medio);
   copy.favorito = truthy_(product.favorito); copy.lista_auto = truthy_(product.lista_auto); copy.recorrente = truthy_(product.recorrente); copy.ativo = truthy_(product.ativo);
-  copy.stock_status = stockStatus_(copy.estoque_atual, copy.estoque_minimo, copy.estoque_ideal);
+  copy.stock_status = stockStatus_(copy.estoque_atual, copy.estoque_minimo, copy.estoque_ideal, copy.passo_estoque);
   copy.local_estoque = text_(product.local_estoque); copy.versao = integer_(product.versao, 0);
   copy.unidade_comparacao = text_(product.unidade_comparacao); copy.conteudo_padrao = number_(product.conteudo_padrao, 0) || '';
   copy.ultimo_preco_unidade = number_(product.ultimo_preco_unidade, 0) || '';
@@ -119,7 +123,8 @@ function decorateListItem_(item, product, categories) {
   var copy = publicObject_(item), cat = product ? categories[String(product.categoria_id)] : null;
   copy.produto = product ? product.produto : 'Produto arquivado'; copy.categoria = cat ? cat.categoria : 'Outros';
   copy.categoria_id = product ? product.categoria_id : ''; copy.ultimo_preco = product ? number_(product.ultimo_preco) : 0;
-  copy.quantidade = integer_(item.quantidade, 1);
+  copy.quantidade = qty_(item.quantidade, 1) || 1;
+  if (product) { var profile = stockProfile_(product); copy.unidade_compra = profile.unidade_compra; copy.quantidade_estoque = toStockQuantity_(product, copy.quantidade); copy.unidade_estoque = profile.unidade_estoque; }
   copy.valor_estimado = roundMoney_(copy.quantidade * copy.ultimo_preco);
   copy.motivos = listReasons_(item);
   return copy;

@@ -4,6 +4,7 @@ const {loadHtmlScript} = require('./load-html-script');
 const core = loadHtmlScript('Scripts_ImportCore.html');
 const planning = loadHtmlScript('Scripts_Planning.html');
 const sync = loadHtmlScript('Scripts_SyncCore.html');
+const units = loadHtmlScript('Scripts_StockUnits.html');
 const results = [];
 function test(name, fn) { try { fn(); results.push(['PASSOU', name, '']); } catch (error) { results.push(['FALHOU', name, error.message]); } }
 function assert(condition, message) { if (!condition) throw new Error(message); }
@@ -102,7 +103,7 @@ test('sugestão de compra: mesmos produtos no mesmo dia vence compra antiga', ()
 
 test('consumo: mesma regra do backend (estoque 4, 0,45/dia, 12 dias → cobertura 8,9, comprar 2)', () => {
   const plan = planning.consumptionPlan(4, 0.45, 12);
-  assert(plan.disponivel && plan.cobertura_dias === 8.9 && plan.risco && plan.necessidade === 2, JSON.stringify(plan));
+  assert(plan.disponivel && plan.cobertura_dias === 8.9 && plan.risco && plan.necessidade === 1.4 && planning.planPurchaseText({}, plan.necessidade) === '2', JSON.stringify(plan));
   assert(!planning.consumptionPlan(4, 0, 12).disponivel, 'sem consumo deveria ficar indisponível');
 });
 test('Home inteligente: no máximo 5 avisos, 1 por produto, mais urgentes primeiro', () => {
@@ -159,6 +160,32 @@ test('fila offline: erro de rede × regra; ajustes pendentes aplicados em ordem 
   sync.applyOutboxToProducts(products, [{produto_id: 'A', delta: -1, created_at: 2}, {produto_id: 'A', zero: true, created_at: 1}, {produto_id: 'B', delta: 3, created_at: 1}]);
   assert(products[0].estoque_atual === 0 && products[1].estoque_atual === 5, JSON.stringify(products));
   assert(/^op_/.test(sync.newOperationId()) && sync.newOperationId() !== sync.newOperationId(), 'operation_id');
+});
+
+
+/* ------------------------------ Unidade de estoque (v4.4) ------------------------------ */
+const EGGS = {tipo_estoque: 'CONTAGEM', unidade_compra: 'bandeja', unidade_estoque: 'ovo', fator_conversao: 30, estoque_atual: 28};
+const APPLE = {tipo_estoque: 'ESTIMADA', unidade_estoque: 'maçã', fator_conversao: 6, estoque_atual: 5};
+const MEAT = {tipo_estoque: 'MEDIDA', unidade_estoque: 'kg', estoque_atual: 1.6};
+
+test('unidade de estoque: perfis UNIDADE/CONTAGEM/ESTIMADA/MEDIDA iguais ao backend', () => {
+  const plain = units.stockProfile({unidade_padrao: 'pacote'}), eggs = units.stockProfile(EGGS), apple = units.stockProfile(APPLE), meat = units.stockProfile(MEAT);
+  assert(plain.tipo === 'UNIDADE' && plain.fator === 1 && plain.passo === 1 && plain.unidade_estoque === 'pacote' && !plain.compra_fracionada, JSON.stringify(plain));
+  assert(eggs.conversao === 'EXATA' && eggs.fator === 30 && eggs.unidade_compra === 'bandeja' && eggs.passo === 1, JSON.stringify(eggs));
+  assert(apple.conversao === 'APROXIMADA' && apple.unidade_compra === 'kg' && apple.compra_fracionada && apple.decimais === 0, JSON.stringify(apple));
+  assert(meat.passo === 0.1 && meat.decimais === 2 && meat.unidade_compra === 'kg' && units.stockProfile({tipo_estoque: 'MEDIDA', unidade_estoque: 'g'}).unidade_estoque === 'kg', JSON.stringify(meat));
+});
+
+test('unidade de estoque: conversões compra ↔ estoque e arredondamento da lista', () => {
+  assert(units.toStockQuantity(EGGS, 2) === 60 && units.toStockQuantity(APPLE, 2.3) === 14 && units.toStockQuantity(MEAT, 1.234) === 1.23, 'compra → estoque');
+  assert(units.toPurchaseQuantity(EGGS, 32) === 2 && units.toPurchaseQuantity(EGGS, 30) === 1 && units.toPurchaseQuantity(APPLE, 7) === 1.2 && units.toPurchaseQuantity(MEAT, 0.25) === 0.3 && units.toPurchaseQuantity(EGGS, 0) === 0, 'estoque → compra');
+  assert(units.toPurchaseQuantity({}, 1.4) === 2, 'unidade simples arredonda para cima');
+});
+
+test('unidade de estoque: rótulos "28 ovos ≈ 0,93 bandeja", plural PT e medida decimal', () => {
+  assert(units.stockLabel(EGGS) === '28 ovos' && units.packagesHint(EGGS) === '≈ 0,93 bandeja' && units.purchaseLabel(EGGS, 2) === '2 bandejas', units.stockLabel(EGGS) + ' | ' + units.packagesHint(EGGS));
+  assert(units.stockLabel(MEAT) === '1,6 kg' && units.packagesHint(MEAT) === '' && units.stockLabel(APPLE) === '5 maçãs' && units.packagesHint(APPLE) === '≈ 0,83 kg', units.stockLabel(APPLE));
+  assert(units.unitLabel('pão', 3) === 'pães' && units.unitLabel('rolo', 1) === 'rolo' && units.unitLabel('barril', 2) === 'barris' && units.unitLabel('limão', 0) === 'limões' && units.unitLabel('kg', 5) === 'kg', 'plural');
 });
 
 results.forEach(([status, name, error]) => console.log(`${status}  ${name}${error ? '  → ' + error : ''}`));

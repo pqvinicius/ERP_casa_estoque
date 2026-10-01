@@ -7,7 +7,7 @@
 function parseBasketItems_(json) {
   var items = [];
   try { items = JSON.parse(text_(json) || '[]'); } catch (error) { items = []; }
-  return Array.isArray(items) ? items.filter(function (item) { return item && item.produto_id; }).map(function (item) { return {produto_id: String(item.produto_id), quantidade: Math.max(1, integer_(item.quantidade, 1)), obrigatorio: item.obrigatorio !== false}; }) : [];
+  return Array.isArray(items) ? items.filter(function (item) { return item && item.produto_id; }).map(function (item) { return {produto_id: String(item.produto_id), quantidade: qty_(item.quantidade, 1) || 1, obrigatorio: item.obrigatorio !== false}; }) : [];
 }
 
 function publicBasket_(record) {
@@ -24,7 +24,8 @@ function saveBasket_(payload) {
   var products = productIndexById_(), seen = {}, items = (Array.isArray(payload.itens) ? payload.itens : []).map(function (item) {
     var id = text_(item.produto_id); assert_(products[id] && truthy_(products[id].ativo), 'Produto inválido na cesta.');
     assert_(!seen[id], 'O produto ' + products[id].produto + ' aparece duas vezes.'); seen[id] = true;
-    return {produto_id: id, quantidade: Math.max(1, Math.min(999, integer_(item.quantidade, 1))), obrigatorio: item.obrigatorio !== false && item.obrigatorio !== 'false'};
+    var amount = qty_(item.quantidade, 1); assert_(amount > 0 && amount <= 999, 'Quantidade inválida na cesta.');
+    return {produto_id: id, quantidade: amount, obrigatorio: item.obrigatorio !== false && item.obrigatorio !== 'false'};
   });
   assert_(items.length, 'Adicione ao menos um produto à cesta.');
   var records = readTable_(TABLES.BASKETS, {skipIncomplete: true}), id = text_(payload.cesta_id);
@@ -58,11 +59,12 @@ function addBasketToList_(basketId, options) {
     var product = products[item.produto_id];
     if (!product || !truthy_(product.ativo)) { skipped.push({produto_id: item.produto_id, motivo: 'arquivado'}); return; }
     if (!item.obrigatorio && !optional) { skipped.push({produto_id: item.produto_id, produto: product.produto, motivo: 'opcional'}); return; }
-    var quantity = discount ? item.quantidade - Math.max(0, integer_(product.estoque_atual, 0)) : item.quantidade;
+    // Cesta em unidade de compra (ex.: 2 bandejas); o estoque em casa (ex.: 40 ovos) é descontado já convertido.
+    var quantity = discount ? toPurchaseQuantity_(product, toStockQuantity_(product, item.quantidade) - Math.max(0, stockNum_(product.estoque_atual))) : item.quantidade;
     if (quantity <= 0) { skipped.push({produto_id: item.produto_id, produto: product.produto, motivo: 'já tem em casa'}); return; }
     var pending = list.filter(function (entry) { return String(entry.produto_id) === item.produto_id && upper_(entry.status) === LIST_STATUS.PENDING; })[0];
     if (pending) {
-      applyListReasons_(pending, listReasons_(pending).concat('CESTA')); pending.quantidade = Math.max(integer_(pending.quantidade, 1), quantity);
+      applyListReasons_(pending, listReasons_(pending).concat('CESTA')); pending.quantidade = Math.max(qty_(pending.quantidade, 1), quantity);
       if (listReasons_(pending).indexOf('MANUAL') < 0) pending.observacao = 'Cesta: ' + basket.nome;
       uow.update(TABLES.LIST, pending); touched.push({item: pending, product: product});
     } else {

@@ -19,6 +19,7 @@ function runRegressionTests() {
   report.suites.push(runTestSuite_('PARTE H — casa: consumo, descarte, local e cestas', householdSuite_));
   report.suites.push(runTestSuite_('PARTE D — desfazer, histórico de importações e alias por mercado', undoImportSuite_));
   report.suites.push(runTestSuite_('PARTE Y — local-first: sync incremental, concorrência e idempotência', syncSuite_));
+  report.suites.push(runTestSuite_('PARTE K — unidade de estoque (unidade, contagem, estimada, medida)', stockUnitsSuite_));
   report.results = []; report.suites.forEach(function (suite) { report.results = report.results.concat(suite.results); });
   report.passed = report.results.filter(function (r) { return r.status === 'PASSOU'; }).length;
   report.failed = report.results.filter(function (r) { return r.status === 'FALHOU'; }).length;
@@ -595,9 +596,9 @@ function basketSuite_(test) {
 function listV2Suite_(test) {
   var pendingFor = function (id) { resetRepositoryMemo_(); return readTable_(TABLES.LIST).filter(function (i) { return i.produto_id === id && upper_(i.status) === LIST_STATUS.PENDING; })[0] || null; };
   var forceDailySync = function () { invalidateAllCaches_(); rebuildStats(); syncSmartList_(); };
-  test('L1. plano de consumo (exemplo: estoque 4, 0,45/dia, próxima compra em 12 dias → comprar 2)', function () {
+  test('L1. plano de consumo (exemplo: estoque 4, 0,45/dia, próxima compra em 12 dias → faltam 1,4 → comprar 2)', function () {
     var plan = consumptionPlan_(4, 0.45, 12);
-    assert_(plan.disponivel && plan.cobertura_dias === 8.9 && plan.risco && plan.necessidade === 2, JSON.stringify(plan));
+    assert_(plan.disponivel && plan.cobertura_dias === 8.9 && plan.risco && plan.necessidade === 1.4 && toPurchaseQuantity_({}, plan.necessidade) === 2, JSON.stringify(plan));
     assert_(!consumptionPlan_(4, '', 12).disponivel && !consumptionPlan_(10, 0.45, 12).risco, 'sem consumo / sem risco');
   });
   test('L2. múltiplos motivos num item só, quantidade = máximo das necessidades', function () {
@@ -755,5 +756,65 @@ function syncSuite_(test) {
     assert_(third.duplicate && productStock_(c.produto_id) === before + 3, 'durável: ' + productStock_(c.produto_id));
     assert_(readTable_(TABLES.MOVEMENTS).filter(function (m) { return m.referencia_id === op; }).length === 1, 'movimentação duplicada');
     var invalid = false; try { adjustStock(c.produto_id, 1, false, {operation_id: 'x'}); } catch (error) { invalid = /operation_id/.test(error.message); } assert_(invalid, 'operation_id inválido aceito');
+  });
+}
+
+function stockUnitsSuite_(test) {
+  var ovos, papel, maca, carne;
+  test('K1. conversões compra ↔ estoque nos 4 tipos', function () {
+    var egg = {tipo_estoque: 'CONTAGEM', fator_conversao: 30, unidade_estoque: 'ovo', unidade_compra: 'bandeja'}, apple = {tipo_estoque: 'ESTIMADA', fator_conversao: 6}, meat = {tipo_estoque: 'MEDIDA', unidade_estoque: 'kg', passo_estoque: 0.1}, plain = {};
+    assert_(toStockQuantity_(egg, 2) === 60 && toStockQuantity_(apple, 2.3) === 14 && toStockQuantity_(meat, 1.35) === 1.35 && toStockQuantity_(plain, 3) === 3, 'compra → estoque');
+    assert_(toPurchaseQuantity_(egg, 24) === 1 && toPurchaseQuantity_(egg, 31) === 2 && toPurchaseQuantity_(apple, 5) === 0.9 && toPurchaseQuantity_(meat, 0.45) === 0.5 && toPurchaseQuantity_(plain, 2.2) === 3, 'estoque → compra');
+    var p = stockProfile_(apple), m = stockProfile_(meat);
+    assert_(p.conversao === 'APROXIMADA' && p.unidade_compra === 'kg' && p.unidade_estoque === 'un' && m.decimais === 2 && m.passo === 0.1 && stockProfile_(plain).tipo === 'UNIDADE', 'perfis');
+  });
+  test('K2. cadastro CONTAGEM (ovos): mínimo/ideal em ovos, preço por ovo automático, validações', function () {
+    ovos = saveProduct({produto: 'Ovos', categoria_id: 'CAT003', estoque_atual: 28, estoque_minimo: 6, estoque_ideal: 30, tipo_estoque: 'CONTAGEM', unidade_estoque: 'ovo', unidade_compra: 'bandeja', fator_conversao: 30}).product;
+    assert_(ovos.tipo_estoque === 'CONTAGEM' && ovos.fator_conversao === 30 && ovos.estoque_atual === 28 && ovos.unidade_comparacao === 'un' && ovos.conteudo_padrao === 30 && ovos.stock_status === 'healthy', JSON.stringify(ovos));
+    var failed = false; try { saveProduct({produto: 'Cápsulas', categoria_id: 'CAT005', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 10, tipo_estoque: 'CONTAGEM', unidade_estoque: 'cápsula', unidade_compra: 'caixa'}); } catch (error) { failed = /quantas unidades/.test(error.message); }
+    assert_(failed, 'CONTAGEM sem quantidade por embalagem aceita');
+    papel = saveProduct({produto: 'Papel higiênico', categoria_id: 'CAT009', estoque_atual: 9, estoque_minimo: 4, estoque_ideal: 12, tipo_estoque: 'CONTAGEM', unidade_estoque: 'rolo', unidade_compra: 'pacote', fator_conversao: 12}).product;
+  });
+  test('K3. compra de 1 bandeja (R$ 24) → +30 ovos, R$ 0,80/ovo; COMPRAS guarda as duas quantidades', function () {
+    var result = recordQuickPurchase({produto_id: ovos.produto_id, quantidade: 1, preco_unitario: 24});
+    assert_(result.estoque_atual === 58 && result.quantidade_estoque === 30 && result.preco_por_unidade === 0.8, JSON.stringify({e: result.estoque_atual, q: result.quantidade_estoque, p: result.preco_por_unidade}));
+    var purchase = readTable_(TABLES.PURCHASES).filter(function (p) { return p.produto_id === ovos.produto_id; }).pop();
+    assert_(number_(purchase.quantidade) === 1 && number_(purchase.quantidade_estoque) === 30 && purchase.unidade_estoque === 'ovo', 'COMPRAS');
+    var movement = readTable_(TABLES.MOVEMENTS).filter(function (m) { return m.produto_id === ovos.produto_id; }).pop();
+    assert_(number_(movement.quantidade) === 30 && number_(movement.estoque_depois) === 58, 'movimentação em ovos');
+  });
+  test('K4. ESTIMADA (maçã, 1 kg ≈ 6): 2,3 kg → ≈14 un, contagem real informada prevalece, preço por kg', function () {
+    maca = saveProduct({produto: 'Maçã', categoria_id: 'CAT001', estoque_atual: 0, estoque_minimo: 3, estoque_ideal: 12, tipo_estoque: 'ESTIMADA', fator_conversao: 6, unidade_estoque: 'maçã'}).product;
+    var estimated = recordQuickPurchase({produto_id: maca.produto_id, quantidade: 2.3, preco_unitario: 9.5});
+    assert_(estimated.estoque_atual === 14 && estimated.preco_por_unidade === 9.5 && estimated.unidade_comparacao === 'kg', JSON.stringify({e: estimated.estoque_atual, p: estimated.preco_por_unidade}));
+    var real = recordQuickPurchase({produto_id: maca.produto_id, quantidade: 1, preco_unitario: 9.5, quantidade_estoque: 5});
+    assert_(real.estoque_atual === 19 && real.quantidade_estoque === 5, 'contagem real: ' + real.estoque_atual);
+    var exact = recordQuickPurchase({produto_id: ovos.produto_id, quantidade: 1, preco_unitario: 24, quantidade_estoque: 7});
+    assert_(exact.quantidade_estoque === 30, 'tipo exato não deve aceitar contagem manual');
+  });
+  test('K5. MEDIDA (carne, kg, passo 0,1): estoque decimal, ajuste fracionado, faixa proporcional ao passo', function () {
+    carne = saveProduct({produto: 'Carne moída', categoria_id: 'CAT002', estoque_atual: 1.35, estoque_minimo: 0.5, estoque_ideal: 2, tipo_estoque: 'MEDIDA', unidade_estoque: 'kg', passo_estoque: 0.1}).product;
+    assert_(carne.estoque_atual === 1.35 && carne.passo_estoque === 0.1, 'decimal: ' + carne.estoque_atual);
+    var after = adjustStock(carne.produto_id, -0.1, false);
+    assert_(after.estoque_atual === 1.25, 'ajuste fracionado: ' + after.estoque_atual);
+    assert_(stockStatus_(0.9, 0.5, 2, 0.1) === 'warning' && stockStatus_(1, 0.5, 2, 0.1) === 'healthy' && stockStatus_(0.5, 0.5, 2, 0.1) === 'low', 'faixa com passo 0,1');
+  });
+  test('K6. lista em unidade de compra: faltam 25 ovos → 1 bandeja; faltam 70 → 3 bandejas', function () {
+    adjustStock(ovos.produto_id, -(productStock_(ovos.produto_id) - 5), false);
+    var pending = readTable_(TABLES.LIST).filter(function (i) { return i.produto_id === ovos.produto_id && upper_(i.status) === LIST_STATUS.PENDING; })[0];
+    assert_(pending && number_(pending.quantidade) === 1, 'bandejas: ' + (pending && pending.quantidade));
+    saveProduct({produto_id: ovos.produto_id, produto: 'Ovos', categoria_id: 'CAT003', estoque_atual: 0, estoque_minimo: 6, estoque_ideal: 70, tipo_estoque: 'CONTAGEM', unidade_estoque: 'ovo', unidade_compra: 'bandeja', fator_conversao: 30});
+    pending = readTable_(TABLES.LIST).filter(function (i) { return i.produto_id === ovos.produto_id && upper_(i.status) === LIST_STATUS.PENDING; })[0];
+    var boot = getAppData().list.filter(function (i) { return i.produto_id === ovos.produto_id; })[0];
+    assert_(number_(pending.quantidade) === 3 && boot.unidade_compra === 'bandeja' && boot.quantidade_estoque === 90, 'lista: ' + pending.quantidade + ' / ' + JSON.stringify(boot && {u: boot.unidade_compra, e: boot.quantidade_estoque}));
+  });
+  test('K7. descarte em ovos com valor por ovo; consumo aparente em unidade de estoque', function () {
+    adjustStock(ovos.produto_id, 10, false);
+    var waste = discardStock({produto_id: ovos.produto_id, quantidade: 2, motivo: 'Quebrou/derramou'});
+    assert_(waste.descarte.valor_estimado === 1.6, 'valor por ovo: ' + waste.descarte.valor_estimado);
+    [40, 20].forEach(function (d) { buyDaysAgo_(d, 'Mercado', [{description: 'Papel', produto_id: papel.produto_id, quantity: 1, unit_price: 22.8, total_price: 22.8}]); });
+    rebuildStats();
+    var stats = productStatsMap_()[papel.produto_id];
+    assert_(Math.abs(number_(stats.estimated_daily_consumption) - 0.6) < 0.001 && number_(stats.median_quantity) === 12, 'consumo em rolos/dia: ' + stats.estimated_daily_consumption);
   });
 }

@@ -74,7 +74,7 @@ const ImportPipeline={
       let allowDuplicate=false;
       if(draft.match_context?.duplicate&&!draft.sessao_compra_id){allowDuplicate=await confirmAction('Nota já importada',`Esta NFC-e já foi importada em ${formatDate(draft.match_context.duplicate.data)}. Lançar como compra nova soma tudo de novo ao estoque.`,'Lançar mesmo assim');if(!allowDuplicate)return;}
       const payload={sessao_compra_id:draft.sessao_compra_id||'',chave:draft.chave||'',permitir_duplicada:allowDuplicate,importacao_id:draft.importacao_id,tipo:draft.tipo,estabelecimento:draft.establishment,cnpj:draft.cnpj,data:draft.date,mercado_id:draft.mercado_id,total:number(draft.total),texto_raw:draft.importacao_id?'':String(draft.texto_raw||'').slice(0,45000),
-        items:draft.items.map(item=>({...reviewPackage(item),description:item.description,raw_text:item.raw_text,barcode:item.barcode||'',produto_id:item.produto_id,quantity:item.quantity,unit_price:item.unit_price,total_price:item.total_price,ignorar:item.ignorar,acao:draft.sessao_compra_id?item.acao||'ALL':'ALL',remember_alias:Boolean(item.remember_alias),confidence_match:item.confidence_match}))};
+        items:draft.items.map(item=>({...reviewPackage(item),description:item.description,raw_text:item.raw_text,barcode:item.barcode||'',produto_id:item.produto_id,quantity:item.quantity,unit_price:item.unit_price,total_price:item.total_price,quantidade_estoque:number(item.quantidade_estoque)>0?number(item.quantidade_estoque):'',ignorar:item.ignorar,acao:draft.sessao_compra_id?item.acao||'ALL':'ALL',remember_alias:Boolean(item.remember_alias),confidence_match:item.confidence_match}))};
       const started=performance.now(),result=await server('confirmImportedPurchase',payload,opts({timeout:60000}));
       Perf.record('confirmImportedPurchase',performance.now()-started,result.perf);
       applyImportDelta(result);State.importDraft=null;closeDialog('ocrReviewDialog');
@@ -136,12 +136,12 @@ document.addEventListener('click',async event=>{
     if(action==='ocr-new-product'){collectImportReview();State.pendingOcrItem=index;const item=State.importDraft.items[index];closeDialog('ocrReviewDialog');openProduct();$('#productForm [name=produto]').value=titleCase(item.description);if(item.barcode){$('#productForm [name=barcode]').value=item.barcode;}}
   }catch(error){toast(error.message,'error');}
 });
-document.addEventListener('input',event=>{if(event.target.closest('#ocrReviewDialog')){if(event.target.matches('[data-review-field=quantity],[data-review-field=unit_price]'))syncReviewItemTotal(event.target.closest('[data-review-item]'));updateReviewTotals();}});
+document.addEventListener('input',event=>{if(event.target.closest('#ocrReviewDialog')){if(event.target.matches('[data-review-field=quantity],[data-review-field=unit_price]'))syncReviewItemTotal(event.target.closest('[data-review-item]'));if(event.target.matches('[data-review-field=quantity]'))syncReviewStock(event.target.closest('[data-review-item]'));if(event.target.matches('[data-review-field=quantidade_estoque]'))event.target.dataset.touched=event.target.value===''?'':'1';updateReviewTotals();}});
 document.addEventListener('change',event=>{
   if(event.target.id==='ocrSession'){const draft=collectImportReview();if(!draft)return;draft.sessao_compra_id=event.target.value;draft.reconcile_reason='manual';ImportPipeline.applySessionDefaults(draft);renderImportReview();return;}
   if(event.target.matches('[data-review-field=produto_id]')){
     if(State.importDraft?.sessao_compra_id){const draft=collectImportReview();ImportPipeline.applySessionDefaults(draft);renderImportReview();return;}
-    const card=event.target.closest('[data-review-item]');card.classList.toggle('unmatched',!event.target.value);updateReviewTotals();
+    const card=event.target.closest('[data-review-item]');card.classList.toggle('unmatched',!event.target.value);syncReviewStock(card);updateReviewTotals();
   }
   if(event.target.matches('[data-review-field=acao]'))updateReviewTotals();
 });
@@ -176,9 +176,28 @@ function reviewItemHtml(item,index){
     <label class="field"><span>Produto associado</span><select data-review-field="produto_id">${options}</select></label>
     <div class="ocr-match">${status}</div>${reviewActionHtml(item)}
     <div class="form-grid three"><label class="field"><span>Qtd.</span><input data-review-field="quantity" type="number" min="0" step="0.001" value="${number(item.quantity)}"></label><label class="field"><span>Unitário</span><input data-review-field="unit_price" type="number" min="0" step="0.01" value="${number(item.unit_price)}"></label><label class="field"><span>Total</span><input data-review-field="total_price" type="number" min="0" step="0.01" value="${number(item.total_price)}"></label></div>
+    <div class="review-stock" data-review-stock>${reviewStockHtml(item)}</div>
     <div class="form-grid"><label class="field"><span>Embalagem</span><input data-review-field="embalagem" value="${esc(item.embalagem||'')}" placeholder="ex.: 5 kg, 500 g, 12"></label><div class="field"><span>Preço por unidade</span><small class="meta" data-unit-price></small></div></div>
     <div class="row wrap"><label class="meta"><input data-review-field="ignorar" type="checkbox" ${item.ignorar?'checked':''}> Ignorar</label><label class="meta"><input data-review-field="remember_alias" type="checkbox" ${item.remember_alias?'checked':''}> Lembrar associação</label><button type="button" class="text-button" data-action="ocr-new-product" data-index="${index}">Cadastrar novo</button></div>
   </article>`;
+}
+
+/**
+ * Prévia do que entra no estoque (unidade de estoque v4.4): "Estoque: + 30 ovos".
+ * ESTIMADA (kg → unidades): contagem editável; vazio = estimativa pelo fator do produto.
+ */
+function reviewStockHtml(item){
+  const product=item.produto_id?productById(item.produto_id):null;if(!product)return '';
+  const p=stockProfile(product),qty=number(item.quantity),estimate=toStockQuantity(product,qty);
+  if(p.tipo==='ESTIMADA'){const value=number(item.quantidade_estoque)>0?number(item.quantidade_estoque):estimate;return `<label class="meta">Entra no estoque: ≈ <input data-review-field="quantidade_estoque" type="number" min="0" step="1" inputmode="numeric" value="${value}" ${number(item.quantidade_estoque)>0?'data-touched="1"':''} aria-label="Quantidade real que entra no estoque"> ${esc(unitLabel(p.unidade_estoque,2))} <small>(${formatQty(qty,3)} kg)</small></label>`;}
+  if(p.tipo==='UNIDADE')return '';
+  return `<small class="meta stock-hint">Entra no estoque: + ${esc(stockLabel(product,estimate))}</small>`;
+}
+function syncReviewStock(card){
+  if(!card)return;const box=$('[data-review-stock]',card),item=State.importDraft?.items[number(card.dataset.reviewItem)];if(!box||!item)return;
+  const input=$('[data-review-field=quantidade_estoque]',box);item.quantity=number($('[data-review-field=quantity]',card).value);item.produto_id=$('[data-review-field=produto_id]',card).value;
+  if(input&&input.dataset.touched){item.quantidade_estoque=number(input.value);}else item.quantidade_estoque='';
+  box.innerHTML=reviewStockHtml(item);
 }
 
 /** "17 itens · 13 alta confiança · 3 revisar · 1 não identificado" + alternar "Revisar apenas pendências". */
@@ -234,7 +253,7 @@ function updateReviewTotals(){updateReconcileSummary();let sum=0;$$('[data-revie
 function collectImportReview(){
   const draft=State.importDraft;if(!draft)return null;
   draft.establishment=$('#ocrEstablishment').value.trim();draft.cnpj=$('#ocrCnpj').value.replace(/\D/g,'');draft.date=$('#ocrDate').value;draft.total=number($('#ocrTotal').value);draft.mercado_id=$('#ocrMarket').value;
-  $$('[data-review-item]').forEach(card=>{const item=draft.items[number(card.dataset.reviewItem)];if(!item)return;$$('[data-review-field]',card).forEach(field=>{const key=field.dataset.reviewField;item[key]=field.type==='checkbox'?field.checked:field.type==='number'?number(field.value):field.value;});});
+  $$('[data-review-item]').forEach(card=>{const item=draft.items[number(card.dataset.reviewItem)];if(!item)return;$$('[data-review-field]',card).forEach(field=>{const key=field.dataset.reviewField;item[key]=field.type==='checkbox'?field.checked:field.type==='number'?number(field.value):field.value;});const stock=$('[data-review-field=quantidade_estoque]',card);if(!stock||!stock.dataset.touched)item.quantidade_estoque='';});
   return draft;
 }
 

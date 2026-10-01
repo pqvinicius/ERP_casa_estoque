@@ -3,7 +3,7 @@ function upsertListItem_(payload) {
   var productId = assertId_(payload.produto_id, 'Produto');
   var product = findRecord_(TABLES.PRODUCTS, 'produto_id', productId);
   assert_(product && truthy_(product.ativo), 'Produto ativo não encontrado.');
-  var quantity = Math.max(1, integer_(payload.quantidade, 1));
+  var quantity = qty_(payload.quantidade, 1); assert_(quantity > 0 && quantity < 100000, 'Quantidade inválida.');
   var priority = ['BAIXA','NORMAL','ALTA'].indexOf(upper_(payload.prioridade)) >= 0 ? upper_(payload.prioridade) : 'NORMAL';
   var records = readTable_(TABLES.LIST, {skipIncomplete: true}), id = text_(payload.lista_id), record;
   var changes = {quantidade: quantity, prioridade: priority, observacao: text_(payload.observacao)};
@@ -94,21 +94,23 @@ function planningHorizon_(config, sessions) {
  * necessidade = ⌈consumo × horizonte − estoque⌉ (quanto comprar para não faltar até a próxima compra).
  */
 function consumptionPlan_(stock, dailyConsumption, horizonDays) {
-  var daily = number_(dailyConsumption, 0); stock = Math.max(0, number_(stock, 0));
+  var daily = number_(dailyConsumption, 0); stock = Math.max(0, stockNum_(stock));
   if (!(daily > 0)) return {disponivel: false};
   var coverage = stock / daily;
-  return {disponivel: true, consumo_diario: daily, cobertura_dias: Math.round(coverage * 10) / 10, falta_em: isoDate_(new Date(now_().getTime() + coverage * DAY_MS_)), horizonte_dias: horizonDays, risco: coverage < horizonDays, necessidade: Math.max(0, Math.ceil(daily * horizonDays - stock - 1e-9))};
+  return {disponivel: true, consumo_diario: daily, cobertura_dias: Math.round(coverage * 10) / 10, falta_em: isoDate_(new Date(now_().getTime() + coverage * DAY_MS_)), horizonte_dias: horizonDays, risco: coverage < horizonDays, necessidade: Math.max(0, Math.round((daily * horizonDays - stock) * 1000) / 1000)};
 }
 
 /** Necessidades automáticas de um produto (sem MANUAL). stats: linha pública de PRODUCT_STATS (ou null). */
 function listNeeds_(product, stats, horizon, config) {
-  var needs = [], stock = Math.max(0, integer_(product.estoque_atual, 0)), minimum = Math.max(0, integer_(product.estoque_minimo, 0)), ideal = Math.max(minimum, integer_(product.estoque_ideal, minimum));
-  if (truthy_(product.lista_auto) && isLowStock_(stock, minimum, ideal)) needs.push({code: 'ESTOQUE_BAIXO', quantity: Math.max(1, ideal - stock)});
+  // Necessidades calculadas em UNIDADE DE ESTOQUE e convertidas para o que se compra (ex.: faltam 24 ovos → 1 bandeja).
+  var needs = [], profile = stockProfile_(product), stock = Math.max(0, stockNum_(product.estoque_atual)), minimum = Math.max(0, stockNum_(product.estoque_minimo)), ideal = Math.max(minimum, stockNum_(product.estoque_ideal));
+  var toBuy = function (stockNeed) { return toPurchaseQuantity_(product, Math.max(stockNeed, profile.passo)); };
+  if (truthy_(product.lista_auto) && isLowStock_(stock, minimum, ideal)) needs.push({code: 'ESTOQUE_BAIXO', quantity: toBuy(ideal - stock)});
   if (stats && truthy_(config.PREVISAO_ATIVA) && featureEnabled_('CONSUMPTION')) {
     var plan = consumptionPlan_(stock, stats.estimated_daily_consumption, horizon.dias);
-    if (plan.disponivel && plan.risco && plan.necessidade > 0) needs.push({code: 'PREVISAO', quantity: plan.necessidade});
+    if (plan.disponivel && plan.risco && plan.necessidade > 0) needs.push({code: 'PREVISAO', quantity: toBuy(plan.necessidade)});
   }
-  if (stats && truthy_(product.recorrente) && integer_(product.intervalo_dias, 0) > 0 && safeDate_(stats.last_purchase) && daysBetween_(stats.last_purchase, now_()) >= integer_(product.intervalo_dias, 0)) needs.push({code: 'RECORRENCIA', quantity: Math.max(1, ideal - stock)});
+  if (stats && truthy_(product.recorrente) && integer_(product.intervalo_dias, 0) > 0 && safeDate_(stats.last_purchase) && daysBetween_(stats.last_purchase, now_()) >= integer_(product.intervalo_dias, 0)) needs.push({code: 'RECORRENCIA', quantity: toBuy(ideal - stock)});
   return needs;
 }
 
@@ -129,8 +131,8 @@ function syncSmartList_() {
     }
     var protectedCodes = listReasons_(pending).filter(function (code) { return LIST_PROTECTED_REASONS_.indexOf(code) >= 0; }), manual = protectedCodes.length > 0;
     if (!needs.length && !manual) { pending.status = LIST_STATUS.REMOVED; updates.push(pending); return; }
-    var reasons = protectedCodes.concat(autoCodes), quantity = manual ? Math.max(integer_(pending.quantidade, 1), autoQuantity) : autoQuantity;
-    var before = text_(pending.motivos) + '|' + integer_(pending.quantidade, 1) + '|' + upper_(pending.origem);
+    var reasons = protectedCodes.concat(autoCodes), quantity = manual ? Math.max(qty_(pending.quantidade, 1), autoQuantity) : autoQuantity;
+    var before = text_(pending.motivos) + '|' + qty_(pending.quantidade, 1) + '|' + upper_(pending.origem);
     applyListReasons_(pending, reasons); pending.quantidade = quantity;
     if (before !== text_(pending.motivos) + '|' + quantity + '|' + upper_(pending.origem)) updates.push(pending);
   });

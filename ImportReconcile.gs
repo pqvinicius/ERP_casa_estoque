@@ -67,7 +67,7 @@ function reconcileImportItems_(items, alreadyByProduct) {
     var effective = item.acao === 'SKIP' ? 0 : item.acao === 'DIFF' ? Math.round((quantity - already) * 1000) / 1000 : quantity;
     if (!(effective > 0)) { skipped++; return; }
     var copy = Object.assign({}, item);
-    if (effective !== quantity) { copy.valor_total = roundMoney_(number_(item.valor_total, 0) > 0 ? number_(item.valor_total, 0) * effective / quantity : number_(item.preco_unitario, 0) * effective); copy.quantidade = effective; }
+    if (effective !== quantity) { copy.quantidade_estoque = ''; copy.valor_total = roundMoney_(number_(item.valor_total, 0) > 0 ? number_(item.valor_total, 0) * effective / quantity : number_(item.preco_unitario, 0) * effective); copy.quantidade = effective; }
     toStock.push(copy);
   });
   return {toStock: toStock, skipped: skipped};

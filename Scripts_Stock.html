@@ -12,9 +12,9 @@ const StockSync={
   queue(id){const product=productById(id);return this.queues[id]||(this.queues[id]={confirmed:number(product?.estoque_atual),pending:0,inFlight:false,timer:null,zero:false});},
   click(id,delta,eventTimeStamp){
     const product=productById(id);if(!product)return;
-    const queue=this.queue(id),before=number(product.estoque_atual),after=Math.max(0,before+delta),effective=after-before;
+    const queue=this.queue(id),before=number(product.estoque_atual),after=Math.max(0,Math.round((before+delta)*1000)/1000),effective=Math.round((after-before)*1000)/1000;
     if(!effective)return;
-    product.estoque_atual=after;product.stock_status=stockStatus(product);queue.pending+=effective;
+    product.estoque_atual=after;product.stock_status=stockStatus(product);queue.pending=Math.round((queue.pending+effective)*1000)/1000;
     this.paint(id);Perf.recordUi('ui_stock',eventTimeStamp);
     clearTimeout(queue.timer);queue.timer=setTimeout(()=>this.flush(id),this.DEBOUNCE_MS);
   },
@@ -73,12 +73,14 @@ const StockSync={
   paint(id){
     const product=productById(id);if(!product)return;const queue=this.queues[id],syncing=Boolean(queue&&(queue.inFlight||queue.pending||queue.zero));
     $$(`[data-product-card="${CSS.escape(String(id))}"]`).forEach(card=>{
-      const value=$('[data-stock-value]',card);if(value)value.textContent=product.estoque_atual;
+      const value=$('[data-stock-value]',card),profile=stockProfile(product);if(value)value.textContent=formatQty(product.estoque_atual,profile.decimais);
+      const unit=$('[data-stock-unit]',card);if(unit)unit.textContent=profile.tipo==='UNIDADE'?'':unitLabel(profile.unidade_estoque,product.estoque_atual);
+      const hint=$('[data-stock-hint]',card);if(hint)hint.textContent=packagesHint(product);
       const dot=$('.status-dot',card);if(dot)dot.className=`status-dot ${product.stock_status}`;
       const label=$('[data-stock-label]',card);if(label)label.textContent={low:'Estoque baixo',warning:'Próximo do mínimo',healthy:'Estoque saudável'}[product.stock_status];
       card.classList.toggle('syncing',syncing);
     });
-    $$(`[data-scan-stock-value="${CSS.escape(String(id))}"]`).forEach(node=>node.textContent=product.estoque_atual);
+    $$(`[data-scan-stock-value="${CSS.escape(String(id))}"]`).forEach(node=>node.textContent=stockLabel(product));
     const favorite=State.data.favorites.find(item=>String(item.produto_id)===String(id));if(favorite)favorite.estoque_atual=product.estoque_atual;
   },
   hasPending(){return Object.values(this.queues).some(queue=>queue.pending||queue.inFlight||queue.zero);}

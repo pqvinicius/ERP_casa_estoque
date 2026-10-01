@@ -1,0 +1,38 @@
+<script>
+/**
+ * Unidade de estoque no frontend (lógica pura, mesma regra de StockUnits.gs; testável em Node).
+ * UNIDADE: 1 = 1 · CONTAGEM: 1 bandeja = 30 ovos (exata) · ESTIMADA: 1 kg ≈ 6 maçãs (aproximada) · MEDIDA: kg/L decimal.
+ */
+const STOCK_TYPE_LABELS={UNIDADE:'Por unidade/embalagem',CONTAGEM:'Por quantidade interna (ovos, rolos…)',ESTIMADA:'Compra por kg, controla por unidade',MEDIDA:'Por peso/volume (kg, L)'};
+const INVARIANT_UNITS=['kg','g','L','ml','un'];
+const IRREGULAR_PLURALS={'pão':'pães','mão':'mãos','grão':'grãos','limão':'limões','melão':'melões','mamão':'mamões'};
+
+function stockProfile(product){
+  product=product||{};const types=['UNIDADE','CONTAGEM','ESTIMADA','MEDIDA'],type=types.includes(String(product.tipo_estoque||'').toUpperCase())?String(product.tipo_estoque).toUpperCase():'UNIDADE';
+  let factor=Number(product.fator_conversao)||0;if(type==='UNIDADE'||type==='MEDIDA'||!(factor>0))factor=1;
+  const legacy=String(product.unidade_padrao||'unidade');let stockUnit=String(product.unidade_estoque||'')||(type==='MEDIDA'?'kg':type==='ESTIMADA'?'un':legacy);
+  if(type==='MEDIDA'&&!['kg','L'].includes(stockUnit))stockUnit='kg';
+  const buyUnit=type==='ESTIMADA'?'kg':type==='MEDIDA'?stockUnit:(String(product.unidade_compra||'')||legacy);
+  const decimals=type==='MEDIDA'?Math.min(3,Math.max(0,Number.isFinite(Number(product.decimais_estoque))&&product.decimais_estoque!==''?Number(product.decimais_estoque):2)):0;
+  let step=Number(product.passo_estoque)||0;if(!(step>0))step=type==='MEDIDA'?0.1:1;if(type!=='MEDIDA')step=Math.max(1,Math.round(step));
+  return {tipo:type,unidade_estoque:stockUnit,unidade_compra:buyUnit,fator:factor,passo:step,decimais:decimals,conversao:type==='CONTAGEM'?'EXATA':type==='ESTIMADA'?'APROXIMADA':'DIRETA',compra_fracionada:type==='ESTIMADA'||type==='MEDIDA'};
+}
+function roundStockValue(profile,value){const f=10**profile.decimais;return Math.max(0,Math.round((Number(value)||0)*f)/f);}
+function toStockQuantity(product,purchased){const p=stockProfile(product);return roundStockValue(p,Math.round((Number(purchased)||0)*1000)/1000*p.fator);}
+function toPurchaseQuantity(product,stockNeeded){const p=stockProfile(product),need=Math.round((Number(stockNeeded)||0)*1000)/1000;if(!(need>0))return 0;return p.compra_fracionada?Math.max(0.1,Math.ceil(need/p.fator*10-1e-9)/10):Math.max(1,Math.ceil(need/p.fator-1e-9));}
+function formatQty(value,decimals=3){return Number(value||0).toLocaleString('pt-BR',{maximumFractionDigits:decimals});}
+/** Plural em português: singular para 0 < |x| < 2 ("1,6 rolo"), plural para 0 e ≥ 2. Unidades de medida não variam. */
+function unitLabel(unit,amount){unit=String(unit||'');const n=Math.abs(Number(amount)||0);if(!unit||INVARIANT_UNITS.includes(unit)||(n>0&&n<2)||/s$/.test(unit))return unit;const lower=unit.toLowerCase();if(IRREGULAR_PLURALS[lower])return IRREGULAR_PLURALS[lower];if(/ão$/.test(unit))return unit.replace(/ão$/,'ões');if(/[aeiouáéíóúâêôãõ]$/i.test(unit))return `${unit}s`;if(/[rz]$/i.test(unit))return `${unit}es`;if(/il$/i.test(unit))return unit.replace(/il$/i,'is');if(/l$/i.test(unit))return unit.replace(/l$/i,'is');return `${unit}s`;}
+/** "28 ovos" · "1,6 kg" · "3 unidades". */
+function stockLabel(product,value){const p=stockProfile(product),amount=value==null?product?.estoque_atual:value;return `${formatQty(amount,p.decimais||0)} ${unitLabel(p.unidade_estoque,amount)}`.trim();}
+/** "1 bandeja" · "2,3 kg". */
+function purchaseLabel(product,quantity){const p=stockProfile(product);return `${formatQty(quantity,p.compra_fracionada?2:0)} ${unitLabel(p.unidade_compra,quantity)}`.trim();}
+/** "≈ 0,93 bandeja" (somente CONTAGEM e ESTIMADA). */
+function packagesHint(product,stock){
+  const p=stockProfile(product),value=Number(stock==null?product?.estoque_atual:stock)||0;
+  if(p.tipo==='CONTAGEM')return `≈ ${formatQty(value/p.fator,2)} ${unitLabel(p.unidade_compra,value/p.fator)}`;
+  if(p.tipo==='ESTIMADA')return `≈ ${formatQty(value/p.fator,2)} kg`;
+  return '';
+}
+if(typeof module!=='undefined')module.exports={stockProfile,toStockQuantity,toPurchaseQuantity,roundStockValue,stockLabel,purchaseLabel,packagesHint,unitLabel,formatQty};
+</script>

@@ -1,4 +1,4 @@
-# Checklist pós-deploy (v4.3.1)
+# Checklist pós-deploy (v4.4.0)
 
 Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) e no dispositivo indicado.
 
@@ -6,7 +6,7 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 
 1. `migrateToLatestVersion()` → `ok: true`, `avisos: []`.
 2. `healthCheck()` → `ok: true`, `contagens.orfaos = 0`.
-3. `runRegressionTests()` → `failed: 0` (87 casos, planilhas temporárias; tokens e cotas reais são preservados).
+3. `runRegressionTests()` → `failed: 0` (94 casos, planilhas temporárias; tokens e cotas reais são preservados).
 
 4. No projeto DEV: executar `setEnvironmentDev` → o selo **DEV** aparece no topo. No real: executar `setEnvironmentProd` → sem selo.
 6. Depois da migração, as abas `PRODUCT_STATS`, `MONTHLY_STATS`, `CATEGORY_STATS` e `MARKET_STATS` existem; após abrir o app, têm linhas (se houver compras). *Diagnóstico* mostra "estatísticas: atualizadas hoje".
@@ -19,6 +19,14 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 - Alterne `+`/`−` rápido terminando no valor inicial: nenhuma execução.
 - Modo avião + `+`: o valor volta ao anterior com aviso.
 - Configurações › Diagnóstico: registre P50/P95 de `adjustStock`, `saveMarket`, `saveSettings`, `healthCheck` (meta backend simples: P50 < 1 s, P95 < 2,5 s).
+
+## 2.1 Unidade de estoque (v4.4)
+
+- Cadastrar *Ovos* como **Por quantidade interna**: embalagem `bandeja`, unidade `ovo`, 30 por bandeja; atual 28, mínimo 6, ideal 30. O card mostra **28 ovos · ≈ 0,93 bandeja**; `+` vai a 29.
+- Baixar para 5 ovos: a lista sugere **1 bandeja (30 ovos)**.
+- Cadastrar *Maçã* como **Compro por kg, controlo por unidade** (≈ 6 por kg). Na compra rápida, 2,3 kg sugere ≈ 14; corrigir para 13 → o estoque sobe 13; em `COMPRAS`, `quantidade = 2,3` e `quantidade_estoque = 13`.
+- Cadastrar *Carne* como **Por peso/volume** (kg): os botões mudam ± 0,1 kg e o mercado aceita 1,25 kg.
+- Produto antigo (sem tipo): comportamento idêntico ao anterior.
 
 ## 3. Modo mercado
 
