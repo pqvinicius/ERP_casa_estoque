@@ -1,4 +1,4 @@
-# Checklist pós-deploy (v4.3.0)
+# Checklist pós-deploy (v4.3.1)
 
 Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) e no dispositivo indicado.
 
@@ -8,7 +8,7 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 2. `healthCheck()` → `ok: true`, `contagens.orfaos = 0`.
 3. `runRegressionTests()` → `failed: 0` (87 casos, planilhas temporárias; tokens e cotas reais são preservados).
 
-4. No projeto DEV: `setEnvironment('DEV')` → o selo **DEV** aparece no topo. No real: `setEnvironment('PROD')` → sem selo.
+4. No projeto DEV: executar `setEnvironmentDev` → o selo **DEV** aparece no topo. No real: executar `setEnvironmentProd` → sem selo.
 6. Depois da migração, as abas `PRODUCT_STATS`, `MONTHLY_STATS`, `CATEGORY_STATS` e `MARKET_STATS` existem; após abrir o app, têm linhas (se houver compras). *Diagnóstico* mostra "estatísticas: atualizadas hoje".
 5. *Configurações › Recursos*: desligar "OCR do Google Drive" → o botão some da foto do cupom; religar.
 

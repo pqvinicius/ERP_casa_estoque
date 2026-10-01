@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 4.3.0` · `SCHEMA_VERSION 15`.
+- **Versão:** `APP_VERSION 4.3.1` · `SCHEMA_VERSION 15`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -273,7 +273,7 @@ Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.
 
 Use **duas planilhas, dois projetos Apps Script e o mesmo código**:
 1. Faça uma cópia da planilha real (*Arquivo › Fazer uma cópia*) — o projeto de script vinculado é copiado junto. Essa cópia é o **DEV**.
-2. Em cada projeto, rode no editor `setEnvironment('DEV')` ou `setEnvironment('PROD')`. Em DEV o app mostra o selo vermelho **DEV** no topo e o relatório de desempenho é marcado com o ambiente.
+2. Em cada projeto, no editor, selecione na lista de funções e execute **`setEnvironmentDev`** (cópia de testes) ou **`setEnvironmentProd`** (planilha real) — o botão *Executar* não passa argumentos, por isso existem essas duas funções. Em DEV o app mostra o selo vermelho **DEV** no topo e o relatório de desempenho é marcado com o ambiente.
 3. Com `clasp`: crie `.clasp.dev.json` e `.clasp.prod.json` (`{"scriptId":"…","rootDir":"."}`) e publique com `dev/clasp-env.sh dev` (testes + push) e, depois de validado, `dev/clasp-env.sh prod deploy`.
 4. Teste migração, reset, OCR novo e flags **sempre no DEV** antes do PROD.
 
