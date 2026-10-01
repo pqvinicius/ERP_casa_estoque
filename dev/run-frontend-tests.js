@@ -5,6 +5,7 @@ const core = loadHtmlScript('Scripts_ImportCore.html');
 const planning = loadHtmlScript('Scripts_Planning.html');
 const sync = loadHtmlScript('Scripts_SyncCore.html');
 const units = loadHtmlScript('Scripts_StockUnits.html');
+const locations = loadHtmlScript('Scripts_Locations.html');
 const results = [];
 function test(name, fn) { try { fn(); results.push(['PASSOU', name, '']); } catch (error) { results.push(['FALHOU', name, error.message]); } }
 function assert(condition, message) { if (!condition) throw new Error(message); }
@@ -186,6 +187,35 @@ test('unidade de estoque: rótulos "28 ovos ≈ 0,93 bandeja", plural PT e medid
   assert(units.stockLabel(EGGS) === '28 ovos' && units.packagesHint(EGGS) === '≈ 0,93 bandeja' && units.purchaseLabel(EGGS, 2) === '2 bandejas', units.stockLabel(EGGS) + ' | ' + units.packagesHint(EGGS));
   assert(units.stockLabel(MEAT) === '1,6 kg' && units.packagesHint(MEAT) === '' && units.stockLabel(APPLE) === '5 maçãs' && units.packagesHint(APPLE) === '≈ 0,83 kg', units.stockLabel(APPLE));
   assert(units.unitLabel('pão', 3) === 'pães' && units.unitLabel('rolo', 1) === 'rolo' && units.unitLabel('barril', 2) === 'barris' && units.unitLabel('limão', 0) === 'limões' && units.unitLabel('kg', 5) === 'kg', 'plural');
+});
+
+
+/* ------------------------------ Locais da casa (v4.5) ------------------------------ */
+const HOUSE = [
+  {produto_id: 'a', produto: 'Leite', local_estoque: 'Geladeira', estoque_atual: 0, estoque_minimo: 2, stock_status: 'low'},
+  {produto_id: 'b', produto: 'Queijo', local_estoque: 'Geladeira ', estoque_atual: 3, estoque_minimo: 2, stock_status: 'warning'},
+  {produto_id: 'c', produto: 'Manteiga', local_estoque: 'Geladeira', estoque_atual: 1, estoque_minimo: 2, stock_status: 'low'},
+  {produto_id: 'd', produto: 'Iogurte', local_estoque: 'Geladeira', estoque_atual: 6, estoque_minimo: 2, stock_status: 'healthy'},
+  {produto_id: 'e', produto: 'Arroz', local_estoque: 'Despensa', estoque_atual: 4, estoque_minimo: 1, stock_status: 'healthy'},
+  {produto_id: 'f', produto: 'Sabonete', local_estoque: 'Banheiro', estoque_atual: 1, estoque_minimo: 1, stock_status: 'warning'},
+  {produto_id: 'g', produto: 'Pilhas', local_estoque: '', estoque_atual: 0, estoque_minimo: 0, stock_status: 'low'}
+];
+
+test('locais: agrupa por local (espaços ignorados), conta acabando/zerados e ordena por criticidade', () => {
+  const index = locations.buildLocationIndex(HOUSE), names = index.map(e => e.name);
+  assert(names.join('|') === 'Geladeira|Banheiro|Despensa|Sem local', names.join('|'));
+  const fridge = index[0];
+  assert(fridge.total === 4 && fridge.low === 2 && fridge.warning === 1 && fridge.zero === 1, JSON.stringify({t: fridge.total, l: fridge.low, w: fridge.warning, z: fridge.zero}));
+  assert(fridge.ending.map(p => p.produto).join(',') === 'Leite,Manteiga,Queijo' && fridge.available.map(p => p.produto).join(',') === 'Iogurte', 'acabando: ' + fridge.ending.map(p => p.produto));
+  assert(fridge.icon === 'kitchen' && index[3].key === locations.NO_LOCATION_KEY && index[3].icon === 'help' && locations.locationIcon('Despensa') === 'shelves', 'ícones');
+});
+
+test('locais: o que acaba só aparece no seu local; busca filtra dentro do local sem mudar as contagens', () => {
+  const index = locations.buildLocationIndex(HOUSE), pantry = index.find(e => e.name === 'Despensa');
+  assert(!pantry.ending.length && pantry.available.length === 1, 'despensa não deveria ter itens acabando');
+  const filtered = locations.filterLocationProducts(index[0], 'mant');
+  assert(filtered.ending.length === 1 && !filtered.available.length && filtered.total === 4 && filtered.low === 2, JSON.stringify(filtered.ending));
+  assert(!locations.buildLocationIndex([]).length && locations.filterLocationProducts(index[0], '') === index[0], 'vazio / sem busca');
 });
 
 results.forEach(([status, name, error]) => console.log(`${status}  ${name}${error ? '  → ' + error : ''}`));

@@ -21,6 +21,7 @@
     </section>
 
     <section class="view" data-view="stock">
+      <div class="segmented stock-tabs"><button class="active" data-stock-tab="products">Produtos</button><button data-stock-tab="locations">Locais <i id="locationTabCount" class="tab-count"></i></button></div>
       <div class="toolbar-card">
         <label class="searchbox"><span class="material-symbols-rounded">search</span><input id="stockSearch" type="search" placeholder="Buscar produto" autocomplete="off"></label>
         <button class="icon-button filter-button" data-action="toggle-stock-filters" aria-label="Filtros"><span class="material-symbols-rounded">tune</span></button>
@@ -31,8 +32,9 @@
         <select id="filterLocal" aria-label="Local"><option value="">Todos os locais</option></select>
         <select id="stockSort" aria-label="Ordenação"><option value="category">Categoria</option><option value="name">Nome</option><option value="stock">Menor estoque</option></select>
       </div>
-      <div id="categoryChips" class="chips"></div>
-      <div id="stockList"></div>
+      <div id="stockProductsPane"><div id="categoryChips" class="chips"></div>
+      <div id="stockList"></div></div>
+      <div id="locationsPane" class="hidden"></div>
     </section>
 
     <section class="view" data-view="list">

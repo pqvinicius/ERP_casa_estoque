@@ -1,4 +1,4 @@
-# Checklist pós-deploy (v4.4.0)
+# Checklist pós-deploy (v4.5.0)
 
 Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) e no dispositivo indicado.
 
@@ -27,6 +27,14 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 - Cadastrar *Maçã* como **Compro por kg, controlo por unidade** (≈ 6 por kg). Na compra rápida, 2,3 kg sugere ≈ 14; corrigir para 13 → o estoque sobe 13; em `COMPRAS`, `quantidade = 2,3` e `quantidade_estoque = 13`.
 - Cadastrar *Carne* como **Por peso/volume** (kg): os botões mudam ± 0,1 kg e o mercado aceita 1,25 kg.
 - Produto antigo (sem tipo): comportamento idêntico ao anterior.
+
+## 2.2 Locais da casa (v4.5)
+
+- Preencher **Local** em alguns produtos (ex.: Leite → Geladeira; Arroz → Despensa).
+- *Estoque › Locais*: cada local aparece com o total de itens e os selos de "abaixo/perto do mínimo".
+- Abrir *Geladeira*: **Acabando aqui** lista só itens da geladeira; nenhum item da despensa aparece. `+` no leite muda o número na hora.
+- Buscar "leite" dentro do local filtra; voltar (←) retorna à grade; *Produtos* volta à lista normal.
+- Conferir no celular (360 px) e no desktop: sem rolagem horizontal.
 
 ## 3. Modo mercado
 
