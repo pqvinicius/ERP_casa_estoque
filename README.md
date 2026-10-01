@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 4.5.0` · `SCHEMA_VERSION 16`.
+- **Versão:** `APP_VERSION 4.6.0` · `SCHEMA_VERSION 16`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -49,7 +49,7 @@ Regras: domínio não chama `SpreadsheetApp` diretamente; abas derivadas (`*_STA
 | `DriveOcr.gs` | OCR gratuito do Google Drive (arquivo temporário excluído no mesmo pedido) |
 | `AiExtract.gs` | Leitura de cupom por IA (Gemini, plano gratuito) — opcional, desligada por padrão |
 | `Imports.gs` | Rascunhos de importação, aliases, `confirmImportedPurchase()` em batch |
-| `ImportReconcile.gs` | Associar cupom/QR a uma compra **já registrada**: nota já importada (chave de 44 dígitos), compras recentes com itens, ações por item (não somar / somar a diferença / somar tudo) |
+| `ImportReconcile.gs` | Associar cupom/QR a uma compra **já registrada**: nota já importada (chave de 44 dígitos), compras recentes com itens, tratamento por item (já registrado / só o que falta / tudo / ignorar) |
 | `Nfce.gs` | Interpretação do QR da NFC-e, consulta pública gratuita (sem contorno de CAPTCHA) e leitura do texto colado da página |
 | `Stats.gs` | Analytics materializado: reconstrução das abas `*_STATS`, janelas móveis de preço, consumo aparente, leitura barata no boot |
 | `Insights.gs` | Price Intelligence, preço por mercado com amostra, orçamento por categoria, projeção do mês pelo ritmo histórico, contexto da compra (fora do padrão) |
@@ -271,7 +271,8 @@ Embalagem comprada ≠ unidade de consumo. No cadastro, *Como você controla o e
 - **Matching** (sem IA): barcode → alias → nome exato → marca + nome → similaridade (tokens + Jaro-Winkler + Levenshtein). `≥ 0,93` forte (pré-selecionado), `0,80–0,929` sugestão (um toque para aceitar), `< 0,80` sem associação. Nenhum item é gravado sem **Confirmar importação**.
 - **NFC-e (diagnóstico)**: se a consulta falhar, a tela mostra o motivo real (permissão, certificado, HTTP, rede) e oferece *Tentar novamente*. No editor, `diagnoseLastNfce()` consulta a última NFC-e lida e registra no log o que o portal devolveu (sem gravar nada).
 - **NFC-e**: QR interpretado localmente (URL, chave, UF, CNPJ, modelo). Uma consulta gratuita à página pública (`https://*.gov.br`); se houver CAPTCHA, bloqueio ou falha, **não há contorno** — o app oferece: **Abrir nota no navegador e colar** (a página abre no seu navegador, com a sua conexão; você copia o conteúdo e cola no app, que lê os itens com o mesmo parser por texto/HTML), foto do cupom, galeria ou entrada manual. *Colar texto da NFC-e* também está no menu da câmera.
-- **Associar a uma compra já registrada (anti-duplicação)**: na revisão, o bloco *Esta compra já foi registrada no app?* lista as compras finalizadas dos últimos 45 dias. Se a mesma NFC-e (chave de 44 dígitos do QR, da página colada ou do texto do cupom, com DV validado) já foi importada, a compra dela vem selecionada com aviso. Senão, o app sugere a compra mais parecida (produtos em comum, data, mercado, total). Para cada item, a ação sugerida é: **já registrado — não somar**, **somar só a diferença** (cupom com mais unidades que a compra) ou **somar tudo** (item que não estava na compra). Os itens somados entram no estoque e passam a compor aquela compra (total e número de itens atualizados, sem criar compra nova). O backend recalcula o que já está registrado e **bloqueia** importar de novo, como compra nova, uma NFC-e já importada; isso só é permitido com confirmação explícita.
+- **Associar a uma compra já registrada (anti-duplicação)**: na revisão, o bloco *Este cupom é de uma compra que você já registrou?* (Não, compra nova · Sim, vincular) lista as compras finalizadas dos últimos 45 dias. Se a mesma NFC-e (chave de 44 dígitos do QR, da página colada ou do texto do cupom, com DV validado) já foi importada, a compra dela vem selecionada com aviso. Senão, o app sugere a compra mais parecida (produtos em comum, data, mercado, total). Cada item tem *Como tratar este item?*: **Já estava registrado nesta compra** (+0; fica no resumo da importação e ensina o alias), **Somar apenas o que falta** (compra tem 2, cupom mostra 3 → +1), **Adicionar toda a quantidade do cupom** ou **Ignorar este item** (sacola, desconto, leitura errada: não entra na compra, no resumo nem no aprendizado). Os itens somados entram no estoque e passam a compor aquela compra (total e número de itens atualizados, sem criar compra nova). O backend recalcula o que já está registrado e **bloqueia** importar de novo, como compra nova, uma NFC-e já importada; isso só é permitido com confirmação explícita.
+- **Impacto antes de confirmar (v4.6)**: cada item mostra um selo — ✓ *Já registrado* (Estoque +0), △ *Diferença*, + *Novo*, ⚠ *Soma de novo*, — *Ignorado* — com a quantidade na unidade de estoque. Acima do botão, *O que vai acontecer* conta as situações e lista o **estoque que será adicionado por produto** (sem somar unidades diferentes); o botão diz quantos produtos mudam (ou "nada muda no estoque"). *Adicionar toda a quantidade* num item que já tinha quantidade registrada pede confirmação, porque duplica estoque. A regra de cálculo (`importItemEffect`) é a mesma de `reconcileImportItems_` no backend.
 - **Pipeline**: `BARCODE | OCR | NFCE | MANUAL → ParsedPurchase → Normalize → Match → Review → Confirm → Persist` (`confirmImportedPurchase` grava estoque, compras, movimentações, aliases, sessão e importação em um lock curto e devolve deltas).
 
 ## 9. Testes
@@ -282,8 +283,8 @@ Embalagem comprada ≠ unidade de consumo. No cadastro, *Como você controla o e
 | `runPerformanceBenchmark()` (editor do Apps Script) | P50/P95/máx **somente dos endpoints** (estoque, mercado, configurações, cancelamento, healthCheck, boot) em planilha temporária com volume realista |
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido e **governança da documentação** (versão e contagem real de testes em README, CHANGELOG, ROADMAP e checklist) |
 | `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
-| `node dev/run-frontend-tests.js` | 36 casos de lógica pura: locais da casa, unidade de estoque (perfis, conversões, rótulos), fila offline, sync local-first, alias por mercado e resumo da revisão, planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
-| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 51 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
+| `node dev/run-frontend-tests.js` | 38 casos de lógica pura: impacto da revisão de importação, locais da casa, unidade de estoque (perfis, conversões, rótulos), fila offline, sync local-first, alias por mercado e resumo da revisão, planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
+| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 52 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
 | `node dev/benchmark.js <versão_anterior>` | custo por operação (chamadas ao Sheets e células) — não mede tempo real |
 
 Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.

@@ -218,6 +218,29 @@ test('locais: o que acaba só aparece no seu local; busca filtra dentro do local
   assert(!locations.buildLocationIndex([]).length && locations.filterLocationProducts(index[0], '') === index[0], 'vazio / sem busca');
 });
 
+
+/* ------------------------------ Import Review 2.0 (v4.6): impacto antes de confirmar ------------------------------ */
+test('revisão 2.0: arroz já registrado +0, café só a diferença +1, leite novo +2, sacola ignorada', () => {
+  const items = [
+    {produto_id: 'ARROZ', quantity: 1}, {produto_id: 'CAFE', quantity: 3}, {produto_id: 'LEITE', quantity: 2}, {produto_id: '', quantity: 1, description: 'SACOLA', ignorar: true}
+  ];
+  const allocation = core.allocateAgainstSession(items, [{produto_id: 'ARROZ', quantidade: 1}, {produto_id: 'CAFE', quantidade: 2}]);
+  items.forEach((item, i) => { item.already = allocation[i].already; item.acao = allocation[i].action; });
+  const impact = core.importImpactSummary(items, true);
+  assert(impact.effects.map(e => e.status).join(',') === 'SKIP,DIFF,NEW,IGNORED', impact.effects.map(e => e.status).join(','));
+  assert(impact.effects.map(e => e.quantity).join(',') === '0,1,2,0', impact.effects.map(e => e.quantity).join(','));
+  assert(impact.counts.SKIP === 1 && impact.counts.DIFF === 1 && impact.counts.NEW === 1 && impact.counts.IGNORED === 1 && impact.counts.UNMATCHED === 0, JSON.stringify(impact.counts));
+  assert(impact.stock.map(e => e.produto_id + '+' + e.quantity).join(',') === 'CAFE+1,LEITE+2' && impact.changes === 2, JSON.stringify(impact.stock));
+});
+
+test('revisão 2.0: "somar tudo" em item já registrado vira REPEAT (alerta); compra nova soma tudo; sem produto conta como pendente', () => {
+  const repeat = core.importItemEffect({produto_id: 'CAFE', quantity: 3, already: 2, acao: 'ALL'}, true);
+  assert(repeat.status === 'REPEAT' && repeat.quantity === 3 && repeat.already === 2, JSON.stringify(repeat));
+  const fresh = core.importImpactSummary([{produto_id: 'CAFE', quantity: 3, already: 2, acao: 'SKIP'}, {produto_id: 'CAFE', quantity: 1}, {produto_id: '', quantity: 1}], false);
+  assert(fresh.effects.every(e => e.status === 'NEW') && fresh.stock[0].quantity === 4 && fresh.counts.UNMATCHED === 1, JSON.stringify(fresh));
+  assert(core.importItemEffect({produto_id: 'X', quantity: 2, already: 2, acao: 'DIFF'}, true).quantity === 0, 'DIFF sem excedente soma 0');
+});
+
 results.forEach(([status, name, error]) => console.log(`${status}  ${name}${error ? '  → ' + error : ''}`));
 const failed = results.filter(r => r[0] === 'FALHOU').length;
 console.log(`\nTotal: ${results.length - failed} passaram, ${failed} falharam`);
