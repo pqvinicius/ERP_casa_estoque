@@ -1,4 +1,4 @@
-# Checklist pós-deploy (v4.5.0)
+# Checklist pós-deploy (v4.6.0)
 
 Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) e no dispositivo indicado.
 
@@ -35,6 +35,15 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 - Abrir *Geladeira*: **Acabando aqui** lista só itens da geladeira; nenhum item da despensa aparece. `+` no leite muda o número na hora.
 - Buscar "leite" dentro do local filtra; voltar (←) retorna à grade; *Produtos* volta à lista normal.
 - Conferir no celular (360 px) e no desktop: sem rolagem horizontal.
+
+## 2.3 Revisão de importação 2.0 (v4.6)
+
+- Registrar no modo mercado *Arroz 1* e *Café 2*. Depois, ler um cupom com *Arroz 1, Café 3, Leite 2, Sacola*.
+- Escolher **Sim, vincular a uma compra existente** e a compra acima. Os selos devem ser: Arroz **✓ Já registrado · Estoque +0**, Café **△ Diferença · +1**, Leite **+ Novo · +2**.
+- Na sacola, escolher **Ignorar este item** → selo **— Ignorado**.
+- *O que vai acontecer* lista Café +1 e Leite +2; o botão diz "Confirmar e aplicar (2 produtos no estoque)".
+- Mudar o arroz para **Adicionar toda a quantidade do cupom** → selo **⚠ Soma de novo**; ao confirmar, aparece "Somar de novo?". Cancelar e voltar para *Já estava registrado*.
+- Confirmar: estoque de arroz igual, café +1, leite +2; a sacola não aparece em `COMPRAS` nem no histórico da importação.
 
 ## 3. Modo mercado
 

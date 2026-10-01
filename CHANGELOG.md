@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 4.6.0 | 16 | 2026-10-01 | Não | Sim | Revisão de importação 2.0: tratamento por item em linguagem clara e impacto no estoque antes de confirmar |
 | 4.5.0 | 16 | 2026-10-01 | Não | Sim | Estoque › Locais: o que tem e o que está acabando em cada local da casa |
 | 4.4.0 | 16 | 2026-10-01 | Automática no 1º acesso | Sim | Unidade de estoque: embalagem de compra ≠ unidade de consumo |
 | 4.3.1 | 15 | 2026-10-01 | Não | Sim | Hotfix: `setEnvironmentProd`/`setEnvironmentDev` para executar no editor |
@@ -33,6 +34,32 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [4.6.0] — 2026-10-01 · schema 16
+
+Melhoria de clareza e segurança na revisão de cupom/QR vinculado a uma compra já registrada. A lógica anti-duplicação do backend (`ImportReconcile.gs`) não mudou.
+
+### Alterado
+- **Vínculo com compra existente**: *Este cupom é de uma compra que você já registrou?* com **Não, esta é uma compra nova** / **Sim, vincular a uma compra existente** (a lista de compras aparece só no "Sim"), e a explicação "o app confere item por item…".
+- **Tratamento por item** (*Como tratar este item?*), substituindo o seletor de ação e a caixa *Ignorar* separada:
+  - **Já estava registrado nesta compra** — não altera o estoque (`SKIP`);
+  - **Somar apenas o que falta** — "a compra tem 2, o cupom mostra 3 → adiciona 1" (`DIFF`);
+  - **Adicionar toda a quantidade do cupom** — com aviso "pode duplicar" quando já havia quantidade registrada (`ALL`);
+  - **Ignorar este item** — sacola, desconto, leitura errada: não entra na compra nem altera o estoque.
+- Trocar o produto de um item recalcula só aquele item; antes, recalculava as ações de todos.
+
+### Adicionado
+- **Selo de impacto por item**: ✓ Já registrado (Estoque +0) · △ Diferença · + Novo · ⚠ Soma de novo · — Ignorado, com quantidade na unidade de estoque (ex.: "+30 ovos").
+- **"O que vai acontecer"** logo acima do botão: contagem por situação e **estoque que será adicionado por produto**. O botão passa a dizer o efeito: "Confirmar e aplicar (N produtos no estoque)" ou "Confirmar (nada muda no estoque)".
+- **Confirmação extra** quando algum item "soma de novo" uma quantidade já registrada.
+- `importItemEffect` / `importImpactSummary` (lógica pura em `Scripts_ImportCore.html`, testada em Node), espelho de `reconcileImportItems_`.
+
+### Migração
+- Não há.
+
+### Implantação
+- **Atualizados:** `Config.gs`, `Camera.html`, `Styles.html`, `Scripts_ImportCore.html`, `Scripts_Review.html`.
+- **Nova implantação:** obrigatória.
 
 ## [4.5.0] — 2026-10-01 · schema 16
 

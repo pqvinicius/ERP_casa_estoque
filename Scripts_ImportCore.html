@@ -219,6 +219,34 @@ function allocateAgainstSession(items,sessionItems){
     return {already,action:already<=0?'ALL':already>=quantity?'SKIP':'DIFF'};
   });
 }
+/**
+ * Efeito de UM item no estoque (em unidade de compra), igual a reconcileImportItems_() no backend:
+ *   IGNORED  → fora da compra e do estoque;
+ *   SKIP     → já registrado: +0 (o item fica no resumo da importação e ensina o alias);
+ *   DIFF     → só o que excede o já registrado;
+ *   NEW      → item que não estava registrado: soma tudo;
+ *   REPEAT   → "somar tudo" num item que JÁ tinha quantidade registrada (soma de novo: risco de duplicar).
+ * linked = a importação está vinculada a uma compra existente. item.already vem de allocateAgainstSession().
+ */
+function importItemEffect(item,linked){
+  if(item.ignorar)return {status:'IGNORED',quantity:0,already:0};
+  const quantity=Number(item.quantity)||0,already=linked?Math.min(Math.max(0,Number(item.already)||0),quantity):0,action=linked?String(item.acao||'ALL'):'ALL';
+  if(action==='SKIP')return {status:'SKIP',quantity:0,already};
+  if(action==='DIFF')return {status:'DIFF',quantity:Math.max(0,Math.round((quantity-already)*1000)/1000),already};
+  return {status:linked&&already>0?'REPEAT':'NEW',quantity,already};
+}
+/**
+ * Resumo do que a confirmação VAI fazer: contagem por situação e o que entra no estoque POR PRODUTO
+ * (somar quantidades de produtos diferentes não faz sentido: 2 kg + 3 ovos).
+ */
+function importImpactSummary(items,linked){
+  const counts={NEW:0,DIFF:0,SKIP:0,REPEAT:0,IGNORED:0,UNMATCHED:0},byProduct={},effects=(items||[]).map(item=>importItemEffect(item,linked));
+  effects.forEach((effect,index)=>{
+    const item=items[index];counts[effect.status]++;if(effect.status!=='IGNORED'&&!item.produto_id)counts.UNMATCHED++;
+    if(effect.quantity>0&&item.produto_id){const entry=byProduct[item.produto_id]||(byProduct[item.produto_id]={produto_id:String(item.produto_id),quantity:0,items:[]});entry.quantity=Math.round((entry.quantity+effect.quantity)*1000)/1000;entry.items.push(index);}
+  });
+  return {total:(items||[]).length,counts,effects,stock:Object.values(byProduct),changes:Object.keys(byProduct).length};
+}
 /** Semelhança entre o cupom em revisão e uma compra registrada: produtos em comum, data, mercado e total. */
 function scoreSessionMatch(draft,session){
   const ids=new Set((draft.items||[]).filter(item=>!item.ignorar&&item.produto_id).map(item=>String(item.produto_id))),sessionIds=new Set((session.items||[]).map(item=>String(item.produto_id)));
@@ -230,5 +258,5 @@ function scoreSessionMatch(draft,session){
   const score=overlap*0.6+(days<=1?0.25:days<=3?0.1:0)+(sameMarket?0.1:0)+(diff<=0.02?0.15:diff<=0.1?0.05:0);
   return {score:Math.round(score*100)/100,common,overlap,days,suggested:score>=0.55&&overlap>=0.4};
 }
-if(typeof module!=='undefined')module.exports={MATCH_THRESHOLDS,parseBrNumber,normalizeProductText,normalizeBarcode,isValidGs1,inferBarcodeFormat,jaroWinkler,levenshteinSimilarity,tokenSimilarity,similarityScore,matchProduct,matchMarket,parseReceiptText,fromNfceStructured,parseNfceQr,parsePackageSize,parsePackageInput,formatPackage,packageFormValues,unitPriceOf,formatUnitPrice,toBaseUnit,marketKeyOf,reviewSummary,nfceKeyIsValid,extractNfceKey,allocateAgainstSession,scoreSessionMatch};
+if(typeof module!=='undefined')module.exports={MATCH_THRESHOLDS,parseBrNumber,normalizeProductText,normalizeBarcode,isValidGs1,inferBarcodeFormat,jaroWinkler,levenshteinSimilarity,tokenSimilarity,similarityScore,matchProduct,matchMarket,parseReceiptText,fromNfceStructured,parseNfceQr,parsePackageSize,parsePackageInput,formatPackage,packageFormValues,unitPriceOf,formatUnitPrice,toBaseUnit,marketKeyOf,reviewSummary,nfceKeyIsValid,extractNfceKey,allocateAgainstSession,scoreSessionMatch,importItemEffect,importImpactSummary};
 </script>
