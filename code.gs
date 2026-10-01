@@ -30,6 +30,7 @@ function getAppData() {
   var perf = perf_('getAppData');
   ensureAppReady_(); perf.mark('ensureReady');
   syncSmartListDaily_(); perf.mark('dailySync');
+  ensureStatsFresh_(); perf.mark('stats');
   resetRepositoryMemo_();
   var data = buildAppData_(); perf.mark('build');
   data.integrations = integrationStatus_();
@@ -45,7 +46,7 @@ function getStockSnapshot(productId) { return stockSnapshot_(productId); }
 
 /* ------------------------------ Produtos ------------------------------ */
 
-function saveProduct(payload) { return mutation_('saveProduct', function () { return upsertProduct_(payload); }); }
+function saveProduct(payload) { var result = mutation_('saveProduct', function () { return upsertProduct_(payload); }); markStatsDirty_(); return result; }
 function setProductArchived(productId, archived) { return mutation_('setProductArchived', function () { return setProductArchived_(productId, archived); }); }
 function addProduct(payload) { return saveProduct(payload); }
 function archiveProduct(productId) { return setProductArchived(productId, true); }
@@ -91,13 +92,13 @@ function cancelPurchaseSession(sessionId) {
 
 function finalizePurchase(payload) {
   var result = mutation_('finalizePurchase', function () { return finalizePurchase_(payload); }, 30000);
-  invalidateAnalyticsCache_();
+  markStatsDirty_();
   return result;
 }
 
 function recordQuickPurchase(payload) {
   var result = mutation_('recordQuickPurchase', function () { return recordQuickPurchase_(payload); }, 30000);
-  invalidateAnalyticsCache_();
+  markStatsDirty_();
   return result;
 }
 
@@ -142,10 +143,13 @@ function saveIntegrationSettings(payload) { return saveIntegrationSettings_(payl
 
 /* ------------------------------ Diagnóstico ------------------------------ */
 
+function rebuildStatsNow() { return rebuildStats(); }
+
 function getDiagnostics() {
-  var cache = CacheService.getScriptCache(), keys = {categorias: referenceCacheKey_(TABLES.CATEGORIES), mercados: referenceCacheKey_(TABLES.MARKETS), config: referenceCacheKey_(TABLES.CONFIG), analytics: 'ANALYTICS_' + spreadsheetKey_()}, status = {};
+  var cache = CacheService.getScriptCache(), keys = {categorias: referenceCacheKey_(TABLES.CATEGORIES), mercados: referenceCacheKey_(TABLES.MARKETS), config: referenceCacheKey_(TABLES.CONFIG)}, status = {};
   var found = {}; try { found = cache.getAll(Object.keys(keys).map(function (key) { return keys[key]; })); } catch (error) {}
   Object.keys(keys).forEach(function (key) { status[key] = found[keys[key]] ? 'em cache' : 'vazio'; });
+  status.estatisticas = statsAreFresh_() ? 'atualizadas hoje' : 'pendentes (recalculam na próxima leitura)';
   var config = configMap_();
   return {env: appEnvironment_(), app_version: APP.VERSION, schema_version: APP.SCHEMA_VERSION, config_app_version: serializeValue_(config.APP_VERSION), config_schema_version: serializeValue_(config.SCHEMA_VERSION), cache: status, performance: performanceStats_(), time_zone: APP.TIME_ZONE};
 }

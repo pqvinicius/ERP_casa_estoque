@@ -1,6 +1,6 @@
 # Roadmap
 
-Versão atual: `3.2.10` · schema 8. Sequência acordada (itens do plano de evolução, exceto **13 — receitas** e **14 — validade/lotes**, descartados pelo dono do produto).
+Versão atual: `3.3.0` · schema 9. Sequência acordada (itens do plano de evolução, exceto **13 — receitas** e **14 — validade/lotes**, descartados pelo dono do produto).
 
 > Regra: cada versão só é considerada entregue com testes automatizados verdes, documentação alinhada (`node dev/static-check.js`) e entrada no `CHANGELOG.md`.
 
@@ -30,7 +30,7 @@ No projeto real, uma vez por versão publicada:
 | Versão | Escopo | Status |
 |---|---|---|
 | 3.2.10 | Governança: docs×versão×testes automatizado, feature flags, DEV/PROD, desfecho das chamadas | ✅ |
-| 3.3 | Analytics materializado: `PRODUCT_STATS`, `MONTHLY_STATS`, `CATEGORY_STATS`, `MARKET_STATS` | planejado |
+| 3.3 | Analytics materializado: `PRODUCT_STATS`, `MONTHLY_STATS`, `CATEGORY_STATS`, `MARKET_STATS` | ✅ |
 | 3.4 | Price Intelligence (janelas 3/6/12 m, mediana, faixa), orçamento por categoria, projeção do mês, compras fora do padrão | planejado |
 | 3.5 | Preço por mercado com amostra + comparador de cesta (cobertura "N de M produtos") | planejado |
 | 3.6 | Consumo aparente, cobertura, data provável de falta | planejado |

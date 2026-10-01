@@ -33,6 +33,7 @@ function run(dir, label, options = {}) {
   let marketId = '';
   const ops = [
     ['getAppData (startup)', () => { c.getAppData(); }],
+    ['getAppData (2º boot, mesmo dia)', () => { c.resetRepositoryMemo_ && c.resetRepositoryMemo_(); c.getAppData(); }],
     ['criar mercado', () => { marketId = c.saveMarket({mercado: 'Mercado A', favorito: false, usar_como_padrao: false}).mercado_id; }],
     ['mercado favorito', () => { c.saveMarket({mercado: 'Mercado B', favorito: true, usar_como_padrao: false}); }],
     ['mercado padrão', () => { c.saveMarket({mercado_id: marketId, mercado: 'Mercado A', favorito: false, usar_como_padrao: true}); }],

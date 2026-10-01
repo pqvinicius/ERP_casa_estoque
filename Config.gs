@@ -1,7 +1,7 @@
 var APP = Object.freeze({
   NAME: 'Casa — Estoque e Compras',
-  VERSION: '3.2.10',
-  SCHEMA_VERSION: '8',
+  VERSION: '3.3.0',
+  SCHEMA_VERSION: '9',
   LOCK_TIMEOUT_MS: 20000,
   FAST_LOCK_TIMEOUT_MS: 10000,
   TIME_ZONE: 'America/Sao_Paulo'
@@ -13,7 +13,7 @@ var TABLES = Object.freeze({
   PRODUCTS: 'PRODUTOS', CATEGORIES: 'CATEGORIAS', LIST: 'LISTA_COMPRAS',
   PURCHASES: 'COMPRAS', SESSIONS: 'SESSOES_COMPRA', MOVEMENTS: 'MOVIMENTACOES',
   MARKETS: 'MERCADOS', CONFIG: 'CONFIG', ALIASES: 'ALIASES_PRODUTOS', IMPORTS: 'IMPORTACOES',
-  BARCODES: 'PRODUTO_BARCODES'
+  BARCODES: 'PRODUTO_BARCODES', PRODUCT_STATS: 'PRODUCT_STATS', MONTHLY_STATS: 'MONTHLY_STATS', CATEGORY_STATS: 'CATEGORY_STATS', MARKET_STATS: 'MARKET_STATS'
 });
 
 var SCHEMAS = Object.freeze({
@@ -27,7 +27,12 @@ var SCHEMAS = Object.freeze({
   CONFIG: ['chave','valor','descricao'],
   ALIASES_PRODUTOS: ['alias_id','produto_id','texto_original','texto_normalizado','origem','confidence','vezes_utilizado','criado_em','atualizado_em'],
   IMPORTACOES: ['importacao_id','tipo','status','data_inicio','data_fim','estabelecimento','cnpj','texto_raw','itens_detectados','itens_associados','sessao_compra_id','erro','criado_em','origem','chave_acesso'],
-  PRODUTO_BARCODES: ['barcode_id','produto_id','barcode','barcode_type','ativo','criado_em','atualizado_em']
+  PRODUTO_BARCODES: ['barcode_id','produto_id','barcode','barcode_type','ativo','criado_em','atualizado_em'],
+  // Abas DERIVADAS (Stats.gs): reconstruídas a partir de COMPRAS/SESSOES_COMPRA; nunca editar à mão.
+  PRODUCT_STATS: ['produto_id','purchase_count','total_quantity','last_purchase','last_price','previous_price','price_change_pct','avg_price','median_price','p25_price','p75_price','min_price','max_price','comparison_unit','last_unit_price','reference_price','median_unit_price','median_unit_price_3m','median_unit_price_12m','p25_unit_price','p75_unit_price','min_unit_price_3m','observations_6m','price_band','avg_interval_days','median_interval_days','median_quantity','estimated_daily_consumption','updated_at'],
+  MONTHLY_STATS: ['month','total_spent','purchase_count','items_count','avg_ticket','median_ticket','max_ticket','cumulative_by_day','updated_at'],
+  CATEGORY_STATS: ['stat_id','month','categoria_id','categoria','total_spent','items_count','purchase_count','median_session_spent_12m','updated_at'],
+  MARKET_STATS: ['stat_id','mercado_key','mercado_nome','produto_id','comparison_unit','observations_total','observations_6m','median_price_6m','last_price','last_date','updated_at']
 });
 
 /**
@@ -46,7 +51,9 @@ var TABLE_META = Object.freeze({
   CONFIG: {key:'chave', flags:[]},
   ALIASES_PRODUTOS: {key:'alias_id', flags:[]},
   IMPORTACOES: {key:'importacao_id', flags:[]},
-  PRODUTO_BARCODES: {key:'barcode_id', flags:['ativo']}
+  PRODUTO_BARCODES: {key:'barcode_id', flags:['ativo']},
+  PRODUCT_STATS: {key:'produto_id', flags:[]}, MONTHLY_STATS: {key:'month', flags:[]},
+  CATEGORY_STATS: {key:'stat_id', flags:[]}, MARKET_STATS: {key:'stat_id', flags:[]}
 });
 
 /** Abas opcionais de agregados que o reset total também limpa quando existem. */

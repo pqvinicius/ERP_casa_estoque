@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 3.2.10` · `SCHEMA_VERSION 8`.
+- **Versão:** `APP_VERSION 3.3.0` · `SCHEMA_VERSION 9`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -39,6 +39,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 | `Imports.gs` | Rascunhos de importação, aliases, `confirmImportedPurchase()` em batch |
 | `ImportReconcile.gs` | Associar cupom/QR a uma compra **já registrada**: nota já importada (chave de 44 dígitos), compras recentes com itens, ações por item (não somar / somar a diferença / somar tudo) |
 | `Nfce.gs` | Interpretação do QR da NFC-e, consulta pública gratuita (sem contorno de CAPTCHA) e leitura do texto colado da página |
+| `Stats.gs` | Analytics materializado: reconstrução das abas `*_STATS`, janelas móveis de preço, consumo aparente, leitura barata no boot |
 | `Analytics.gs` | Payload de boot (`buildAppData_`), agregados de gasto em cache, detalhes, P50/P95 |
 | `Reset.gs` | Redefinir predefinições e redefinir tudo (preservando categorias reais) |
 | `Backup.gs` | Backup manual e trigger semanal opcional |
@@ -92,7 +93,13 @@ Nenhuma mutation chama `getAppData()` nem recarrega o app.
 | `CONFIG` | `chave` | preferências + `APP_VERSION` e `SCHEMA_VERSION` |
 | `PRODUTO_BARCODES` | `barcode_id` | `produto_id`, `barcode`, `barcode_type`, `ativo`, timestamps |
 | `ALIASES_PRODUTOS` | `alias_id` | `produto_id`, `texto_original`, `texto_normalizado`, `origem`, `confidence`, `vezes_utilizado`, timestamps |
-| `IMPORTACOES` | `importacao_id` | `tipo` (BARCODE/OCR/NFCE/MANUAL), `status`, datas, `estabelecimento`, `cnpj`, `texto_raw`, itens detectados/associados, `sessao_compra_id`, `erro` |
+| `IMPORTACOES` | `importacao_id` | `tipo` (BARCODE/OCR/NFCE/MANUAL), `status`, datas, `estabelecimento`, `cnpj`, `texto_raw`, itens detectados/associados, `sessao_compra_id`, `erro`, `chave_acesso` |
+| `PRODUCT_STATS` ¹ | `produto_id` | compras, quantidade, último/anterior preço, variação %, preço pago (média, mediana, P25/P75, mín/máx — 6 meses), preço de referência por kg/L/un (último, mediana 3/6/12 meses, P25/P75 6 m, mínimo 3 m), observações 6 m, faixa (`BAIXO`/`NORMAL`/`ALTO`/`INSUFICIENTE`), intervalo médio/mediano, quantidade mediana, consumo diário aparente |
+| `MONTHLY_STATS` ¹ | `month` | gasto, nº de compras e itens, ticket médio/mediano/máximo, `cumulative_by_day` (gasto acumulado por dia do mês) |
+| `CATEGORY_STATS` ¹ | `stat_id` (mês\|categoria) | gasto, itens e compras por mês e categoria; mediana do gasto por compra em 12 meses |
+| `MARKET_STATS` ¹ | `stat_id` (mercado\|produto) | observações (total e 6 m), mediana do preço de referência em 6 m, último preço e data |
+
+¹ **Abas derivadas** (`Stats.gs`): reconstruídas por completo a partir de `COMPRAS`/`SESSOES_COMPRA` quando ficam desatualizadas (após compra, importação, edição de produto ou reset; ao virar o dia; ao mudar a versão) — nunca no caminho do `+`/`−`. Não edite à mão; para forçar, rode `rebuildStats()` no editor.
 
 IDs são UUIDs estáveis; número de linha nunca é identificador. **Nenhuma imagem é armazenada** — apenas texto extraído e metadados.
 
@@ -189,7 +196,7 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 
 | Comando | O que valida |
 |---|---|
-| `runRegressionTests()` (editor do Apps Script) | 65 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags e ambiente. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
+| `runRegressionTests()` (editor do Apps Script) | 68 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente e estatísticas materializadas. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
 | `runPerformanceBenchmark()` (editor do Apps Script) | P50/P95/máx **somente dos endpoints** (estoque, mercado, configurações, cancelamento, healthCheck, boot) em planilha temporária com volume realista |
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido e **governança da documentação** (versão e contagem real de testes em README, CHANGELOG, ROADMAP e checklist) |
 | `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |

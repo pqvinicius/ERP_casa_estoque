@@ -297,7 +297,8 @@ function cachedReferenceTable_(tableName) {
 
 function invalidateReferenceCache_(tableName) {
   var tables = tableName ? [tableName] : [TABLES.CATEGORIES, TABLES.MARKETS, TABLES.CONFIG];
-  try { CacheService.getScriptCache().removeAll(tables.map(referenceCacheKey_).concat(tableName ? [] : ['ANALYTICS_' + spreadsheetKey_()])); }
+  if (!tableName) markStatsDirty_();
+  try { CacheService.getScriptCache().removeAll(tables.map(referenceCacheKey_).concat([])); }
   catch (error) { console.warn('Invalidação de cache falhou: ' + error.message); }
 }
 

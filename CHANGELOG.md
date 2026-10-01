@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 3.3.0 | 9 | 2026-10-01 | Automática no 1º acesso (ou `migrateToLatestVersion()`) | Sim | Analytics materializado (`*_STATS`) |
 | 3.2.10 | 8 | 2026-10-01 | Não | Sim | Governança: docs×versão×testes, feature flags, DEV/PROD, desfecho das chamadas |
 | 3.2.9 | 8 | 2026-10-01 | Não | Sim | Mínimo = ideal: estoque no mínimo é OK (não vai para a lista nem alerta) |
 | 3.2.8 | 8 | 2026-10-01 | Automática no 1º acesso (ou `migrateToLatestVersion()`) | Sim | Associar cupom/QR a compra já registrada (anti-duplicação de estoque) |
@@ -22,6 +23,35 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [3.3.0] — 2026-10-01 · schema 9
+
+### Adicionado
+- **Analytics materializado** (`Stats.gs`), com quatro abas derivadas:
+  - `PRODUCT_STATS`: preço de referência por kg/L/un (mediana em 3, 6 e 12 meses, P25/P75 em 6 meses, mínimo em 3 meses, faixa com n ≥ 4), preço pago, variação, intervalos, quantidade mediana e consumo diário aparente;
+  - `MONTHLY_STATS`: inclui o gasto acumulado por dia do mês, para a projeção do mês;
+  - `CATEGORY_STATS`: inclui a mediana do gasto por compra em 12 meses;
+  - `MARKET_STATS`: mediana do preço por mercado e produto em 6 meses, com amostra.
+- **Reconstrução** completa e idempotente (`rebuildStats()`), disparada:
+  - na próxima leitura depois de compra, importação, edição de produto ou reset (`markStatsDirty_`);
+  - ao virar o dia (as janelas são móveis);
+  - ao mudar a versão.
+- **Lock curto**: se estiver ocupado, segue com as estatísticas atuais. Nunca roda no `+`/`−`.
+- **Consumo aparente**: quantidade comprada em 12 meses, exceto a última compra (ainda não consumida), dividida pelos dias entre a primeira e a última compra. Exige 2 compras ou mais e pelo menos 7 dias de histórico. Compras do mesmo dia contam como um evento só.
+
+### Alterado
+- O boot não lê mais `COMPRAS`. Gasto do mês, mês anterior, ticket, série mensal e gasto por categoria (12 meses) vêm das abas `*_STATS`, com cache de leitura atrelado ao carimbo da última reconstrução.
+- **Custo medido no mock (chamadas ao Sheets / células):**
+  - boot comum: 8 / 1.799, igual à versão anterior;
+  - boot que reconstrói: 44 / 9.345, uma vez por dia ou por compra.
+  - O custo do boot agora cresce com o número de **meses**, não de compras.
+- Removidos `cachedAnalytics_`, `invalidateAnalyticsCache_`, `monthlySpending_` e `spendingByCategory_` (substituídos).
+- Corrigida a chave da sincronização diária na limpeza de caches do reset (inclui a versão desde a 3.2.9).
+
+### Implantação
+- **Criar:** `Stats.gs`.
+- **Atualizar:** `Config.gs`, `Analytics.gs`, `code.gs`, `Imports.gs`, `Repository.gs`, `Reset.gs`, `Tests.gs`.
+- **Migração:** as abas novas são criadas automaticamente no primeiro acesso (ou por `migrateToLatestVersion()`). Depois, criar uma nova versão da implantação.
 
 ## [3.2.10] — 2026-10-01 · schema 8
 

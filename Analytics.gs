@@ -1,6 +1,6 @@
 /**
  * Payload inicial (somente no boot). Mutations simples NUNCA chamam esta função: devolvem deltas.
- * Cada aba é lida uma vez (memo). COMPRAS só é lida quando o agregado de analytics não está em cache.
+ * Cada aba é lida uma vez (memo). COMPRAS não é lida no boot: os agregados vêm das abas *_STATS (Stats.gs).
  */
 function buildAppData_() {
   var categories = cachedReferenceTable_(TABLES.CATEGORIES).slice().sort(function (a, b) { return number_(a.ordem) - number_(b.ordem); });
@@ -9,7 +9,7 @@ function buildAppData_() {
   var productMap = {}; activeProducts.forEach(function (p) { productMap[String(p.produto_id)] = p; });
   var pending = readTable_(TABLES.LIST, {skipIncomplete: true}).filter(function (i) { return upper_(i.status) === LIST_STATUS.PENDING; });
   var sessions = readTable_(TABLES.SESSIONS, {skipIncomplete: true});
-  var config = configMap_(), analytics = cachedAnalytics_(sessions, productMap, categoryIndex);
+  var config = configMap_(), analytics = bootAnalytics_(sessions);
   var budget = Math.max(0, number_(config.ORCAMENTO_MENSAL, 0)), spent = analytics.gasto_mes, percent = budget ? roundMoney_(spent / budget * 100) : 0;
   var byName = function (a, b) { return String(a.categoria).localeCompare(String(b.categoria), 'pt-BR') || String(a.produto).localeCompare(String(b.produto), 'pt-BR'); };
   var products = activeProducts.map(function (p) { return decorateProduct_(p, categoryIndex); }).sort(byName);
@@ -33,32 +33,6 @@ function buildAppData_() {
   };
 }
 
-/** Agregados de gasto em CacheService (10 min). Invalidado por compras, importações e reset. */
-function cachedAnalytics_(sessions, productMap, categoryIndex) {
-  var cache = CacheService.getScriptCache(), key = 'ANALYTICS_' + spreadsheetKey_(), month = monthKey_(now_());
-  try { var cached = JSON.parse(cache.get(key) || 'null'); if (cached && cached.month === month) return cached; } catch (error) {}
-  var finished = sessions.filter(function (s) { return upper_(s.status) === SESSION_STATUS.FINISHED; });
-  var previousMonth = monthKey_(new Date(now_().getFullYear(), now_().getMonth() - 1, 1));
-  var sumMonth = function (target) { return roundMoney_(finished.filter(function (s) { return monthKey_(s.data_fim || s.data_inicio) === target; }).reduce(function (sum, s) { return sum + number_(s.valor_total); }, 0)); };
-  var result = {
-    month: month, gasto_mes: sumMonth(month), gasto_mes_anterior: sumMonth(previousMonth),
-    ticket_medio: roundMoney_(mean_(finished.map(function (s) { return number_(s.valor_total); }))),
-    monthly: monthlySpending_(finished, 12), by_category: spendingByCategory_(readTable_(TABLES.PURCHASES, {skipIncomplete: true}), productMap, categoryIndex), by_market: spendingByMarket_(finished)
-  };
-  try { cache.put(key, JSON.stringify(result), 600); } catch (error) {}
-  return result;
-}
-
-function invalidateAnalyticsCache_() { try { CacheService.getScriptCache().remove('ANALYTICS_' + spreadsheetKey_()); } catch (error) {} }
-
-function monthlySpending_(finished, limit) {
-  var map = {}; finished.forEach(function (s) { var key = monthKey_(s.data_fim || s.data_inicio); map[key] = roundMoney_((map[key] || 0) + number_(s.valor_total)); });
-  return Object.keys(map).sort().slice(-limit).map(function (key) { return {month: key, value: map[key]}; });
-}
-function spendingByCategory_(purchases, productMap, categoryIndex) {
-  var map = {}; purchases.forEach(function (p) { var product = productMap[String(p.produto_id)], cat = product && categoryIndex[String(product.categoria_id)], name = cat ? cat.categoria : 'Outros'; map[name] = roundMoney_((map[name] || 0) + number_(p.valor_total)); });
-  return Object.keys(map).map(function (name) { return {label: name, value: map[name]}; }).sort(function (a, b) { return b.value - a.value; }).slice(0, 8);
-}
 function spendingByMarket_(finished) {
   var map = {}; finished.forEach(function (s) { var name = text_(s.mercado_nome) || 'Sem mercado'; map[name] = roundMoney_((map[name] || 0) + number_(s.valor_total)); });
   return Object.keys(map).map(function (name) { return {label: name, value: map[name]}; }).sort(function (a, b) { return b.value - a.value; });

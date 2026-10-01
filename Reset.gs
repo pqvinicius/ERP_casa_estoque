@@ -71,7 +71,8 @@ function invalidateAllCaches_() {
   invalidateReferenceCache_();
   try {
     var cache = CacheService.getScriptCache(), key = spreadsheetKey_();
-    cache.removeAll(['SMART_SYNC_' + key + '_' + isoDate_(now_()), 'ANALYTICS_' + key]);
+    cache.removeAll(['SMART_SYNC_' + APP.VERSION + '_' + key + '_' + isoDate_(now_())]);
+    markStatsDirty_();
   } catch (error) { console.warn('Cache não invalidado: ' + error.message); }
 }
 

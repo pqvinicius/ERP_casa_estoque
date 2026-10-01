@@ -12,6 +12,7 @@ function runRegressionTests() {
   report.suites.push(runTestSuite_('PARTE R — associar cupom a compra existente', reconcileSuite_));
   report.suites.push(runTestSuite_('PARTE E — regras de estoque baixo/alerta', stockRuleSuite_));
   report.suites.push(runTestSuite_('PARTE G — governança (flags e ambiente)', governanceSuite_));
+  report.suites.push(runTestSuite_('PARTE S — analytics materializado', statsSuite_));
   report.results = []; report.suites.forEach(function (suite) { report.results = report.results.concat(suite.results); });
   report.passed = report.results.filter(function (r) { return r.status === 'PASSOU'; }).length;
   report.failed = report.results.filter(function (r) { return r.status === 'FALHOU'; }).length;
@@ -474,5 +475,47 @@ function governanceSuite_(test) {
       setEnvironment('dev'); assert_(appEnvironment_() === 'DEV', 'DEV não aplicado');
       var failed = false; try { setEnvironment('HML'); } catch (error) { failed = true; } assert_(failed, 'ambiente inválido aceito');
     } finally { if (saved == null) props.deleteProperty('APP_ENV'); else props.setProperty('APP_ENV', saved); }
+  });
+}
+
+/** Compra com data relativa a hoje (dias atrás), via importação MANUAL (mesmo caminho de gravação das compras). */
+function buyDaysAgo_(daysAgo, marketName, items) {
+  var date = new Date(now_().getTime() - daysAgo * 86400000), iso = Utilities.formatDate(date, APP.TIME_ZONE, 'yyyy-MM-dd');
+  return confirmImportedPurchase({tipo: 'MANUAL', data: iso, estabelecimento: marketName, items: items});
+}
+
+function statsSuite_(test) {
+  var arroz = saveProduct({produto: 'Arroz', categoria_id: 'CAT005', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 2, unidade_comparacao: 'kg', conteudo_padrao: 5}).product;
+  var leite = saveProduct({produto: 'Leite', categoria_id: 'CAT003', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 6}).product;
+  test('S1. PRODUCT_STATS: preço por kg, janelas, faixa e consumo aparente', function () {
+    [[200, 30], [150, 25], [100, 26], [60, 27], [30, 28], [2, 22.5]].forEach(function (entry) {
+      buyDaysAgo_(entry[0], 'Mercado A', [{description: 'Arroz 5kg', produto_id: arroz.produto_id, quantity: 1, unit_price: entry[1], total_price: entry[1]}]);
+    });
+    var report = rebuildStats(), stats = productStatsMap_()[arroz.produto_id];
+    assert_(report.produtos >= 1 && stats, 'sem estatística do produto');
+    assert_(stats.comparison_unit === 'kg' && number_(stats.last_unit_price) === 4.5 && number_(stats.observations_6m) === 5, 'unidade/obs: ' + JSON.stringify(stats));
+    assert_(number_(stats.median_unit_price) === 5.2 && stats.price_band === 'BAIXO' && number_(stats.price_change_pct) === -19.64, 'mediana/faixa/variação: ' + stats.median_unit_price + ' ' + stats.price_band + ' ' + stats.price_change_pct);
+    assert_(number_(stats.median_unit_price_3m) === 5.4 && number_(stats.min_unit_price_3m) === 4.5 && number_(stats.purchase_count) === 6, '3 meses: ' + stats.median_unit_price_3m + ' / ' + stats.min_unit_price_3m);
+    assert_(Math.abs(number_(stats.estimated_daily_consumption) - 5 / 198) < 0.001 && number_(stats.median_interval_days) > 30, 'consumo: ' + stats.estimated_daily_consumption);
+  });
+  test('S2. MONTHLY/CATEGORY/MARKET_STATS coerentes com as compras', function () {
+    buyDaysAgo_(0, 'Mercado B', [{description: 'Leite', produto_id: leite.produto_id, quantity: 2, unit_price: 5, total_price: 10}, {description: 'Arroz', produto_id: arroz.produto_id, quantity: 1, unit_price: 25, total_price: 25}]);
+    rebuildStats();
+    var monthly = monthlyStatsRows_(), month = monthKey_(now_()), current = monthly.filter(function (row) { return row.month === month; })[0];
+    var expected = readTable_(TABLES.SESSIONS).filter(function (s) { return monthKey_(s.data_fim || s.data_inicio) === month; }).reduce(function (sum, s) { return sum + number_(s.valor_total); }, 0);
+    assert_(current && number_(current.total_spent) === roundMoney_(expected) && String(current.cumulative_by_day).split(';').length === 31, 'mensal: ' + JSON.stringify(current));
+    var dairy = categoryStatsRows_().filter(function (row) { return row.categoria_id === 'CAT003' && row.month === month; })[0];
+    assert_(dairy && number_(dairy.total_spent) === 10 && number_(dairy.purchase_count) === 1, 'categoria: ' + JSON.stringify(dairy));
+    var markets = marketStatsRows_().filter(function (row) { return row.produto_id === arroz.produto_id; });
+    assert_(markets.length >= 1 && markets.every(function (row) { return number_(row.observations_total) >= 1 && row.mercado_key; }), 'mercado: ' + JSON.stringify(markets));
+  });
+  test('S3. ciclo sujo → atualizado: compra marca, boot reconstrói, reset limpa', function () {
+    buyDaysAgo_(0, 'Mercado A', [{description: 'Leite', produto_id: leite.produto_id, quantity: 1, unit_price: 6, total_price: 6}]);
+    assert_(!statsAreFresh_(), 'compra não marcou estatísticas como pendentes');
+    var data = getAppData();
+    assert_(statsAreFresh_() && data.summary.gasto_mes > 0 && data.analytics.monthly.length >= 1, 'boot não reconstruiu: ' + data.summary.gasto_mes);
+    resetAllDataPreserveCategories({confirmationText: 'REDEFINIR'});
+    getAppData();
+    assert_(countOf_(TABLES.PRODUCT_STATS) === 0 && countOf_(TABLES.MONTHLY_STATS) === 0, 'reset não limpou as estatísticas');
   });
 }

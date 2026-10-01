@@ -171,7 +171,7 @@ function confirmImportedPurchase_(payload) {
       delta: {barcodes: learnedCodes.barcodes, products: prepared.touched.map(function (entry) { return decorateProduct_(entry.product, categories); }), list: listDeltas, session: publicSession, spending_added: roundMoney_(spendingAdded), aliases: aliases.filter(function (alias) { return alias.produto_id; }).map(function (alias) { return {alias_id: String(alias.alias_id), produto_id: String(alias.produto_id), texto_normalizado: text_(alias.texto_normalizado), vezes_utilizado: integer_(alias.vezes_utilizado, 0)}; })}
     };
   }, 30000, perf);
-  invalidateAnalyticsCache_();
+  markStatsDirty_();
   result.perf = perf.done();
   return result;
 }
