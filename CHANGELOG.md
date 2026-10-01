@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 4.5.0 | 16 | 2026-10-01 | Não | Sim | Estoque › Locais: o que tem e o que está acabando em cada local da casa |
 | 4.4.0 | 16 | 2026-10-01 | Automática no 1º acesso | Sim | Unidade de estoque: embalagem de compra ≠ unidade de consumo |
 | 4.3.1 | 15 | 2026-10-01 | Não | Sim | Hotfix: `setEnvironmentProd`/`setEnvironmentDev` para executar no editor |
 | 4.3.0 | 15 | 2026-10-01 | Automática no 1º acesso | Sim | Concorrência otimista + fila offline idempotente |
@@ -32,6 +33,28 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [4.5.0] — 2026-10-01 · schema 16
+
+### Adicionado
+- **Estoque › Locais**: nova aba ao lado de *Produtos*.
+  - Grade com cada local da casa (Despensa, Geladeira, Banheiro…), total de itens e selos "N abaixo do mínimo" / "N perto do mínimo" (ou "tudo ok"). Locais com itens acabando aparecem primeiro; *Sem local* fica por último.
+  - Ao abrir um local: indicadores (itens, acabando, zerados), **Acabando aqui** (abaixo do mínimo primeiro, depois a menor fração do mínimo) e **Disponível**, com quantidade em unidade de estoque e os mesmos `+`/`−`/*Zerou*.
+  - A busca filtra locais (pelo nome ou por produto contido) e, dentro do local, os produtos.
+  - A aba mostra quantos locais têm algo acabando.
+- **`Scripts_Locations.html`**: `buildLocationIndex` (lógica pura, testada em Node) + renderização.
+
+### Decisões
+- Usa `PRODUTOS.local_estoque` e o status já calculado: **nenhuma chamada ao servidor e nenhuma mudança de schema**.
+- Cada produto tem um único local. Estoque do mesmo produto dividido em dois locais exigiria quantidade por local (tabela nova e mudança no `+`/`−`); fica fora até haver necessidade real.
+
+### Migração
+- Não há. Produtos sem local aparecem em *Sem local*; basta preencher **Local** no cadastro.
+
+### Implantação
+- **Novo arquivo:** `Scripts_Locations.html`.
+- **Atualizados:** `Config.gs`, `Index.html`, `App.html`, `Styles.html`, `Scripts_Init.html`, `Scripts_Render.html`.
+- **Nova implantação:** obrigatória.
 
 ## [4.4.0] — 2026-10-01 · schema 16
 

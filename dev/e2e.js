@@ -628,6 +628,37 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert(stockOf('Maçã teste') === 15 && Number(purchase.quantidade) === 2.3 && Number(purchase.quantidade_estoque) === 13 && purchase.unidade_estoque === 'maçã', 'compra: ' + JSON.stringify(purchase) + ' estoque ' + stockOf('Maçã teste'));
     assert(await page.evaluate(id => State.data.products.find(p => p.produto_id === id).estoque_atual, apple.produto_id) === 15, 'estado local da maçã');
   });
+  await test('T51. locais da casa: grade por local, acabando só daquele local, +/− dentro do local', async () => {
+    await page.evaluate(async () => {
+      document.querySelectorAll('.undo-toast').forEach(n => n.remove());
+      const cat = State.data.categories[0].categoria_id;
+      for (const p of [{produto: 'Leite E2E', local_estoque: 'Geladeira E2E', estoque_atual: 0, estoque_minimo: 2, estoque_ideal: 4}, {produto: 'Iogurte E2E', local_estoque: 'Geladeira E2E', estoque_atual: 6, estoque_minimo: 1, estoque_ideal: 4}, {produto: 'Arroz E2E', local_estoque: 'Despensa E2E', estoque_atual: 0, estoque_minimo: 1, estoque_ideal: 3}]) {
+        const r = await server('saveProduct', {...p, categoria_id: cat, lista_auto: false}); Store.upsertProduct(r.product);
+      }
+      Store.refreshViews();
+    });
+    await page.click('[data-nav=stock]'); await page.click('[data-stock-tab=locations]');
+    const fridgeCard = '[data-action=open-location][data-key="Geladeira E2E"]';
+    await page.waitForSelector(fridgeCard);
+    await page.screenshot({path: path.join(shots, 'locais-grade-dados.png'), fullPage: true});
+    const cardText = (await page.textContent(fridgeCard)).replace(/\s+/g, ' ');
+    assert(/2 itens/.test(cardText) && /1 abaixo do mínimo/.test(cardText), 'card do local: ' + cardText);
+    assert(!(await page.isVisible('#stockList')) && !(await page.isVisible('[data-action=toggle-stock-filters]')), 'aba Produtos ainda visível');
+    await page.click(fridgeCard); await page.waitForSelector('[data-action=close-location]');
+    await page.screenshot({path: path.join(shots, 'locais-detalhe-dados.png'), fullPage: true});
+    const detail = (await page.textContent('#locationsPane')).replace(/\s+/g, ' ');
+    const endingPart = detail.split('Disponível')[0];
+    assert(/Acabando aqui \(1\)/.test(detail) && /Leite E2E/.test(endingPart) && !/Iogurte E2E/.test(endingPart) && !/Arroz E2E/.test(detail) && /Disponível \(1\)/.test(detail), 'detalhe: ' + detail.slice(0, 400));
+    backend.resetRepositoryMemo_(); const leiteId = productId('Leite E2E');
+    await page.click(`#locationsPane [data-product-card="${leiteId}"] [data-delta="1"]`);
+    await page.waitForFunction(id => !StockSync.queues[id] || (!StockSync.queues[id].inFlight && !StockSync.queues[id].pending), leiteId, {timeout: 8000});
+    assert(stockOf('Leite E2E') === 1, 'estoque do leite: ' + stockOf('Leite E2E'));
+    await page.fill('#stockSearch', 'iog'); await page.dispatchEvent('#stockSearch', 'input');
+    const searched = (await page.textContent('#locationsPane')).replace(/\s+/g, ' ');
+    assert(/Iogurte E2E/.test(searched) && !/Leite E2E/.test(searched), 'busca no local: ' + searched.slice(0, 300));
+    await page.click('[data-action=close-location]'); await page.waitForSelector('.location-grid');
+    await page.click('[data-stock-tab=products]'); await page.waitForSelector('#stockList .product-card');
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);
@@ -682,6 +713,14 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
         if (overflow > 1) problems.push(`${view}@${viewport.width}: +${overflow}px`);
         await pg.screenshot({path: path.join(shots, `${view}-${viewport.width}.png`)});
       }
+      await pg.click('[data-nav=stock]'); await pg.click('[data-stock-tab=locations]'); await pg.waitForTimeout(200);
+      for (const step of ['grade', 'detalhe']) {
+        if (step === 'detalhe') { const first = await pg.$('[data-action=open-location]'); if (!first) break; await first.click(); await pg.waitForTimeout(200); }
+        const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        if (overflow > 1) problems.push(`locais (${step})@${viewport.width}: +${overflow}px`);
+        await pg.screenshot({path: path.join(shots, `locais-${step}-${viewport.width}.png`), fullPage: true});
+      }
+      await pg.click('[data-stock-tab=products]');
       await pg.evaluate(() => { openProduct(); const f = document.querySelector('#productForm'); f.elements.tipo_estoque.value = 'CONTAGEM'; syncStockTypeFields(f); });
       const dialogOverflow = await pg.evaluate(() => { const d = document.querySelector('#productDialog'); return d.scrollWidth - d.clientWidth; });
       if (dialogOverflow > 1) problems.push(`produto (unidade de estoque)@${viewport.width}: +${dialogOverflow}px`);

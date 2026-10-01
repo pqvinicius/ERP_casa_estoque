@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 4.4.0` · `SCHEMA_VERSION 16`.
+- **Versão:** `APP_VERSION 4.5.0` · `SCHEMA_VERSION 16`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -74,6 +74,7 @@ Regras: domínio não chama `SpreadsheetApp` diretamente; abas derivadas (`*_STA
 | `Scripts_Planning.html` | Lógica pura (testável em Node): plano de consumo, motivos da lista, avisos da Home inteligente |
 | `Scripts_Household.html` | Consumir/Acabou/Descartar no produto, local do produto e filtro, cestas, desperdício no Histórico |
 | `Scripts_StockUnits.html` | Lógica pura (testável em Node): mesma conversão de `StockUnits.gs`, rótulos "28 ovos", "≈ 0,93 bandeja", plural em português |
+| `Scripts_Locations.html` | Estoque › **Locais**: agrupamento por local (lógica pura `buildLocationIndex`, testada em Node), grade de locais e detalhe do local |
 | `Scripts_SyncCore.html` | Lógica pura do sync (mesclar delta, preservar ajustes pendentes, validar snapshot) |
 | `Scripts_LocalStore.html` | IndexedDB: snapshot do estado, banner de sincronização, aplicação dos dados do servidor |
 | `Scripts_Insights.html` | Projeção e orçamentos na Home, card de preço do produto, preço por mercado, contexto da compra, orçamento por categoria nas configurações |
@@ -192,6 +193,7 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 - **Ações com significado** no produto: *Consumir 1* e *Acabou* registram CONSUMO; *Descartar* (quantidade + motivo) registra PERDA e uma linha em `DESCARTES` com valor estimado. O `−` da lista de estoque conta como consumo; o `+` como ajuste; editar o estoque no cadastro, como correção; compras e importações, como compra. Comprado ≠ consumido ≠ descartado.
 - **Desperdício**: Histórico mostra o valor do mês e os mais descartados em 90 dias; `MONTHLY_STATS` guarda `waste_value`/`waste_count`; a Home avisa a partir de R$ 20 no mês.
 - **Local do produto** (Despensa, Geladeira, Freezer… ou texto livre): exibido no estoque e filtrável ("o que tem no freezer?").
+- **Locais da casa** (v4.5, *Estoque › Locais*): grade com cada local, total de itens e quantos estão abaixo/perto do mínimo; ao abrir um local, **Acabando aqui** (mais crítico primeiro) e **Disponível**, com quantidade, unidade de estoque e os mesmos `+`/`−`/*Zerou*. A busca filtra dentro do local. Produtos sem local aparecem em *Sem local*. Cálculo 100% no aparelho (sem chamada extra). Limitação: cada produto tem **um** local; o mesmo produto em dois lugares exigiria estoque por local (não implementado).
 - **Cestas** (Lista › *Cestas*): modelos com produtos, quantidade sugerida e obrigatório/opcional. *Adicionar à lista* desconta o que já há em casa (padrão) e pode ignorar opcionais; os itens entram com o motivo "Da cesta" e, como itens manuais, nunca saem sozinhos.
 
 ### Local-first (v4.0)
@@ -280,8 +282,8 @@ Embalagem comprada ≠ unidade de consumo. No cadastro, *Como você controla o e
 | `runPerformanceBenchmark()` (editor do Apps Script) | P50/P95/máx **somente dos endpoints** (estoque, mercado, configurações, cancelamento, healthCheck, boot) em planilha temporária com volume realista |
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido e **governança da documentação** (versão e contagem real de testes em README, CHANGELOG, ROADMAP e checklist) |
 | `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
-| `node dev/run-frontend-tests.js` | 34 casos de lógica pura: unidade de estoque (perfis, conversões, rótulos), fila offline, sync local-first, alias por mercado e resumo da revisão, planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
-| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 50 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
+| `node dev/run-frontend-tests.js` | 36 casos de lógica pura: locais da casa, unidade de estoque (perfis, conversões, rótulos), fila offline, sync local-first, alias por mercado e resumo da revisão, planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
+| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 51 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
 | `node dev/benchmark.js <versão_anterior>` | custo por operação (chamadas ao Sheets e células) — não mede tempo real |
 
 Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.

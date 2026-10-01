@@ -18,6 +18,9 @@ function renderHome(){
 
 function renderStock(){
   renderStorageOptions();
+  const endingLocations=buildLocationIndex(State.data.products).filter(entry=>entry.key!==NO_LOCATION_KEY&&entry.low+entry.warning).length;$('#locationTabCount').textContent=endingLocations||'';
+  if(renderStockTabs()){$('#stockList').innerHTML='';renderLocations();return;}
+  $('#locationsPane').innerHTML='';
   const search=($('#stockSearch')?.value||'').trim().toLocaleLowerCase('pt-BR'), low=$('#filterLow')?.checked, favorites=$('#filterFavorites')?.checked, sort=$('#stockSort')?.value||'category';
   $('#categoryChips').innerHTML=`<button class="chip ${State.category==='ALL'?'active':''}" data-category="ALL">Todas</button>`+State.data.categories.map(c=>`<button class="chip ${State.category===String(c.categoria_id)?'active':''}" data-category="${esc(c.categoria_id)}">${esc(c.categoria)}</button>`).join('');
   let items=State.data.products.filter(p=>(!search||String(p.produto).toLocaleLowerCase('pt-BR').includes(search))&&(State.category==='ALL'||String(p.categoria_id)===State.category)&&(!low||p.stock_status==='low')&&(!favorites||p.favorito)&&matchesLocal(p));
@@ -27,7 +30,8 @@ function renderStock(){
   $('#stockList').innerHTML=Object.entries(groups).map(([category,products])=>`<div class="group-title">${esc(category)}</div>${products.map(productCard).join('')}`).join('');
 }
 
-function productCard(p){
+/** options.hideLocal: dentro de Estoque › Locais o local já está no título. */
+function productCard(p,options={}){
   const status={low:'Estoque baixo',warning:'Próximo do mínimo',healthy:'Estoque saudável'}[p.stock_status];
   const perUnit=p.ultimo_preco_unidade&&p.unidade_comparacao?` (${formatUnitPrice(p.ultimo_preco_unidade,p.unidade_comparacao)})`:'';
   const price=bool(State.data.config.MOSTRAR_PRECOS)&&p.ultimo_preco?` · último ${money(p.ultimo_preco)}${perUnit}`:'';
@@ -35,7 +39,7 @@ function productCard(p){
   const coverage=plan?.disponivel?` · <span class="${plan.risco?'coverage-risk':''}" title="Cobertura aproximada pelo consumo aparente">~${Math.round(plan.cobertura_dias)} dias</span>`:'';
   const profile=stockProfile(p),simple=profile.tipo==='UNIDADE',step=profile.passo,stepLabel=step===1?'':formatQty(step,3).replace(/^/,'');
   const limits=simple?`mín. ${p.estoque_minimo} / ideal ${p.estoque_ideal}`:`mín. ${stockLabel(p,p.estoque_minimo)} / ideal ${stockLabel(p,p.estoque_ideal)}`;
-  return `<article class="product-card" data-product-card="${esc(p.produto_id)}"><div class="row"><button class="product-main text-button" data-action="edit-product" data-id="${esc(p.produto_id)}"><span class="category-icon"><span class="material-symbols-rounded">${esc(p.categoria_icone)}</span></span><span class="product-copy"><b>${esc(p.produto)}</b><span class="meta"><i class="status-dot ${p.stock_status}"></i> <span data-stock-label>${status}</span>${p.local_estoque?` · ${esc(p.local_estoque)}`:''} · ${esc(limits)}${coverage}${price}</span>${simple?'':`<span class="meta stock-hint" data-stock-hint>${esc(packagesHint(p))}</span>`}</span></button><div class="product-actions"><button class="zero-button" data-action="zero-stock" data-id="${esc(p.produto_id)}">Zerou</button><div class="quantity-control ${simple?'':'with-unit'}"><button data-action="stock" data-id="${esc(p.produto_id)}" data-delta="-${step}" aria-label="Diminuir ${esc(formatQty(step))}">−${stepLabel?`<small>${esc(stepLabel)}</small>`:''}</button><strong><span data-stock-value>${esc(formatQty(p.estoque_atual,profile.decimais))}</span>${simple?'':` <small data-stock-unit>${esc(unitLabel(profile.unidade_estoque,p.estoque_atual))}</small>`}</strong><button data-action="stock" data-id="${esc(p.produto_id)}" data-delta="${step}" aria-label="Aumentar ${esc(formatQty(step))}">+${stepLabel?`<small>${esc(stepLabel)}</small>`:''}</button></div></div></div></article>`;
+  return `<article class="product-card" data-product-card="${esc(p.produto_id)}"><div class="row"><button class="product-main text-button" data-action="edit-product" data-id="${esc(p.produto_id)}"><span class="category-icon"><span class="material-symbols-rounded">${esc(p.categoria_icone)}</span></span><span class="product-copy"><b>${esc(p.produto)}</b><span class="meta"><i class="status-dot ${p.stock_status}"></i> <span data-stock-label>${status}</span>${p.local_estoque&&!options?.hideLocal?` · ${esc(p.local_estoque)}`:''} · ${esc(limits)}${coverage}${price}</span>${simple?'':`<span class="meta stock-hint" data-stock-hint>${esc(packagesHint(p))}</span>`}</span></button><div class="product-actions"><button class="zero-button" data-action="zero-stock" data-id="${esc(p.produto_id)}">Zerou</button><div class="quantity-control ${simple?'':'with-unit'}"><button data-action="stock" data-id="${esc(p.produto_id)}" data-delta="-${step}" aria-label="Diminuir ${esc(formatQty(step))}">−${stepLabel?`<small>${esc(stepLabel)}</small>`:''}</button><strong><span data-stock-value>${esc(formatQty(p.estoque_atual,profile.decimais))}</span>${simple?'':` <small data-stock-unit>${esc(unitLabel(profile.unidade_estoque,p.estoque_atual))}</small>`}</strong><button data-action="stock" data-id="${esc(p.produto_id)}" data-delta="${step}" aria-label="Aumentar ${esc(formatQty(step))}">+${stepLabel?`<small>${esc(stepLabel)}</small>`:''}</button></div></div></div></article>`;
 }
 
 /** "1 bandeja (30 ovos)" · "0,9 kg (≈ 5 maçãs)" · "2" (produto simples). */
