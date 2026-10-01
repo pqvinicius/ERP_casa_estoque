@@ -50,8 +50,8 @@ function syncSmartListForProduct_(product, previousStock, force) {
   if (!truthy_(config.LISTA_AUTOMATICA)) return {action: 'NONE', item: null};
   var stock = integer_(product.estoque_atual, 0), minimum = Math.max(0, integer_(product.estoque_minimo, 0));
   var ideal = Math.max(minimum, integer_(product.estoque_ideal, minimum)), before = previousStock == null ? stock : integer_(previousStock, 0);
-  var isLow = truthy_(product.ativo) && truthy_(product.lista_auto) && stock <= minimum;
-  if (!force && !isLow && before > minimum) return {action: 'NONE', item: null};
+  var isLow = truthy_(product.ativo) && truthy_(product.lista_auto) && isLowStock_(stock, minimum, ideal);
+  if (!force && !isLow && !isLowStock_(before, minimum, ideal)) return {action: 'NONE', item: null};
   var pending = readTable_(TABLES.LIST, {skipIncomplete: true}).filter(function (item) {
     return String(item.produto_id) === String(product.produto_id) && upper_(item.status) === LIST_STATUS.PENDING;
   })[0] || null;

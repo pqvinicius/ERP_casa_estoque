@@ -472,6 +472,10 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     await page.click('#confirmImportButton'); await page.waitForFunction(() => !document.querySelector('#ocrReviewDialog').open && !State.importDraft, null, {timeout: 8000});
     assert(JSON.stringify(names.map(stockOf)) === JSON.stringify(before), 'estoque mudou ao reimportar a mesma nota');
   });
+  await test('T40. frontend: mínimo = ideal no mínimo é estoque OK (sem alerta e fora das Sugestões)', async () => {
+    const out = await page.evaluate(() => ({eq: stockStatus({estoque_atual: 2, estoque_minimo: 2, estoque_ideal: 2}), below: stockStatus({estoque_atual: 1, estoque_minimo: 2, estoque_ideal: 2}), atIdeal: stockStatus({estoque_atual: 3, estoque_minimo: 2, estoque_ideal: 3}), near: stockStatus({estoque_atual: 3, estoque_minimo: 2, estoque_ideal: 6})}));
+    assert(out.eq === 'healthy' && out.below === 'low' && out.atIdeal === 'healthy' && out.near === 'warning', JSON.stringify(out));
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);
