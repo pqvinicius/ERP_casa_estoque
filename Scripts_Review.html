@@ -132,8 +132,8 @@ function renderImportReview(){
   $('#ocrMarket').innerHTML='<option value="">Não associar</option>'+State.data.markets.map(m=>`<option value="${esc(m.mercado_id)}">${esc(m.mercado)}</option>`).join('');$('#ocrMarket').value=draft.mercado_id||'';
   const hasPhoto=draft.tipo==='OCR'&&typeof Ocr!=='undefined'&&Boolean(Ocr.bitmap);
   $('#retryOcrButton').classList.toggle('hidden',draft.tipo!=='OCR');
-  $('#reviewDriveOcrButton').classList.toggle('hidden',!hasPhoto||draft.engine==='DRIVE');
-  $('#reviewAiOcrButton').classList.toggle('hidden',!hasPhoto||draft.engine==='AI'||!State.data.integrations?.gemini?.enabled);
+  $('#reviewDriveOcrButton').classList.toggle('hidden',!hasPhoto||draft.engine==='DRIVE'||!feature('DRIVE_OCR'));
+  $('#reviewAiOcrButton').classList.toggle('hidden',!hasPhoto||draft.engine==='AI'||!State.data.integrations?.gemini?.enabled||!feature('AI_OCR'));
   renderReconcile(draft);
   $('#ocrReviewItems').innerHTML=draft.items.map(reviewItemHtml).join('')||emptyState('find_in_page','Nenhum item reconhecido','Adicione itens manualmente, refaça a foto ou use a imagem original.');
   showFormError('ocrReviewError','');updateReviewTotals();

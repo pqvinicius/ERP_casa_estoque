@@ -33,6 +33,7 @@ function getAppData() {
   resetRepositoryMemo_();
   var data = buildAppData_(); perf.mark('build');
   data.integrations = integrationStatus_();
+  data.env = appEnvironment_(); data.features = publicFeatureFlags_();
   data.perf = perf.done();
   return data;
 }
@@ -146,7 +147,7 @@ function getDiagnostics() {
   var found = {}; try { found = cache.getAll(Object.keys(keys).map(function (key) { return keys[key]; })); } catch (error) {}
   Object.keys(keys).forEach(function (key) { status[key] = found[keys[key]] ? 'em cache' : 'vazio'; });
   var config = configMap_();
-  return {app_version: APP.VERSION, schema_version: APP.SCHEMA_VERSION, config_app_version: serializeValue_(config.APP_VERSION), config_schema_version: serializeValue_(config.SCHEMA_VERSION), cache: status, performance: performanceStats_(), time_zone: APP.TIME_ZONE};
+  return {env: appEnvironment_(), app_version: APP.VERSION, schema_version: APP.SCHEMA_VERSION, config_app_version: serializeValue_(config.APP_VERSION), config_schema_version: serializeValue_(config.SCHEMA_VERSION), cache: status, performance: performanceStats_(), time_zone: APP.TIME_ZONE};
 }
 
 /** Mapa explícito usado pelo healthCheck para garantir que todo endpoint chamado pelo frontend existe. */

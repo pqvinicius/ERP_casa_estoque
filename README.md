@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 3.2.9` · `SCHEMA_VERSION 8`.
+- **Versão:** `APP_VERSION 3.2.10` · `SCHEMA_VERSION 8`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -32,6 +32,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 | `Units.gs` | Embalagem e preço por unidade (R$/kg, R$/L, R$/un): leitura do tamanho no texto e cálculo |
 | `Barcodes.gs` | `PRODUTO_BARCODES`: vários códigos por produto, código ativo único, dígito verificador GS1, aprendizado de GTIN na importação |
 | `ProductLookup.gs` | Dados do produto por código em cascata gratuita: Open Food Facts (família) → Cosmos (token gratuito) → UPCitemdb |
+| `Environment.gs` | Ambiente DEV/PROD (`APP_ENV`) e feature flags (`featureEnabled_`) |
 | `Integrations.gs` | Fontes opcionais de fallback: segredos em Script Properties, status público e cotas diárias |
 | `DriveOcr.gs` | OCR gratuito do Google Drive (arquivo temporário excluído no mesmo pedido) |
 | `AiExtract.gs` | Leitura de cupom por IA (Gemini, plano gratuito) — opcional, desligada por padrão |
@@ -188,15 +189,33 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 
 | Comando | O que valida |
 |---|---|
-| `runRegressionTests()` (editor do Apps Script) | 63 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA). Tokens e cotas reais são salvos e restaurados |
+| `runRegressionTests()` (editor do Apps Script) | 65 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags e ambiente. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
 | `runPerformanceBenchmark()` (editor do Apps Script) | P50/P95/máx **somente dos endpoints** (estoque, mercado, configurações, cancelamento, healthCheck, boot) em planilha temporária com volume realista |
-| `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido |
+| `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido e **governança da documentação** (versão e contagem real de testes em README, CHANGELOG, ROADMAP e checklist) |
 | `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
-| `node dev/run-frontend-tests.js` | parser PT-BR, matching e thresholds, QR NFC-e, GS1 |
-| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 40 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
+| `node dev/run-frontend-tests.js` | 26 casos de lógica pura: parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
+| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 41 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
 | `node dev/benchmark.js <versão_anterior>` | custo por operação (chamadas ao Sheets e células) — não mede tempo real |
 
 Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.
+
+> **Fonte única de versão e contagens:** `APP.VERSION` (Config.gs) e os próprios arquivos de teste. `node dev/static-check.js` falha se README, CHANGELOG, ROADMAP ou checklist divergirem — atualize a documentação no mesmo commit.
+
+### Ambientes DEV e PROD
+
+Use **duas planilhas, dois projetos Apps Script e o mesmo código**:
+1. Faça uma cópia da planilha real (*Arquivo › Fazer uma cópia*) — o projeto de script vinculado é copiado junto. Essa cópia é o **DEV**.
+2. Em cada projeto, rode no editor `setEnvironment('DEV')` ou `setEnvironment('PROD')`. Em DEV o app mostra o selo vermelho **DEV** no topo e o relatório de desempenho é marcado com o ambiente.
+3. Com `clasp`: crie `.clasp.dev.json` e `.clasp.prod.json` (`{"scriptId":"…","rootDir":"."}`) e publique com `dev/clasp-env.sh dev` (testes + push) e, depois de validado, `dev/clasp-env.sh prod deploy`.
+4. Teste migração, reset, OCR novo e flags **sempre no DEV** antes do PROD.
+
+### Feature flags
+
+*Configurações › Recursos* liga/desliga recursos sem nova implantação (chaves `FF_*` na aba `CONFIG`, defaults em `FEATURE_FLAGS`/Config.gs): OCR do Drive, leitura por IA, inteligência de preço, orçamento por categoria, comparação de mercados, consumo/cobertura, Home inteligente, desfazer, dados locais e fila offline. O backend recusa endpoints de recursos desligados. *Redefinir predefinições* religa os defaults.
+
+### Observabilidade
+
+*Configurações › Diagnóstico* mostra, por aparelho e sem dados pessoais: P50/P95 de boot, `adjustStock`, `saveMarket`, `saveSettings`, `finalizePurchase`, confirmação de importação, consulta de código, consulta de NFC-e e OCR (local e Drive), e o **desfecho de cada endpoint** (sucesso, timeout, erro, rollback) com taxa de falha. *Copiar relatório* gera o markdown para o gate.
 
 ## 10. Troubleshooting
 

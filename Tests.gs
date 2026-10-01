@@ -11,6 +11,7 @@ function runRegressionTests() {
   report.suites.push(runTestSuite_('PARTE F — fallbacks gratuitos', fallbackSuite_));
   report.suites.push(runTestSuite_('PARTE R — associar cupom a compra existente', reconcileSuite_));
   report.suites.push(runTestSuite_('PARTE E — regras de estoque baixo/alerta', stockRuleSuite_));
+  report.suites.push(runTestSuite_('PARTE G — governança (flags e ambiente)', governanceSuite_));
   report.results = []; report.suites.forEach(function (suite) { report.results = report.results.concat(suite.results); });
   report.passed = report.results.filter(function (r) { return r.status === 'PASSOU'; }).length;
   report.failed = report.results.filter(function (r) { return r.status === 'FALHOU'; }).length;
@@ -452,5 +453,26 @@ function stockRuleSuite_(test) {
     assert_(pending().length === 1 && integer_(pending()[0].quantidade, 0) === 1, 'abaixo do mínimo deveria entrar na lista com 1');
     adjustStock(product.produto_id, 1, false);
     assert_(!pending().length, 'ao voltar ao ideal deveria sair da lista');
+  });
+}
+
+function governanceSuite_(test) {
+  test('G1. feature flags: default ligado, desligar bloqueia o recurso no backend, reset restaura', function () {
+    assert_(featureEnabled_('DRIVE_OCR') && featureEnabled_('FF_HOME_INSIGHTS') && !featureEnabled_('NAO_EXISTE'), 'defaults');
+    assert_(publicFeatureFlags_().length === Object.keys(FEATURE_FLAGS).length, 'flags públicas');
+    saveSettings({FF_DRIVE_OCR: false});
+    assert_(!featureEnabled_('DRIVE_OCR'), 'flag não desligou');
+    var failed = false; try { ocrImageWithDrive({data: 'x', mimeType: 'image/jpeg'}); } catch (error) { failed = /desligado/.test(error.message); }
+    assert_(failed, 'recurso desligado continuou acessível');
+    resetPreferencesToDefaults();
+    assert_(featureEnabled_('DRIVE_OCR'), 'reset de preferências não religou a flag');
+  });
+  test('G2. ambiente DEV/PROD em Script Properties (restaura o valor real)', function () {
+    var props = PropertiesService.getScriptProperties(), saved = props.getProperty('APP_ENV');
+    try {
+      assert_(['DEV', 'PROD'].indexOf(appEnvironment_()) >= 0, 'ambiente inválido');
+      setEnvironment('dev'); assert_(appEnvironment_() === 'DEV', 'DEV não aplicado');
+      var failed = false; try { setEnvironment('HML'); } catch (error) { failed = true; } assert_(failed, 'ambiente inválido aceito');
+    } finally { if (saved == null) props.deleteProperty('APP_ENV'); else props.setProperty('APP_ENV', saved); }
   });
 }

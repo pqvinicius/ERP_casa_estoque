@@ -29,6 +29,7 @@ var RECEIPT_PROMPT_ = 'Você extrai itens de cupons fiscais brasileiros (NFC-e, 
 function extractReceiptWithAi_(payload) {
   payload = payload || {};
   var settings = integrationSettings_();
+  assert_(featureEnabled_('AI_OCR'), 'A leitura por IA está desligada em Configurações › Recursos.');
   assert_(settings.geminiEnabled && settings.geminiKey, 'A leitura por IA está desativada. Ative em Configurações → Fontes gratuitas.');
   var mime = text_(payload.mimeType) || 'image/jpeg', data = text_(payload.data).replace(/^data:[^,]+,/, ''), textInput = text_(payload.text).slice(0, 30000);
   assert_(data || textInput, 'Envie a foto ou o texto do cupom.');

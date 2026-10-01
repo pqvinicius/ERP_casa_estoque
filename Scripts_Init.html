@@ -17,6 +17,7 @@ async function boot(){
     State.data=await server('getAppData',opts({timeout:60000}));
     State.data.barcodes=State.data.barcodes||[];
     const serverPerf=State.data.perf;Perf.record('getAppData',performance.now()-started,serverPerf);delete State.data.perf;
+    $('#envBadge').classList.toggle('hidden',State.data.env!=='DEV');
     renderAll();markRequiredFields();navigate('home');$('#appShell').classList.remove('is-loading');$('#loadingScreen').remove();
     if(missing.length)toast(`Atualize no Apps Script: ${missing.join(', ')} (e o Index.html). Métricas desativadas.`,'error');
     requestAnimationFrame(()=>requestAnimationFrame(()=>Perf.record('boot',performance.now(),serverPerf)));

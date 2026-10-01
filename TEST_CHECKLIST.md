@@ -1,4 +1,4 @@
-# Checklist pós-deploy (v3.2.8)
+# Checklist pós-deploy (v3.2.10)
 
 Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) e no dispositivo indicado.
 
@@ -6,7 +6,10 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 
 1. `migrateToLatestVersion()` → `ok: true`, `avisos: []`.
 2. `healthCheck()` → `ok: true`, `contagens.orfaos = 0`.
-3. `runRegressionTests()` → `failed: 0` (62 casos, planilhas temporárias; tokens e cotas reais são preservados).
+3. `runRegressionTests()` → `failed: 0` (65 casos, planilhas temporárias; tokens e cotas reais são preservados).
+
+4. No projeto DEV: `setEnvironment('DEV')` → o selo **DEV** aparece no topo. No real: `setEnvironment('PROD')` → sem selo.
+5. *Configurações › Recursos*: desligar "OCR do Google Drive" → o botão some da foto do cupom; religar.
 
 ## 2. Estoque e desempenho percebido (celular)
 

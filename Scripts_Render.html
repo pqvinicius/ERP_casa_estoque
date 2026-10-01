@@ -101,6 +101,7 @@ function renderSettings(){
   $('#settingsMarkets').innerHTML=State.data.markets.length?State.data.markets.map(m=>`<div class="manage-row"><span>${esc(m.mercado)}</span><button class="text-button" data-action="edit-market" data-id="${esc(m.mercado_id)}">Editar</button></div>`).join(''):'<p class="meta">Nenhum mercado cadastrado.</p>';
   $('#settingsDiagnostics').innerHTML=typeof renderDiagnosticsSummary==='function'?renderDiagnosticsSummary():'';
   if(typeof renderIntegrations==='function')renderIntegrations();
+  $('#featureFlags').innerHTML=(State.data.features||[]).map(flag=>`<label class="switch-row"><span><b>${esc(flag.label)}</b><small>${esc(flag.description)}</small></span><input name="${esc(flag.key)}" data-feature-flag type="checkbox" role="switch" ${feature(flag.key)?'checked':''}></label>`).join('');
   $('#settingsCategories').innerHTML=State.data.categories.map((c,index)=>`<div class="manage-row"><span>${esc(c.categoria)}</span><span><button class="text-button" data-action="move-category" data-id="${esc(c.categoria_id)}" data-direction="-1" ${index===0?'disabled':''}>↑</button><button class="text-button" data-action="move-category" data-id="${esc(c.categoria_id)}" data-direction="1" ${index===State.data.categories.length-1?'disabled':''}>↓</button><button class="text-button" data-action="edit-category" data-id="${esc(c.categoria_id)}">Editar</button></span></div>`).join('');
   fillProductOptions();
 }

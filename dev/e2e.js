@@ -476,6 +476,20 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     const out = await page.evaluate(() => ({eq: stockStatus({estoque_atual: 2, estoque_minimo: 2, estoque_ideal: 2}), below: stockStatus({estoque_atual: 1, estoque_minimo: 2, estoque_ideal: 2}), atIdeal: stockStatus({estoque_atual: 3, estoque_minimo: 2, estoque_ideal: 3}), near: stockStatus({estoque_atual: 3, estoque_minimo: 2, estoque_ideal: 6})}));
     assert(out.eq === 'healthy' && out.below === 'low' && out.atIdeal === 'healthy' && out.near === 'warning', JSON.stringify(out));
   });
+  await test('T41. governança: Recursos liga/desliga (OCR do Drive), selo de ambiente e desfecho das chamadas', async () => {
+    assert(await page.evaluate(() => document.querySelector('#envBadge').classList.contains('hidden') && State.data.env === 'PROD'), 'selo DEV visível em PROD');
+    await page.click('[data-action=open-settings]'); await page.waitForSelector('#settingsDialog[open]');
+    await page.evaluate(() => { document.querySelector('.feature-flags').open = true; });
+    await page.uncheck('#featureFlags [name=FF_DRIVE_OCR]', {force: true});
+    await page.click('#saveSettingsButton'); await page.waitForFunction(() => State.data.config.FF_DRIVE_OCR === false, null, {timeout: 6000});
+    await page.click('#settingsDialog [data-close-dialog=settingsDialog]');
+    await page.evaluate(async () => { const c = document.createElement('canvas'); c.width = 50; c.height = 50; const blob = await new Promise(r => c.toBlob(r, 'image/png')); await prepareReceiptImage(new File([blob], 'x.png', {type: 'image/png'})); });
+    assert(!(await page.isVisible('[data-action=ocr-run-drive]')), 'botão do Drive visível com a flag desligada');
+    await page.click('#ocrPrepareDialog [data-action=cancel-ocr]');
+    const outcomes = await page.evaluate(() => Perf.outcomes());
+    assert(outcomes.some(o => o.method === 'saveSettings' && o.success >= 1), 'desfecho não registrado: ' + JSON.stringify(outcomes.slice(0, 3)));
+    await page.evaluate(() => server('saveSettings', {FF_DRIVE_OCR: true}).then(r => { State.data.config = {...State.data.config, ...r.config}; }));
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);

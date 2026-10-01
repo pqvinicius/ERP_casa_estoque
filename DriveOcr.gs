@@ -10,6 +10,7 @@ var DRIVE_DOC_MIME_ = 'application/vnd.google-apps.document';
 
 function ocrImageWithDrive_(payload) {
   payload = payload || {};
+  assert_(featureEnabled_('DRIVE_OCR'), 'O OCR do Google Drive está desligado em Configurações › Recursos.');
   var mime = text_(payload.mimeType) || 'image/jpeg', data = text_(payload.data).replace(/^data:[^,]+,/, '');
   assert_(/^image\/(jpeg|png|webp|gif)$/.test(mime), 'Formato de imagem não suportado para OCR.');
   assert_(data.length > 100, 'Imagem não recebida.');

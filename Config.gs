@@ -1,13 +1,13 @@
 var APP = Object.freeze({
   NAME: 'Casa — Estoque e Compras',
-  VERSION: '3.2.9',
+  VERSION: '3.2.10',
   SCHEMA_VERSION: '8',
   LOCK_TIMEOUT_MS: 20000,
   FAST_LOCK_TIMEOUT_MS: 10000,
   TIME_ZONE: 'America/Sao_Paulo'
 });
 
-var DEBUG_PERFORMANCE = getDefaultConfig_().DEBUG_PERFORMANCE;
+var DEBUG_PERFORMANCE = false; // padrão; o valor efetivo vem de CONFIG.DEBUG_PERFORMANCE
 
 var TABLES = Object.freeze({
   PRODUCTS: 'PRODUTOS', CATEGORIES: 'CATEGORIAS', LIST: 'LISTA_COMPRAS',
@@ -68,34 +68,55 @@ var DEFAULT_CATEGORIES = Object.freeze([
   ['CAT013','Outros','category',13,true]
 ]);
 
+/**
+ * Feature flags (CONFIG, editáveis em Configurações › Recursos). Permitem desligar um recurso sem nova implantação.
+ * Fonte única dos defaults; o frontend usa feature(NOME) e o backend featureEnabled_(NOME).
+ */
+var FEATURE_FLAGS = Object.freeze({
+  FF_DRIVE_OCR: {default: true, label: 'OCR do Google Drive', description: 'Botão de OCR do Drive na foto do cupom'},
+  FF_AI_OCR: {default: true, label: 'Leitura por IA', description: 'Botão "Ler com IA" (exige chave do Gemini)'},
+  FF_PRICE_INTEL: {default: true, label: 'Inteligência de preço', description: 'Faixa de preço, medianas e comparação por mercado'},
+  FF_CATEGORY_BUDGET: {default: true, label: 'Orçamento por categoria', description: 'Limites por categoria e projeção do mês'},
+  FF_BASKET_COMPARE: {default: true, label: 'Comparar mercados', description: 'Estimativa da lista em cada mercado'},
+  FF_CONSUMPTION: {default: true, label: 'Consumo e cobertura', description: 'Consumo aparente, cobertura e risco de faltar'},
+  FF_HOME_INSIGHTS: {default: true, label: 'Home inteligente', description: 'Até 5 avisos do que precisa de atenção hoje'},
+  FF_UNDO: {default: true, label: 'Desfazer', description: 'Botão Desfazer após ajustes de estoque e remoções'},
+  FF_LOCAL_CACHE: {default: true, label: 'Abrir com dados locais', description: 'Mostra os dados salvos no aparelho enquanto sincroniza'},
+  FF_OUTBOX: {default: true, label: 'Fila offline', description: 'Guarda ajustes de estoque feitos sem conexão e envia depois'}
+});
+
 /** Fonte única das configurações padrão. */
 function getDefaultConfig_() {
-  return {
+  var defaults = {
     ORCAMENTO_MENSAL:1500,LISTA_AUTOMATICA:true,MERCADO_PADRAO:'',PROXIMA_COMPRA:'',
     MOSTRAR_PRECOS:true,MODO_DEMO:false,PREVISAO_ATIVA:false,DEBUG_PERFORMANCE:false,
     APP_VERSION:APP.VERSION,SCHEMA_VERSION:APP.SCHEMA_VERSION,BACKUP_FOLDER_ID:''
   };
+  Object.keys(FEATURE_FLAGS).forEach(function (key) { defaults[key] = FEATURE_FLAGS[key].default; });
+  return defaults;
 }
 
 /** Chaves que o usuário edita pela interface e que "Redefinir predefinições" restaura. */
-var PREFERENCE_KEYS = Object.freeze(['ORCAMENTO_MENSAL','LISTA_AUTOMATICA','MERCADO_PADRAO','PROXIMA_COMPRA','MOSTRAR_PRECOS','PREVISAO_ATIVA','DEBUG_PERFORMANCE']);
+var PREFERENCE_KEYS = Object.freeze(['ORCAMENTO_MENSAL','LISTA_AUTOMATICA','MERCADO_PADRAO','PROXIMA_COMPRA','MOSTRAR_PRECOS','PREVISAO_ATIVA','DEBUG_PERFORMANCE'].concat(Object.keys(FEATURE_FLAGS)));
 /** Chaves de sistema preservadas pelo reset total. */
 var VERSION_KEYS = Object.freeze(['APP_VERSION','SCHEMA_VERSION']);
 
-var CONFIG_RULES = Object.freeze({
+var CONFIG_RULES = Object.freeze(Object.assign({
   ORCAMENTO_MENSAL:'number',LISTA_AUTOMATICA:'boolean',MERCADO_PADRAO:'string',PROXIMA_COMPRA:'date',
   MOSTRAR_PRECOS:'boolean',MODO_DEMO:'boolean',PREVISAO_ATIVA:'boolean',DEBUG_PERFORMANCE:'boolean',
   APP_VERSION:'string',SCHEMA_VERSION:'string',BACKUP_FOLDER_ID:'string'
-});
-var PUBLIC_CONFIG_KEYS = Object.freeze(['ORCAMENTO_MENSAL','LISTA_AUTOMATICA','MERCADO_PADRAO','PROXIMA_COMPRA','MOSTRAR_PRECOS','PREVISAO_ATIVA','DEBUG_PERFORMANCE']);
+}, flagRules_()));
+var PUBLIC_CONFIG_KEYS = Object.freeze(['ORCAMENTO_MENSAL','LISTA_AUTOMATICA','MERCADO_PADRAO','PROXIMA_COMPRA','MOSTRAR_PRECOS','PREVISAO_ATIVA','DEBUG_PERFORMANCE'].concat(Object.keys(FEATURE_FLAGS)));
+function flagRules_() { var rules = {}; Object.keys(FEATURE_FLAGS).forEach(function (key) { rules[key] = 'boolean'; }); return rules; }
+function flagDescriptions_() { var out = {}; Object.keys(FEATURE_FLAGS).forEach(function (key) { out[key] = 'Recurso: ' + FEATURE_FLAGS[key].description; }); return out; }
 
-var CONFIG_DESCRIPTIONS = Object.freeze({
+var CONFIG_DESCRIPTIONS = Object.freeze(Object.assign({
   ORCAMENTO_MENSAL:'Orçamento mensal de supermercado',LISTA_AUTOMATICA:'Adicionar produtos quando o estoque atingir o mínimo',
   MERCADO_PADRAO:'ID do mercado padrão',PROXIMA_COMPRA:'Data planejada para a próxima compra',MOSTRAR_PRECOS:'Exibir preços e valores no aplicativo',
   MODO_DEMO:'Identifica dados de demonstração',PREVISAO_ATIVA:'Ativar sugestões preditivas com histórico suficiente',
   DEBUG_PERFORMANCE:'Registrar duração das operações no log',APP_VERSION:'Versão atual da aplicação',
   SCHEMA_VERSION:'Versão atual do schema das abas',BACKUP_FOLDER_ID:'Pasta opcional para cópias de segurança'
-});
+}, flagDescriptions_()));
 
 function defaultConfigRows_() {
   var defaults=getDefaultConfig_();

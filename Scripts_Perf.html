@@ -15,8 +15,16 @@ const Perf={
     {op:'saveSettings',label:'saveSettings',metric:'client',p95:2500},
     {op:'finalizePurchase',label:'finalizePurchase',metric:'client',p95:2500},
     {op:'boot',label:'Boot (abrir → tela pronta)',metric:'client',p50:2000,p95:4000},
-    {op:'getAppData',label:'getAppData (chamada)',metric:'client'}
+    {op:'getAppData',label:'getAppData (chamada)',metric:'client'},
+    {op:'confirmImportedPurchase',label:'Confirmar importação',metric:'client'},
+    {op:'lookupBarcodeInfo',label:'Consulta de código (fontes gratuitas)',metric:'client'},
+    {op:'fetchNfcePublic',label:'Consulta NFC-e (portal)',metric:'client'},
+    {op:'ocr_local',label:'OCR local (Tesseract)',metric:'client'},
+    {op:'ocrImageWithDrive',label:'OCR do Drive',metric:'client'}
   ],
+  /** Desfecho de cada chamada ao servidor (sem dados pessoais): success | timeout | error | rollback. */
+  outcome(method,kind){const data=this.load(),bucket=(data.__outcomes||(data.__outcomes={}))[method]||(data.__outcomes[method]={success:0,timeout:0,error:0,rollback:0});bucket[kind]=(bucket[kind]||0)+1;this.saveSoon();},
+  outcomes(){return Object.entries(this.load().__outcomes||{}).map(([method,counts])=>{const total=Object.values(counts).reduce((sum,value)=>sum+value,0),failures=total-(counts.success||0);return {method,total,...counts,failure_rate:total?Math.round(failures/total*1000)/10:0};}).sort((a,b)=>b.failure_rate-a.failure_rate||b.total-a.total);},
   load(){if(this.data)return this.data;try{this.data=JSON.parse(localStorage.getItem(this.KEY)||'{}')||{};}catch(error){this.data={};}return this.data;},
   save(){try{localStorage.setItem(this.KEY,JSON.stringify(this.data||{}));}catch(error){}},
   saveSoon(){clearTimeout(this.timer);this.timer=setTimeout(()=>this.save(),800);},
@@ -49,13 +57,15 @@ const Perf={
     return {stats,status:ok?'OK':'ACIMA'};
   },
   report(){
-    const lines=['# Baseline de performance — Casa v'+(State.data?.version||''),'',`Aparelho: ${navigator.userAgent}`,`Gerado em: ${new Date().toISOString()}`,'','| Operação | n | P50 cliente | P95 cliente | P50 servidor | P95 servidor | P50 transporte | Meta | Status |','|---|---|---|---|---|---|---|---|---|'];
+    const lines=['# Baseline de performance — Casa v'+(State.data?.version||'')+' ('+(State.data?.env||'PROD')+')','',`Aparelho: ${navigator.userAgent}`,`Gerado em: ${new Date().toISOString()}`,'','| Operação | n | P50 cliente | P95 cliente | P50 servidor | P95 servidor | P50 transporte | Meta | Status |','|---|---|---|---|---|---|---|---|---|'];
     const fmt=value=>value==null?'—':`${value} ms`;
     this.GATES.forEach(gate=>{const {stats,status}=this.evaluate(gate);lines.push(`| ${gate.label} | ${stats.n} | ${fmt(stats.client.p50)} | ${fmt(stats.client.p95)} | ${fmt(stats.server.p50)} | ${fmt(stats.server.p95)} | ${fmt(stats.transport.p50)} | ${[gate.p50&&`P50<${gate.p50}`,gate.p95&&`P95<${gate.p95}`].filter(Boolean).join(' ')||'—'} | ${status} |`);});
     const steps=this.stats('adjustStock').steps;
     lines.push('','## adjustStock por etapa (servidor)','','| Etapa | P50 | P95 | máx |','|---|---|---|---|');
     Object.entries(steps).forEach(([step,value])=>lines.push(`| ${step} | ${fmt(value.p50)} | ${fmt(value.p95)} | ${fmt(value.max)} |`));
     const transport=this.stats('adjustStock').transport;lines.push(`| transporte (google.script.run) | ${fmt(transport.p50)} | ${fmt(transport.p95)} | ${fmt(transport.max)} |`);
+    lines.push('','## Desfecho das chamadas','','| Endpoint | total | sucesso | timeout | erro | rollback | falhas |','|---|---|---|---|---|---|---|');
+    this.outcomes().forEach(row=>lines.push(`| ${row.method} | ${row.total} | ${row.success||0} | ${row.timeout||0} | ${row.error||0} | ${row.rollback||0} | ${row.failure_rate}% |`));
     return lines.join('\n');
   },
   clear(){this.data={};this.save();},

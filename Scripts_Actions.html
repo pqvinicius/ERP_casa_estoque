@@ -263,6 +263,7 @@ async function submitQuickPurchase(form){
 /* ------------------------------ Configurações e mercados ------------------------------ */
 async function submitSettings(form){
   const payload=formObject(form);payload.LISTA_AUTOMATICA=form.elements.LISTA_AUTOMATICA.checked;payload.MOSTRAR_PRECOS=form.elements.MOSTRAR_PRECOS.checked;payload.PREVISAO_ATIVA=form.elements.PREVISAO_ATIVA.checked;
+  $$('[data-feature-flag]',form).forEach(input=>{payload[input.name]=input.checked;});
   const result=await runMutation($('#saveSettingsButton'),'saveSettings',[payload],{errorBox:'settingsError'});
   State.data.config={...State.data.config,...result.config};Store.refreshViews('home','market','stock');renderSettings();toast('Configurações salvas');
 }

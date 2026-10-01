@@ -22,10 +22,11 @@ function server(method,...args){
   const timeoutMs=options.timeout||45000;
   return new Promise((resolve,reject)=>{
     let settled=false;
-    const timer=setTimeout(()=>{if(settled)return;settled=true;reject(Object.assign(new Error('O servidor não respondeu a tempo. Verifique a conexão e tente novamente.'),{timeout:true}));},timeoutMs);
+    const outcome=kind=>{try{if(typeof Perf!=='undefined'&&Perf.outcome)Perf.outcome(method,kind);}catch(error){}};
+    const timer=setTimeout(()=>{if(settled)return;settled=true;outcome('timeout');reject(Object.assign(new Error('O servidor não respondeu a tempo. Verifique a conexão e tente novamente.'),{timeout:true}));},timeoutMs);
     const done=fn=>value=>{if(settled)return;settled=true;clearTimeout(timer);fn(value);};
     try{
-      google.script.run.withSuccessHandler(done(resolve)).withFailureHandler(done(error=>reject(new Error(error?.message||String(error)))))[method](...args);
+      google.script.run.withSuccessHandler(done(value=>{outcome('success');resolve(value);})).withFailureHandler(done(error=>{const message=error?.message||String(error);outcome(/revertid|rollback/i.test(message)?'rollback':'error');reject(new Error(message));}))[method](...args);
     }catch(error){done(reject)(error);}
   });
 }
@@ -50,6 +51,8 @@ function confirmAction(title,text,confirmLabel='Confirmar'){
   const dialog=$('#confirmDialog');if(dialog.open)dialog.close('cancel');
   return new Promise(resolve=>{dialog.returnValue='cancel';$('#confirmTitle').textContent=title;$('#confirmText').textContent=text;$('#confirmButton').textContent=confirmLabel;dialog.addEventListener('close',()=>resolve(dialog.returnValue==='confirm'),{once:true});dialog.showModal();});
 }
+/** Feature flag (CONFIG FF_*). Sem a chave, vale o default enviado no boot. */
+function feature(name){const key=name.startsWith('FF_')?name:`FF_${name}`,config=State.data?.config||{};if(key in config)return bool(config[key]);const flag=(State.data?.features||[]).find(item=>item.key===key);return flag?Boolean(flag.enabled):true;}
 function productById(id){return State.data.products.find(product=>String(product.produto_id)===String(id));}
 function listById(id){return State.data.list.find(item=>String(item.lista_id)===String(id));}
 function currentMarketItem(id){return State.market.items[id]||(State.market.items[id]={selected:false,quantity:number(listById(id)?.quantidade)||1,price:number(listById(id)?.ultimo_preco)});}

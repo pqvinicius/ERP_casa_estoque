@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 3.2.10 | 8 | 2026-10-01 | Não | Sim | Governança: docs×versão×testes, feature flags, DEV/PROD, desfecho das chamadas |
 | 3.2.9 | 8 | 2026-10-01 | Não | Sim | Mínimo = ideal: estoque no mínimo é OK (não vai para a lista nem alerta) |
 | 3.2.8 | 8 | 2026-10-01 | Automática no 1º acesso (ou `migrateToLatestVersion()`) | Sim | Associar cupom/QR a compra já registrada (anti-duplicação de estoque) |
 | 3.2.7 | 7 | 2026-09-30 | Não (autorizar Drive API) | Sim | Fallbacks gratuitos: colar NFC-e, Cosmos/UPCitemdb, GTIN aprendido, OCR do Drive, IA opcional |
@@ -21,6 +22,21 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [3.2.10] — 2026-10-01 · schema 8
+
+### Adicionado
+- **Governança da documentação automatizada**: `dev/static-check.js` lê `APP.VERSION` e conta os testes reais (backend, frontend, E2E) e falha se README, CHANGELOG, ROADMAP ou `TEST_CHECKLIST.md` divergirem. Fonte única: o código.
+- **Feature flags** (`FEATURE_FLAGS` em Config.gs → chaves `FF_*` em CONFIG, seção *Configurações › Recursos*): OCR do Drive, IA, inteligência de preço, orçamento por categoria, comparar mercados, consumo, Home inteligente, desfazer, dados locais, fila offline. Backend recusa recursos desligados (`featureEnabled_`). *Redefinir predefinições* restaura os defaults.
+- **Ambientes DEV/PROD** (`Environment.gs`): `APP_ENV` em Script Properties, `setEnvironment('DEV'|'PROD')`, selo **DEV** no topo, ambiente no diagnóstico e no relatório; `dev/clasp-env.sh dev|prod [deploy]` publica o mesmo código em cada projeto após os testes.
+- **Observabilidade**: desfecho de cada chamada ao servidor (sucesso, timeout, erro, rollback) com taxa de falha por endpoint; tempos de confirmação de importação, consulta de código, NFC-e, OCR local e OCR do Drive no painel e no relatório.
+
+### Alterado
+- `ROADMAP.md` reescrito com a sequência 3.2.10 → 4.3 (sem receitas e validade) e as ressalvas técnicas (Service Worker inviável no HTML Service).
+- `TEST_CHECKLIST.md` e README alinhados.
+
+### Implantação
+- Criar `Environment.gs`. Atualizar `Config.gs`, `code.gs`, `DriveOcr.gs`, `AiExtract.gs`, `Tests.gs`, `App.html`, `Styles.html`, `Scripts_Core`, `Scripts_Perf`, `Scripts_Diagnostics`, `Scripts_Actions`, `Scripts_Render`, `Scripts_Scanner`, `Scripts_Ocr`, `Scripts_Review`, `Scripts_Init`. Flags novas entram em CONFIG automaticamente no primeiro acesso. Rodar `setEnvironment('PROD')` no projeto real. Nova versão da implantação.
 
 ## [3.2.9] — 2026-10-01 · schema 8
 
