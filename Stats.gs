@@ -56,7 +56,7 @@ function rebuildStatsUnlocked_() {
   }).sort(function (a, b) { return a.time - b.time; });
   var stamp = isoDateTime_(now);
   var productRows = buildProductStats_(valid, productIndex, now, stamp);
-  var monthlyRows = buildMonthlyStats_(sessions, stamp);
+  var monthlyRows = buildMonthlyStats_(sessions, stamp, readTable_(TABLES.WASTE, {skipIncomplete: true}));
   var categoryRows = buildCategoryStats_(valid, productIndex, categoryIndex, now, stamp);
   var marketRows = buildMarketStats_(valid, now, stamp);
   replaceTableRows_(TABLES.PRODUCT_STATS, productRows);
@@ -122,8 +122,10 @@ function apparentDailyConsumption_(events, now) {
   return round3_(consumed / span);
 }
 
-function buildMonthlyStats_(sessions, stamp) {
-  var months = {};
+function buildMonthlyStats_(sessions, stamp, waste) {
+  var months = {}, wasteByMonth = {};
+  (waste || []).forEach(function (row) { var date = safeDate_(row.data_hora); if (!date) return; var key = monthKey_(date), entry = wasteByMonth[key] || (wasteByMonth[key] = {value: 0, count: 0}); entry.value += number_(row.valor_estimado, 0); entry.count += 1; });
+  Object.keys(wasteByMonth).forEach(function (key) { if (!months[key]) months[key] = {tickets: [], items: 0, byDay: []}; });
   sessions.filter(function (session) { return upper_(session.status) === SESSION_STATUS.FINISHED; }).forEach(function (session) {
     var date = safeDate_(session.data_fim || session.data_inicio); if (!date) return;
     var key = monthKey_(date), entry = months[key] || (months[key] = {tickets: [], items: 0, byDay: []});
@@ -135,7 +137,8 @@ function buildMonthlyStats_(sessions, stamp) {
     var entry = months[key], cumulative = [], running = 0;
     for (var day = 1; day <= 31; day++) { running += entry.byDay[day] || 0; cumulative.push(roundMoney_(running)); }
     var total = entry.tickets.reduce(function (sum, value) { return sum + value; }, 0);
-    return {month: key, total_spent: roundMoney_(total), purchase_count: entry.tickets.length, items_count: entry.items, avg_ticket: roundMoney_(mean_(entry.tickets)), median_ticket: median_(entry.tickets), max_ticket: roundMoney_(Math.max.apply(null, entry.tickets)), cumulative_by_day: cumulative.join(';'), updated_at: stamp};
+    var waste = wasteByMonth[key] || {value: 0, count: 0};
+    return {month: key, total_spent: roundMoney_(total), purchase_count: entry.tickets.length, items_count: entry.items, avg_ticket: entry.tickets.length ? roundMoney_(mean_(entry.tickets)) : 0, median_ticket: median_(entry.tickets), max_ticket: entry.tickets.length ? roundMoney_(Math.max.apply(null, entry.tickets)) : 0, cumulative_by_day: cumulative.join(';'), waste_value: roundMoney_(waste.value), waste_count: waste.count, updated_at: stamp};
   });
 }
 

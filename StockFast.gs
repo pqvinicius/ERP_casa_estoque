@@ -4,7 +4,8 @@
  * cruza ou está abaixo do mínimo, e uma única movimentação consolidada (o frontend agrupa cliques).
  * Não chama getAppData(), analytics nem sincronização global.
  */
-function adjustStockFast_(productId, delta, setToZero) {
+function adjustStockFast_(productId, delta, setToZero, options) {
+  options = options || {};
   productId = assertId_(productId, 'Produto');
   delta = integer_(delta, 0);
   assert_(Math.abs(delta) <= 100000, 'Ajuste de estoque inválido.');
@@ -22,11 +23,10 @@ function adjustStockFast_(productId, delta, setToZero) {
     var listMutation = null;
     try {
       listMutation = syncSmartListForProduct_(product, before); perf.mark('syncSmartList');
-      appendLog_(TABLES.MOVEMENTS, [{
-        movimentacao_id: uid_('MOV'), data_hora: now_(), produto_id: productId, tipo: after > before ? 'ENTRADA' : 'SAIDA',
-        quantidade: Math.abs(after - before), estoque_antes: before, estoque_depois: after,
-        origem: setToZero ? 'ZEROU' : 'AJUSTE_APP', referencia_id: '', observacao: Math.abs(delta) > 1 ? 'Ajuste agrupado (' + (delta > 0 ? '+' : '') + delta + ')' : ''
-      }]); perf.mark('writeMovement');
+      var origin = options.origin || (setToZero ? 'ZEROU' : 'AJUSTE_APP'), note = options.note || (Math.abs(delta) > 1 ? 'Ajuste agrupado (' + (delta > 0 ? '+' : '') + delta + ')' : '');
+      var movement = movementRecord_(productId, after > before ? 'ENTRADA' : 'SAIDA', Math.abs(after - before), before, after, origin, '', note);
+      appendLog_(TABLES.MOVEMENTS, [movement]); perf.mark('writeMovement');
+      if (options.afterMovement) options.afterMovement(product, before, after, movement);
     } catch (error) {
       try { writeRecords_(TABLES.PRODUCTS, [original]); rollbackListMutation_(listMutation); }
       catch (rollbackError) { console.error('Rollback do ajuste falhou: ' + rollbackError.message); }

@@ -43,8 +43,11 @@ function removePendingForProduct_(productId) {
  * - Sincronização diária (aqui): recalcula todos os motivos a partir de PRODUCT_STATS — não lê COMPRAS.
  * Itens com motivo MANUAL nunca são removidos automaticamente e a quantidade manual nunca é reduzida.
  */
-var LIST_REASON_ORDER_ = ['MANUAL', 'ESTOQUE_BAIXO', 'PREVISAO', 'RECORRENCIA'];
-var LIST_REASON_TEXT_ = {MANUAL: 'Adicionado por você', ESTOQUE_BAIXO: 'Estoque baixo', PREVISAO: 'Pode acabar antes da próxima compra', RECORRENCIA: 'Produto recorrente'};
+var LIST_REASON_ORDER_ = ['MANUAL', 'CESTA', 'ESTOQUE_BAIXO', 'PREVISAO', 'RECORRENCIA'];
+/** Motivos de intenção do usuário: o item nunca sai sozinho e a quantidade nunca é reduzida. */
+var LIST_PROTECTED_REASONS_ = ['MANUAL', 'CESTA'];
+function hasProtectedReason_(reasons) { return reasons.some(function (code) { return LIST_PROTECTED_REASONS_.indexOf(code) >= 0; }); }
+var LIST_REASON_TEXT_ = {MANUAL: 'Adicionado por você', CESTA: 'Da cesta', ESTOQUE_BAIXO: 'Estoque baixo', PREVISAO: 'Pode acabar antes da próxima compra', RECORRENCIA: 'Produto recorrente'};
 
 function listReasons_(item) {
   var raw = text_(item && item.motivos), codes = raw ? raw.split(',') : [upper_(item && item.origem)];
@@ -59,7 +62,7 @@ function applyListReasons_(item, reasons) {
   item.motivos = reasons.join(',');
   item.origem = reasons[0] || LIST_ORIGIN.MANUAL;
   if (reasons.indexOf('ESTOQUE_BAIXO') >= 0) item.prioridade = 'ALTA'; else if (!item.prioridade) item.prioridade = 'NORMAL';
-  if (reasons.indexOf('MANUAL') < 0) item.observacao = reasons.map(function (code) { return LIST_REASON_TEXT_[code]; }).join(' · ');
+  if (!hasProtectedReason_(reasons)) item.observacao = reasons.map(function (code) { return LIST_REASON_TEXT_[code]; }).join(' · ');
   return item;
 }
 
@@ -113,9 +116,9 @@ function syncSmartList_() {
       if (needs.length) appends.push(applyListReasons_({lista_id: uid_('LST'), produto_id: product.produto_id, quantidade: autoQuantity, status: LIST_STATUS.PENDING, data_adicao: now_(), prioridade: 'NORMAL'}, autoCodes));
       return;
     }
-    var manual = listReasons_(pending).indexOf('MANUAL') >= 0;
+    var protectedCodes = listReasons_(pending).filter(function (code) { return LIST_PROTECTED_REASONS_.indexOf(code) >= 0; }), manual = protectedCodes.length > 0;
     if (!needs.length && !manual) { pending.status = LIST_STATUS.REMOVED; updates.push(pending); return; }
-    var reasons = (manual ? ['MANUAL'] : []).concat(autoCodes), quantity = manual ? Math.max(integer_(pending.quantidade, 1), autoQuantity) : autoQuantity;
+    var reasons = protectedCodes.concat(autoCodes), quantity = manual ? Math.max(integer_(pending.quantidade, 1), autoQuantity) : autoQuantity;
     var before = text_(pending.motivos) + '|' + integer_(pending.quantidade, 1) + '|' + upper_(pending.origem);
     applyListReasons_(pending, reasons); pending.quantidade = quantity;
     if (before !== text_(pending.motivos) + '|' + quantity + '|' + upper_(pending.origem)) updates.push(pending);

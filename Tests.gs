@@ -16,6 +16,7 @@ function runRegressionTests() {
   report.suites.push(runTestSuite_('PARTE I — inteligência de preço, orçamento e projeção', insightsSuite_));
   report.suites.push(runTestSuite_('PARTE C — comparador de cesta', basketSuite_));
   report.suites.push(runTestSuite_('PARTE L — consumo e lista inteligente 2.0', listV2Suite_));
+  report.suites.push(runTestSuite_('PARTE H — casa: consumo, descarte, local e cestas', householdSuite_));
   report.results = []; report.suites.forEach(function (suite) { report.results = report.results.concat(suite.results); });
   report.passed = report.results.filter(function (r) { return r.status === 'PASSOU'; }).length;
   report.failed = report.results.filter(function (r) { return r.status === 'FALHOU'; }).length;
@@ -629,3 +630,48 @@ function listV2Suite_(test) {
     assert_(!pendingFor(product.produto_id), 'sem previsão ativa o item automático deveria sair');
   });
 }
+
+function householdSuite_(test) {
+  var banana = saveProduct({produto: 'Banana', categoria_id: 'CAT001', estoque_atual: 6, estoque_minimo: 1, estoque_ideal: 6, local_estoque: 'Geladeira'}).product;
+  var arroz = saveProduct({produto: 'Arroz', categoria_id: 'CAT005', estoque_atual: 1, estoque_minimo: 0, estoque_ideal: 2, local_estoque: 'Despensa'}).product;
+  var carvao = saveProduct({produto: 'Carvão', categoria_id: 'CAT012', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 1}).product;
+  test('H1. movimentações com natureza: compra, consumo, perda, ajuste e correção', function () {
+    buyDaysAgo_(0, 'Feira', [{description: 'Banana', produto_id: banana.produto_id, quantity: 6, unit_price: 0.8, total_price: 4.8}]);
+    consumeStock(banana.produto_id, 2, false);
+    adjustStock(banana.produto_id, -1, false); adjustStock(banana.produto_id, 1, false);
+    saveProduct({produto_id: banana.produto_id, produto: 'Banana', categoria_id: 'CAT001', estoque_atual: 9, estoque_minimo: 1, estoque_ideal: 6, local_estoque: 'Geladeira'});
+    var natures = readTable_(TABLES.MOVEMENTS).filter(function (m) { return m.produto_id === banana.produto_id; }).map(function (m) { return m.natureza; });
+    assert_(natures.join(',') === 'AJUSTE,COMPRA,CONSUMO,CONSUMO,AJUSTE,CORRECAO', natures.join(','));
+    assert_(productStock_(banana.produto_id) === 9 && getAppData().products.filter(function (p) { return p.produto_id === banana.produto_id; })[0].local_estoque === 'Geladeira', 'local/estoque');
+  });
+  test('H2. descarte: PERDA, linha em DESCARTES com valor estimado e resumo de desperdício', function () {
+    var result = discardStock({produto_id: banana.produto_id, quantidade: 3, motivo: 'Estragou'});
+    assert_(result.estoque_atual === 6 && result.descarte.valor_estimado === 2.4 && result.descarte.motivo === 'Estragou', JSON.stringify(result.descarte));
+    var movement = readTable_(TABLES.MOVEMENTS).filter(function (m) { return m.movimentacao_id === result.descarte.movimentacao_id; })[0];
+    assert_(movement && movement.natureza === 'PERDA' && movement.origem === 'DESCARTE', 'movimentação de perda');
+    var summary = getWasteSummary();
+    assert_(summary.valor_mes === 2.4 && summary.mais_descartados_90d[0].produto === 'Banana' && summary.por_motivo_90d[0].motivo === 'Estragou', JSON.stringify(summary));
+    rebuildStats(); var month = monthStatsFor_(monthKey_(now_()));
+    assert_(month && number_(month.waste_value) === 2.4 && integer_(month.waste_count) === 1, 'MONTHLY_STATS waste: ' + JSON.stringify(month));
+    var failed = false; try { discardStock({produto_id: carvao.produto_id, quantidade: 1, motivo: 'Outro'}); } catch (error) { failed = /estoque para descartar/.test(error.message); }
+    assert_(failed && countOf_(TABLES.WASTE) === 1, 'descarte sem estoque aceito');
+  });
+  test('H3. cestas: salvar, adicionar à lista descontando estoque, opcionais e motivo CESTA protegido', function () {
+    var saved = saveBasket({nome: 'Churrasco', itens: [{produto_id: carvao.produto_id, quantidade: 2}, {produto_id: arroz.produto_id, quantidade: 3, obrigatorio: false}, {produto_id: banana.produto_id, quantidade: 2}]}).basket;
+    assert_(saved.itens.length === 3 && getBaskets().length === 1, 'cesta não salva');
+    var failed = false; try { saveBasket({nome: 'churrasco', itens: [{produto_id: carvao.produto_id, quantidade: 1}]}); } catch (error) { failed = /Já existe/.test(error.message); } assert_(failed, 'nome duplicado aceito');
+    var onlyRequired = addBasketToList(saved.cesta_id, {incluir_opcionais: false});
+    assert_(onlyRequired.adicionados === 1 && onlyRequired.list[0].produto_id === carvao.produto_id && onlyRequired.list[0].quantidade === 2 && onlyRequired.list[0].motivos.indexOf('CESTA') >= 0, 'obrigatórios: ' + JSON.stringify(onlyRequired));
+    assert_(onlyRequired.pulados.some(function (p) { return p.motivo === 'já tem em casa'; }), 'banana (6 em casa) deveria ser pulada');
+    var all = addBasketToList(saved.cesta_id, {});
+    var arrozItem = all.list.filter(function (i) { return i.produto_id === arroz.produto_id; })[0];
+    assert_(all.adicionados === 2 && arrozItem.quantidade === 2, 'opcional com desconto do estoque: ' + JSON.stringify(all.list));
+    invalidateAllCaches_(); syncSmartList_();
+    var pending = readTable_(TABLES.LIST).filter(function (i) { return i.produto_id === carvao.produto_id && upper_(i.status) === LIST_STATUS.PENDING; });
+    assert_(pending.length === 1 && listReasons_(pending[0]).indexOf('CESTA') >= 0, 'item da cesta removido pela sincronização');
+    archiveBasket(saved.cesta_id); assert_(!getBaskets().length, 'cesta não arquivada');
+  });
+}
+
+function productStock_(id) { resetRepositoryMemo_(); return integer_(findRecord_(TABLES.PRODUCTS, 'produto_id', id).estoque_atual, 0); }
+function monthStatsFor_(month) { return monthlyStatsRows_().filter(function (row) { return row.month === month; })[0] || null; }

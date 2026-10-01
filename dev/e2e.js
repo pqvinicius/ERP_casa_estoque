@@ -524,6 +524,30 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     const chips = await page.$$eval('#shoppingList .reason-chip', els => els.map(e => e.textContent));
     assert(chips.length > 0 && chips.every(t => /Estoque baixo|Adicionado por você|Pode acabar|recorrente/i.test(t)), 'motivos: ' + chips.slice(0, 5).join(' | '));
   });
+  await test('T45. casa: Consumir 1 e Descartar no produto; cesta criada e adicionada à lista', async () => {
+    const product = await page.evaluate(() => { const p = State.data.products.find(x => x.estoque_atual >= 3); return {id: p.produto_id, name: p.produto}; });
+    product.stock = stockOf(product.name);
+    await page.evaluate(id => openProduct(productById(id)), product.id); await page.waitForSelector('#productQuickActions:not(.hidden)');
+    await page.click('[data-action=consume-one]');
+    await page.waitForFunction(([id, s]) => productById(id).estoque_atual === s - 1, [product.id, product.stock], {timeout: 8000}).catch(async () => { throw new Error('consumo: ' + JSON.stringify(await page.evaluate(([id]) => ({stock: productById(id).estoque_atual, queue: StockSync.queues[id], toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent), log: window.__rpcLog.slice(-4).map(e => e.method)}), [product.id])) + ' esperado ' + (product.stock - 1)); });
+    await page.click('[data-action=open-discard]'); await page.waitForSelector('#discardDialog[open]');
+    await page.fill('#discardForm [name=quantidade]', '1'); await page.click('#discardButton');
+    await page.waitForFunction(([id, s]) => productById(id).estoque_atual === s - 2, [product.id, product.stock], {timeout: 8000});
+    backend.resetRepositoryMemo_();
+    const natures = backend.readTable_('MOVIMENTACOES').filter(m => m.produto_id === product.id).slice(-2).map(m => m.natureza);
+    assert(natures.join() === 'CONSUMO,PERDA' && stockOf(product.name) === product.stock - 2, 'naturezas: ' + natures.join());
+    await page.click('#productDialog [data-close-dialog=productDialog]');
+    await page.click('[data-nav=list]'); await page.click('[data-action=open-baskets]'); await page.waitForSelector('#basketsDialog[open]');
+    await page.click('[data-action=new-basket]'); await page.waitForSelector('#basketEditorDialog[open]');
+    await page.fill('#basketForm [name=nome]', 'Café da manhã');
+    const target = await page.evaluate(() => State.data.products.find(p => !State.data.list.some(i => i.produto_id === p.produto_id)).produto_id);
+    await page.selectOption('#basketItems [data-basket-field=produto_id]', target); await page.fill('#basketItems [data-basket-field=quantidade]', '50');
+    await page.click('#saveBasketButton'); await page.waitForSelector('#basketsList [data-action=add-basket]', {timeout: 8000});
+    await page.click('#basketsList [data-action=add-basket]');
+    await page.waitForFunction(id => State.data.list.some(i => i.produto_id === id && listReasonsOf(i).includes('CESTA')), target, {timeout: 8000});
+    await page.click('#basketsDialog [data-close-dialog=basketsDialog]');
+    await noAppDataSinceBoot(page);
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);

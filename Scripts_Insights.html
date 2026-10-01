@@ -10,7 +10,7 @@ function intelByProduct(id){return (State.data.product_intel||[]).find(item=>Str
 
 /** Linha da projeção no hero (ritmo histórico quando há ≥ 2 meses; senão linear, rotulada). */
 function projectionHtml(){
-  const p=State.data.projection;if(!p||!feature('CATEGORY_BUDGET'))return '';
+  const p=State.data.projection;if(!p||!feature('CATEGORY_BUDGET')||!(number(p.valor)>0))return '';
   const budget=number(State.data.summary.orcamento_mensal),over=budget&&p.valor>budget;
   const pacing=p.metodo==='HISTORICO'?`<br><small>No dia ${p.dia} você normalmente já gastou ${p.tipico_pct}% do mês${p.atual_pct!==''?` · este mês: ${p.atual_pct}% de um mês típico (${money(p.mes_tipico)})`:''}.</small>`:'<br><small>Projeção simples (ritmo linear): ainda há menos de 2 meses de histórico.</small>';
   return `<div class="projection ${over?'over':''}"><span>Projeção do mês</span><b>~${money(p.valor)}</b>${pacing}</div>`;

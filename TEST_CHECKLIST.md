@@ -1,4 +1,4 @@
-# Checklist pós-deploy (v3.6.0)
+# Checklist pós-deploy (v3.9.0)
 
 Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) e no dispositivo indicado.
 
@@ -6,7 +6,7 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 
 1. `migrateToLatestVersion()` → `ok: true`, `avisos: []`.
 2. `healthCheck()` → `ok: true`, `contagens.orfaos = 0`.
-3. `runRegressionTests()` → `failed: 0` (78 casos, planilhas temporárias; tokens e cotas reais são preservados).
+3. `runRegressionTests()` → `failed: 0` (81 casos, planilhas temporárias; tokens e cotas reais são preservados).
 
 4. No projeto DEV: `setEnvironment('DEV')` → o selo **DEV** aparece no topo. No real: `setEnvironment('PROD')` → sem selo.
 6. Depois da migração, as abas `PRODUCT_STATS`, `MONTHLY_STATS`, `CATEGORY_STATS` e `MARKET_STATS` existem; após abrir o app, têm linhas (se houver compras). *Diagnóstico* mostra "estatísticas: atualizadas hoje".
@@ -80,3 +80,10 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 - Item manual que fica com estoque baixo: na lista aparecem os dois motivos ("Adicionado por você" + "Estoque baixo"); a quantidade nunca diminui.
 - Com *Previsões* ligado e data da próxima compra definida, produtos que vão faltar antes entram com o motivo "Pode acabar antes da próxima compra".
 - Home › *Precisa de atenção*: no máximo 5 avisos; sem nada urgente, aparece "Nada urgente hoje".
+
+## 12. Casa: consumo, descarte, local e cestas
+
+- Abrir um produto: *Consumir 1* e *Acabou* baixam o estoque; em `MOVIMENTACOES`, `natureza = CONSUMO`.
+- *Descartar* 2 com motivo "Estragou": estoque cai 2; `DESCARTES` ganha a linha com valor estimado; Histórico mostra "Desperdício".
+- Definir *Local* = Freezer em alguns produtos → no Estoque › filtros, "Freezer" lista só eles.
+- Lista › *Cestas* › *Nova cesta* (ex.: Churrasco) → *Adicionar à lista*: itens que você já tem em quantidade suficiente são pulados; os demais aparecem com a etiqueta "Da cesta".

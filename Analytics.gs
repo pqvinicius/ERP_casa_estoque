@@ -33,6 +33,8 @@ function buildAppData_() {
     horizon: planningHorizon_(config, sessions),
     category_budgets: categoryBudgets_(categories, analytics.category_spent || {}),
     product_intel: analytics.product_intel || [],
+    storage_locations: STORAGE_LOCATIONS.slice(), waste_reasons: WASTE_REASONS.slice(),
+    waste_month: (function () { var row = (analytics.monthly_rows || []).filter(function (r) { return r.month === monthKey_(now_()); })[0]; return row ? number_(row.waste_value, 0) : 0; })(),
     analytics: {monthly: analytics.monthly, by_category: analytics.by_category, by_market: analytics.by_market}
   };
 }

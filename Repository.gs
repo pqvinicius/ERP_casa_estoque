@@ -11,7 +11,7 @@ var SS_MEMO_ = null;
 var SS_MEMO_KEY_ = null;
 var TABLE_MEMO_ = {};
 /** Tabelas somente-acréscimo sem checkboxes: append sem ler o histórico. */
-var LOG_TABLES_ = ['MOVIMENTACOES','COMPRAS','SESSOES_COMPRA','IMPORTACOES'];
+var LOG_TABLES_ = ['MOVIMENTACOES','COMPRAS','SESSOES_COMPRA','IMPORTACOES','DESCARTES'];
 
 function spreadsheet_() {
   if (SS_MEMO_ && SS_MEMO_KEY_ === TEST_SPREADSHEET_ID_) return SS_MEMO_;

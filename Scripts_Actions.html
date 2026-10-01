@@ -155,7 +155,7 @@ function updateQuickUnitPrice(){
  * genérico (ex.: #confirmDialog): isso impede o diálogo de fechar e a confirmação nunca resolve
  * (causa raiz do "Cancelar compra trava").
  */
-const APP_FORMS=['productForm','listForm','quickPurchaseForm','settingsForm','marketForm','promptForm','sessionForm','marketAddForm','integrationsForm','categoryBudgetForm'];
+const APP_FORMS=['productForm','listForm','quickPurchaseForm','settingsForm','marketForm','promptForm','sessionForm','marketAddForm','integrationsForm','categoryBudgetForm','discardForm','basketForm'];
 document.addEventListener('submit',async event=>{
   if(!APP_FORMS.includes(event.target.id))return;
   event.preventDefault();
@@ -170,6 +170,8 @@ document.addEventListener('submit',async event=>{
     if(event.target.id==='marketAddForm')await submitMarketAdd(event.target);
     if(event.target.id==='integrationsForm')await submitIntegrations(event.target);
     if(event.target.id==='categoryBudgetForm')await submitCategoryBudgets(event.target);
+    if(event.target.id==='discardForm')await submitDiscard(event.target);
+    if(event.target.id==='basketForm')await submitBasket(event.target);
   }catch(error){console.error(error);}
 });
 
@@ -179,7 +181,7 @@ function openProduct(product){
   const values=product||{estoque_atual:0,estoque_minimo:1,estoque_ideal:2,unidade_padrao:'unidade',lista_auto:true};
   const pack=packageFormValues(values.conteudo_padrao,values.unidade_comparacao);
   setFormValues(form,{...values,barcode:'',barcode_type:'',embalagem_qtd:pack.amount,embalagem_unidade:pack.unit});form.dataset.packageTouched=product?.unidade_comparacao?'1':'';$('#productDialogTitle').textContent=product?'Editar produto':'Novo produto';
-  $('#archiveProductButton').classList.toggle('hidden',!product);$('#productDetailsButton').classList.toggle('hidden',!product);
+  $('#archiveProductButton').classList.toggle('hidden',!product);$('#productDetailsButton').classList.toggle('hidden',!product);$('#productQuickActions').classList.toggle('hidden',!product);renderStorageOptions();
   $('.recurrence-field').classList.toggle('hidden',!bool(values.recorrente));renderProductBarcodes(product?.produto_id);
   showFormError('productDuplicate','');$('[type=submit]',form).disabled=false;hideProductSuggestions();syncPackageRequired(form);openDialog('productDialog');
 }

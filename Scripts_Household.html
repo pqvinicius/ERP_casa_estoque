@@ -1,0 +1,109 @@
+<script>
+/**
+ * Casa (v3.9): consumo/descarte com significado, local do produto, cestas e desperdício.
+ * Consumir/Acabou → natureza CONSUMO; Descartar → PERDA (+ DESCARTES). Respostas são deltas (sem getAppData).
+ */
+const Household={baskets:null,wasteLoaded:false};
+
+/** Aplica o resultado de uma mutação de estoque (mesmo formato do adjustStock) e confirma a fila do StockSync. */
+function applyStockResult(result){
+  const product=productById(result.produto_id);if(!product)return;
+  product.estoque_atual=number(result.estoque_atual);product.stock_status=result.stock_status||stockStatus(product);
+  const queue=StockSync.queues[result.produto_id];if(queue&&!queue.inFlight)queue.confirmed=product.estoque_atual;
+  Store.applyListDelta(result.lista_delta);StockSync.paint?.(result.produto_id);Store.refreshViews('home','stock','list');
+}
+
+async function consumeFromDialog(finished){
+  const id=$('#productForm [name=produto_id]').value;if(!id)return;
+  StockSync.flushAll();
+  const button=$(finished?'[data-action=consume-finished]':'[data-action=consume-one]');setButtonLoading(button,true);
+  try{const result=await server('consumeStock',id,1,Boolean(finished),opts({timeout:20000}));applyStockResult(result);$('#productForm [name=estoque_atual]').value=result.estoque_atual;toast(finished?'Marcado como acabou (consumo)':'Consumo registrado');}
+  catch(error){toast(error.message,'error');}finally{setButtonLoading(button,false);}
+}
+
+function openDiscard(){
+  const id=$('#productForm [name=produto_id]').value,product=productById(id);if(!product)return;
+  const form=$('#discardForm');form.reset();form.elements.produto_id.value=id;form.elements.quantidade.max=Math.max(1,number(product.estoque_atual));
+  form.elements.motivo.innerHTML=(State.data.waste_reasons||['Estragou','Venceu','Outro']).map(reason=>`<option>${esc(reason)}</option>`).join('');
+  $('#discardTitle').textContent=`Descartar ${product.produto}`;showFormError('discardError','');openDialog('discardDialog');
+}
+
+async function submitDiscard(form){
+  StockSync.flushAll();
+  const payload=formObject(form),result=await runMutation($('#discardButton'),'discardStock',[payload],{errorBox:'discardError'});if(!result)return;
+  applyStockResult(result);closeDialog('discardDialog');$('#productForm [name=estoque_atual]').value=result.estoque_atual;
+  toast(`Descarte registrado${number(result.descarte?.valor_estimado)?` (~${money(result.descarte.valor_estimado)})`:''}`);Household.wasteLoaded=false;
+}
+
+/* ------------------------------ Local ------------------------------ */
+
+function renderStorageOptions(){
+  const used=[...new Set(State.data.products.map(p=>String(p.local_estoque||'').trim()).filter(Boolean))],all=[...new Set([...(State.data.storage_locations||[]),...used])];
+  const datalist=$('#storageLocations');if(datalist)datalist.innerHTML=all.map(value=>`<option value="${esc(value)}">`).join('');
+  const select=$('#filterLocal');if(!select)return;const current=select.value;
+  select.innerHTML='<option value="">Todos os locais</option>'+used.sort((a,b)=>a.localeCompare(b,'pt-BR')).map(value=>`<option ${value===current?'selected':''}>${esc(value)}</option>`).join('')+(used.length?'<option value="__none">Sem local</option>':'');
+  select.classList.toggle('hidden',!used.length);
+}
+function matchesLocal(product){const filter=$('#filterLocal')?.value||'';if(!filter)return true;const local=String(product.local_estoque||'').trim();return filter==='__none'?!local:local===filter;}
+
+/* ------------------------------ Cestas ------------------------------ */
+
+async function openBaskets(){
+  openDialog('basketsDialog');$('#basketsList').innerHTML='<p class="meta"><span class="spinner"></span> Carregando cestas…</p>';
+  try{Household.baskets=await server('getBaskets',opts({timeout:20000}));renderBaskets();}
+  catch(error){$('#basketsList').innerHTML=`<p class="meta">${esc(error.message)}</p>`;}
+}
+function renderBaskets(){
+  const baskets=Household.baskets||[];
+  $('#basketsList').innerHTML=baskets.length?baskets.map(b=>`<div class="basket-card"><div><b>${esc(b.nome)}</b><small class="meta">${b.itens.length} produto(s) · ${b.itens.filter(i=>!i.obrigatorio).length} opcional(is)<br>${esc(b.itens.slice(0,5).map(i=>productById(i.produto_id)?.produto||'arquivado').join(', '))}${b.itens.length>5?'…':''}</small></div><div class="row"><button class="text-button" data-action="edit-basket" data-id="${esc(b.cesta_id)}">Editar</button><button class="button small-button" data-action="add-basket" data-id="${esc(b.cesta_id)}"><span class="material-symbols-rounded">add_shopping_cart</span>Adicionar à lista</button></div></div>`).join(''):emptyState('shopping_basket','Nenhuma cesta ainda','Crie modelos como "Compra mensal", "Churrasco" ou "Pet" e adicione tudo à lista com um toque.');
+}
+function basketRowHtml(item={}){
+  const options=State.data.products.map(p=>`<option value="${esc(p.produto_id)}" ${String(p.produto_id)===String(item.produto_id)?'selected':''}>${esc(p.produto)}</option>`).join('');
+  return `<div class="basket-row" data-basket-row><select data-basket-field="produto_id" aria-label="Produto"><option value="">Produto…</option>${options}</select><input data-basket-field="quantidade" type="number" min="1" step="1" value="${number(item.quantidade)||1}" aria-label="Quantidade"><label class="meta"><input data-basket-field="obrigatorio" type="checkbox" ${item.obrigatorio===false?'':'checked'}> obrigatório</label><button type="button" class="icon-button small" data-action="basket-remove-row" aria-label="Remover"><span class="material-symbols-rounded">delete</span></button></div>`;
+}
+function openBasketEditor(basket){
+  const form=$('#basketForm');form.reset();form.elements.cesta_id.value=basket?.cesta_id||'';form.elements.nome.value=basket?.nome||'';
+  $('#basketEditorTitle').textContent=basket?'Editar cesta':'Nova cesta';$('#archiveBasketButton').classList.toggle('hidden',!basket);
+  $('#basketItems').innerHTML=(basket?.itens?.length?basket.itens:[{}]).map(basketRowHtml).join('');showFormError('basketError','');openDialog('basketEditorDialog');
+}
+async function submitBasket(form){
+  const itens=$$('[data-basket-row]',form).map(row=>({produto_id:$('[data-basket-field=produto_id]',row).value,quantidade:number($('[data-basket-field=quantidade]',row).value)||1,obrigatorio:$('[data-basket-field=obrigatorio]',row).checked})).filter(item=>item.produto_id);
+  const result=await runMutation($('#saveBasketButton'),'saveBasket',[{cesta_id:form.elements.cesta_id.value,nome:form.elements.nome.value,itens}],{errorBox:'basketError'});if(!result)return;
+  Household.baskets=[...(Household.baskets||[]).filter(b=>b.cesta_id!==result.basket.cesta_id),result.basket].sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
+  closeDialog('basketEditorDialog');renderBaskets();toast('Cesta salva');
+}
+async function addBasket(button){
+  const result=await runMutation(button,'addBasketToList',[button.dataset.id,{descontar_estoque:$('#basketDiscount').checked,incluir_opcionais:$('#basketOptional').checked}],{});if(!result)return;
+  result.list.forEach(item=>Store.upsertListItem(item));Store.refreshViews('home','list','market');
+  const skipped=result.pulados.filter(p=>p.motivo==='já tem em casa').length;
+  toast(`${result.adicionados} item(ns) da cesta "${result.cesta}" na lista${skipped?` · ${skipped} já em casa`:''}`);
+}
+
+/* ------------------------------ Desperdício ------------------------------ */
+
+async function renderWasteSummary(){
+  const box=$('#wasteSummary');if(!box||Household.wasteLoaded)return;Household.wasteLoaded=true;
+  try{
+    const data=await server('getWasteSummary',opts({timeout:20000}));
+    if(!data.descartes_mes&&!data.mais_descartados_90d.length){box.innerHTML='';return;}
+    box.innerHTML=`<div class="chart-card"><h3>Desperdício</h3><div class="manage-row"><span>Este mês</span><b>${money(data.valor_mes)} <small class="muted">(${data.descartes_mes} descarte(s))</small></b></div>${data.mais_descartados_90d.length?`<p class="meta">Mais descartados (90 dias):</p>${data.mais_descartados_90d.map(p=>`<div class="manage-row"><span>${esc(p.produto)} <small class="muted">${p.vezes}× · ${p.quantidade} un.</small></span><b>${money(p.valor)}</b></div>`).join('')}`:''}<p class="meta">${esc(data.aviso)}</p></div>`;
+  }catch(error){Household.wasteLoaded=false;box.innerHTML='';}
+}
+
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-action]'),action=button?.dataset.action;if(!action)return;
+  try{
+    if(action==='consume-one')await consumeFromDialog(false);
+    if(action==='consume-finished')await consumeFromDialog(true);
+    if(action==='open-discard')openDiscard();
+    if(action==='open-baskets')await openBaskets();
+    if(action==='new-basket')openBasketEditor(null);
+    if(action==='edit-basket')openBasketEditor((Household.baskets||[]).find(b=>b.cesta_id===button.dataset.id));
+    if(action==='add-basket')await addBasket(button);
+    if(action==='basket-add-row')$('#basketItems').insertAdjacentHTML('beforeend',basketRowHtml({}));
+    if(action==='basket-remove-row')button.closest('[data-basket-row]')?.remove();
+    if(action==='archive-basket'){const id=$('#basketForm [name=cesta_id]').value;if(id&&await confirmAction('Arquivar cesta?','A cesta deixa de aparecer; nada na lista é alterado.','Arquivar')){await runMutation(button,'archiveBasket',[id],{});Household.baskets=(Household.baskets||[]).filter(b=>b.cesta_id!==id);closeDialog('basketEditorDialog');renderBaskets();toast('Cesta arquivada');}}
+  }catch(error){toast(error.message,'error');}
+});
+document.addEventListener('change',event=>{if(event.target.id==='filterLocal')renderStock();});
+</script>

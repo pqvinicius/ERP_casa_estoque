@@ -17,9 +17,10 @@ function renderHome(){
 }
 
 function renderStock(){
+  renderStorageOptions();
   const search=($('#stockSearch')?.value||'').trim().toLocaleLowerCase('pt-BR'), low=$('#filterLow')?.checked, favorites=$('#filterFavorites')?.checked, sort=$('#stockSort')?.value||'category';
   $('#categoryChips').innerHTML=`<button class="chip ${State.category==='ALL'?'active':''}" data-category="ALL">Todas</button>`+State.data.categories.map(c=>`<button class="chip ${State.category===String(c.categoria_id)?'active':''}" data-category="${esc(c.categoria_id)}">${esc(c.categoria)}</button>`).join('');
-  let items=State.data.products.filter(p=>(!search||String(p.produto).toLocaleLowerCase('pt-BR').includes(search))&&(State.category==='ALL'||String(p.categoria_id)===State.category)&&(!low||p.stock_status==='low')&&(!favorites||p.favorito));
+  let items=State.data.products.filter(p=>(!search||String(p.produto).toLocaleLowerCase('pt-BR').includes(search))&&(State.category==='ALL'||String(p.categoria_id)===State.category)&&(!low||p.stock_status==='low')&&(!favorites||p.favorito)&&matchesLocal(p));
   items.sort(sort==='name'?(a,b)=>a.produto.localeCompare(b.produto,'pt-BR'):sort==='stock'?(a,b)=>a.estoque_atual-b.estoque_atual:(a,b)=>a.categoria.localeCompare(b.categoria,'pt-BR')||a.produto.localeCompare(b.produto,'pt-BR'));
   if(!items.length){$('#stockList').innerHTML=emptyState('inventory_2','Nenhum produto encontrado');return;}
   const groups=sort==='category'?groupBy(items,'categoria'):{'Produtos':items};
@@ -32,7 +33,7 @@ function productCard(p){
   const price=bool(State.data.config.MOSTRAR_PRECOS)&&p.ultimo_preco?` · último ${money(p.ultimo_preco)}${perUnit}`:'';
   const info=feature('CONSUMPTION')?intelByProduct(p.produto_id):null,plan=info?consumptionPlan(p.estoque_atual,info.consumo_diario,number(State.data.horizon?.dias)||7):null;
   const coverage=plan?.disponivel?` · <span class="${plan.risco?'coverage-risk':''}" title="Cobertura aproximada pelo consumo aparente">~${Math.round(plan.cobertura_dias)} dias</span>`:'';
-  return `<article class="product-card" data-product-card="${esc(p.produto_id)}"><div class="row"><button class="product-main text-button" data-action="edit-product" data-id="${esc(p.produto_id)}"><span class="category-icon"><span class="material-symbols-rounded">${esc(p.categoria_icone)}</span></span><span class="product-copy"><b>${esc(p.produto)}</b><span class="meta"><i class="status-dot ${p.stock_status}"></i> <span data-stock-label>${status}</span> · mín. ${p.estoque_minimo} / ideal ${p.estoque_ideal}${coverage}${price}</span></span></button><div class="product-actions"><button class="zero-button" data-action="zero-stock" data-id="${esc(p.produto_id)}">Zerou</button><div class="quantity-control"><button data-action="stock" data-id="${esc(p.produto_id)}" data-delta="-1" aria-label="Diminuir">−</button><strong data-stock-value>${p.estoque_atual}</strong><button data-action="stock" data-id="${esc(p.produto_id)}" data-delta="1" aria-label="Aumentar">+</button></div></div></div></article>`;
+  return `<article class="product-card" data-product-card="${esc(p.produto_id)}"><div class="row"><button class="product-main text-button" data-action="edit-product" data-id="${esc(p.produto_id)}"><span class="category-icon"><span class="material-symbols-rounded">${esc(p.categoria_icone)}</span></span><span class="product-copy"><b>${esc(p.produto)}</b><span class="meta"><i class="status-dot ${p.stock_status}"></i> <span data-stock-label>${status}</span>${p.local_estoque?` · ${esc(p.local_estoque)}`:''} · mín. ${p.estoque_minimo} / ideal ${p.estoque_ideal}${coverage}${price}</span></span></button><div class="product-actions"><button class="zero-button" data-action="zero-stock" data-id="${esc(p.produto_id)}">Zerou</button><div class="quantity-control"><button data-action="stock" data-id="${esc(p.produto_id)}" data-delta="-1" aria-label="Diminuir">−</button><strong data-stock-value>${p.estoque_atual}</strong><button data-action="stock" data-id="${esc(p.produto_id)}" data-delta="1" aria-label="Aumentar">+</button></div></div></div></article>`;
 }
 
 function renderShoppingList(){
@@ -93,6 +94,7 @@ function marketTotals(){let total=0,count=0;Object.values(State.market.items).fo
 function renderHistory(){
   $$('[data-history-tab]').forEach(button=>button.classList.toggle('active',button.dataset.historyTab===State.historyTab));
   $('#purchaseHistory').classList.toggle('hidden',State.historyTab!=='purchases');$('#analytics').classList.toggle('hidden',State.historyTab!=='analytics');
+  if(State.view==='history'&&State.historyTab==='purchases')renderWasteSummary();
   const sessions=State.data.sessions.filter(s=>s.status==='FINALIZADA');
   $('#purchaseHistory').innerHTML=sessions.length?sessions.map(s=>`<button class="history-card full-width" data-action="purchase-details" data-id="${esc(s.sessao_compra_id)}"><div class="row"><div class="product-copy"><b>${esc(s.mercado_nome)}</b><span class="meta">${formatDate(s.data_fim||s.data_inicio)} · ${s.total_itens} itens</span></div><strong>${money(s.valor_total)}</strong></div></button>`).join(''):emptyState('receipt_long','Ainda não há compras finalizadas');
   const a=State.data.analytics;

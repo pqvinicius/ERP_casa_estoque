@@ -26,7 +26,7 @@ function upsertProduct_(payload) {
     unidade_padrao: text_(payload.unidade_padrao) || 'unidade', observacao: text_(payload.observacao),
     recorrente: truthy_(payload.recorrente), intervalo_dias: truthy_(payload.recorrente) ? Math.max(1, integer_(payload.intervalo_dias, 30)) : '',
     marca: text_(payload.marca), descricao_embalagem: text_(payload.descricao_embalagem),
-    unidade_comparacao: packageUnit.unit, conteudo_padrao: packageUnit.amount, atualizado_em: now_()
+    unidade_comparacao: packageUnit.unit, conteudo_padrao: packageUnit.amount, local_estoque: text_(payload.local_estoque).slice(0, 40), atualizado_em: now_()
   };
   var product, previousStock;
   if (id) {
@@ -48,8 +48,18 @@ function upsertProduct_(payload) {
   return {product: decorateProduct_(product, categoryMap_()), lista_delta: publicListDelta_(listMutation, product), barcodes: barcodesForProduct_(id)};
 }
 
+/** Natureza a partir da origem: compra/importação → COMPRA; edição → CORRECAO; − e Zerou → CONSUMO; descarte → PERDA; resto → AJUSTE. */
+function movementNature_(origin, type) {
+  origin = upper_(origin);
+  if (origin === 'COMPRA' || origin === 'COMPRA_RAPIDA' || origin.indexOf('IMPORT_') === 0) return 'COMPRA';
+  if (origin === 'EDICAO_PRODUTO') return 'CORRECAO';
+  if (origin === 'DESCARTE') return 'PERDA';
+  if (origin === 'ZEROU' || origin === 'CONSUMO' || (origin === 'AJUSTE_APP' && upper_(type) === 'SAIDA')) return 'CONSUMO';
+  return 'AJUSTE';
+}
+
 function movementRecord_(productId, type, quantity, before, after, origin, referenceId, note) {
-  return {movimentacao_id: uid_('MOV'), data_hora: now_(), produto_id: productId, tipo: type, quantidade: quantity, estoque_antes: before, estoque_depois: after, origem: origin, referencia_id: referenceId || '', observacao: note || ''};
+  return {movimentacao_id: uid_('MOV'), data_hora: now_(), produto_id: productId, tipo: type, quantidade: quantity, estoque_antes: before, estoque_depois: after, origem: origin, referencia_id: referenceId || '', observacao: note || '', natureza: movementNature_(origin, type)};
 }
 
 function appendMovement_(productId, type, quantity, before, after, origin, referenceId, note) {
@@ -79,6 +89,7 @@ function decorateProduct_(product, categories) {
   copy.ultimo_preco = number_(product.ultimo_preco); copy.preco_medio = number_(product.preco_medio);
   copy.favorito = truthy_(product.favorito); copy.lista_auto = truthy_(product.lista_auto); copy.recorrente = truthy_(product.recorrente); copy.ativo = truthy_(product.ativo);
   copy.stock_status = stockStatus_(copy.estoque_atual, copy.estoque_minimo, copy.estoque_ideal);
+  copy.local_estoque = text_(product.local_estoque);
   copy.unidade_comparacao = text_(product.unidade_comparacao); copy.conteudo_padrao = number_(product.conteudo_padrao, 0) || '';
   copy.ultimo_preco_unidade = number_(product.ultimo_preco_unidade, 0) || '';
   return copy;

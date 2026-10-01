@@ -43,6 +43,16 @@ function getAppData() {
 
 function adjustStock(productId, delta, setToZero) { return adjustStockFast_(productId, delta, setToZero); }
 function getStockSnapshot(productId) { return stockSnapshot_(productId); }
+function consumeStock(productId, quantity, finished) { return consumeStock_(productId, quantity, finished); }
+function discardStock(payload) { return discardStock_(payload); }
+function getWasteSummary() { return wasteSummary_(); }
+
+/* ------------------------------ Cestas ------------------------------ */
+
+function getBaskets() { return listBaskets_(); }
+function saveBasket(payload) { return mutation_('saveBasket', function () { return saveBasket_(payload); }); }
+function archiveBasket(basketId) { return mutation_('archiveBasket', function () { return archiveBasket_(basketId); }); }
+function addBasketToList(basketId, options) { return mutation_('addBasketToList', function () { return addBasketToList_(basketId, options); }); }
 
 /* ------------------------------ Produtos ------------------------------ */
 
@@ -159,7 +169,8 @@ function getDiagnostics() {
 /** Mapa explícito usado pelo healthCheck para garantir que todo endpoint chamado pelo frontend existe. */
 function publicEndpointMap_() {
   return {
-    getAppData: typeof getAppData === 'function', adjustStock: typeof adjustStock === 'function', getStockSnapshot: typeof getStockSnapshot === 'function',
+    getAppData: typeof getAppData === 'function', adjustStock: typeof adjustStock === 'function', getStockSnapshot: typeof getStockSnapshot === 'function', consumeStock: typeof consumeStock === 'function', discardStock: typeof discardStock === 'function', getWasteSummary: typeof getWasteSummary === 'function',
+    getBaskets: typeof getBaskets === 'function', saveBasket: typeof saveBasket === 'function', archiveBasket: typeof archiveBasket === 'function', addBasketToList: typeof addBasketToList === 'function',
     saveProduct: typeof saveProduct === 'function', setProductArchived: typeof setProductArchived === 'function',
     saveListItem: typeof saveListItem === 'function', removeFromList: typeof removeFromList === 'function',
     saveCategory: typeof saveCategory === 'function', reorderCategories: typeof reorderCategories === 'function', setCategoryArchived: typeof setCategoryArchived === 'function',

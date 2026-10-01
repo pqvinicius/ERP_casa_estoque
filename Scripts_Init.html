@@ -2,7 +2,7 @@
 /** Boot: uma única chamada getAppData(). ZXing e Tesseract NÃO são carregados aqui (lazy). A câmera NÃO é acionada. */
 
 /** Símbolo global → parcial que o define. Detecta arquivo ausente, vazio ou desatualizado no projeto Apps Script. */
-const REQUIRED_MODULES={Store:'Scripts_Core',renderAll:'Scripts_Render',priceIntelHtml:'Scripts_Insights',homeInsights:'Scripts_Planning',Perf:'Scripts_Perf',StockSync:'Scripts_Stock',runMutation:'Scripts_Actions',applyFullResetResult:'Scripts_System',renderDiagnosticsSummary:'Scripts_Diagnostics',renderIntegrations:'Scripts_Integrations',parseReceiptText:'Scripts_ImportCore',ScannerService:'Scripts_Camera',handleScanResult:'Scripts_Scanner',runReceiptOcr:'Scripts_Ocr',ImportPipeline:'Scripts_Review'};
+const REQUIRED_MODULES={Store:'Scripts_Core',renderAll:'Scripts_Render',priceIntelHtml:'Scripts_Insights',homeInsights:'Scripts_Planning',Perf:'Scripts_Perf',StockSync:'Scripts_Stock',runMutation:'Scripts_Actions',applyStockResult:'Scripts_Household',applyFullResetResult:'Scripts_System',renderDiagnosticsSummary:'Scripts_Diagnostics',renderIntegrations:'Scripts_Integrations',parseReceiptText:'Scripts_ImportCore',ScannerService:'Scripts_Camera',handleScanResult:'Scripts_Scanner',runReceiptOcr:'Scripts_Ocr',ImportPipeline:'Scripts_Review'};
 function isDefined(name){try{return new Function(`return typeof ${name}!=='undefined'`)();}catch(error){return false;}}
 function missingPartials(){return [...new Set((window.__missingPartials||[]).concat(PERF_MISSING?['Scripts_Perf']:[],Object.entries(REQUIRED_MODULES).filter(([name])=>!isDefined(name)).map(([,file])=>file)))];}
 

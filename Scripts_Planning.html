@@ -3,7 +3,7 @@
  * Planejamento (lógica pura, testável em Node): consumo aparente/cobertura, motivos da lista e Home inteligente.
  * consumptionPlan() é a mesma regra de consumptionPlan_() no backend.
  */
-const LIST_REASON_LABELS={MANUAL:'Adicionado por você',ESTOQUE_BAIXO:'Estoque baixo',PREVISAO:'Pode acabar antes da próxima compra',RECORRENCIA:'Produto recorrente'};
+const LIST_REASON_LABELS={MANUAL:'Adicionado por você',CESTA:'Da cesta',ESTOQUE_BAIXO:'Estoque baixo',PREVISAO:'Pode acabar antes da próxima compra',RECORRENCIA:'Produto recorrente'};
 
 /** Motivos de um item da lista: aceita array (decorado), texto "A,B" (linha crua) ou só a origem (legado). */
 function listReasonsOf(item){const raw=Array.isArray(item?.motivos)?item.motivos:String(item?.motivos||item?.origem||'').split(',');return raw.map(code=>String(code).trim().toUpperCase()).filter(Boolean);}
@@ -38,6 +38,7 @@ function homeInsights(data,now=new Date()){
   if(budget&&projection&&projection.valor>budget)out.push({key:'budget:proj',severity:65,icon:'insights',title:'Orçamento',text:`Projeção do mês ~${Number(projection.valor).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}, acima do orçamento.`});
   else if(budget&&pct>=75)out.push({key:'budget',severity:pct>=100?80:50,icon:'account_balance_wallet',title:'Orçamento',text:`${Math.round(pct)}% utilizado.`});
   (data.category_budgets||[]).filter(item=>item.percentual>=90).forEach(item=>out.push({key:`cat:${item.categoria_id}`,severity:item.percentual>=100?58:52,icon:'pie_chart',title:item.categoria,text:`${Math.round(item.percentual)}% do orçamento da categoria.`}));
+  if(Number(data.waste_month)>=20)out.push({key:'waste',severity:25,icon:'delete_sweep',title:'Desperdício',text:`~${Number(data.waste_month).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})} descartados este mês. Veja o que mais se perde em Histórico.`});
   const best=new Map();out.forEach(item=>{const product=item.key.split(':')[0];const current=best.get(product);if(!current||current.severity<item.severity)best.set(product,item);});
   return [...best.values()].sort((a,b)=>b.severity-a.severity).slice(0,5);
 }

@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 3.9.0 | 13 | 2026-10-01 | Automática no 1º acesso | Sim | Consumo/descarte com natureza, desperdício, local do produto, cestas |
 | 3.6.0 | 12 | 2026-10-01 | Automática no 1º acesso | Sim | Consumo e cobertura, Lista 2.0 (vários motivos), Home inteligente |
 | 3.5.0 | 11 | 2026-10-01 | Automática no 1º acesso | Sim | Comparador de cesta entre mercados |
 | 3.4.0 | 10 | 2026-10-01 | Automática no 1º acesso (ou `migrateToLatestVersion()`) | Sim | Price Intelligence, orçamento por categoria, projeção do mês, compra fora do padrão |
@@ -26,6 +27,39 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [3.9.0] — 2026-10-01 · schema 13
+
+Os números 3.7 e 3.8 foram absorvidos pela 3.6.0. A 3.9 foi dividida em duas: esta versão e a 3.10 (desfazer e importações).
+
+### Adicionado
+- **Natureza das movimentações** (`MOVIMENTACOES.natureza`, `movementNature_`): COMPRA, CONSUMO, PERDA, AJUSTE e CORRECAO, derivadas da origem em um único lugar.
+  - O `−` e o *Zerou* contam como CONSUMO.
+  - O `+` conta como AJUSTE.
+  - A edição de estoque no cadastro conta como CORRECAO.
+  - Compras e importações contam como COMPRA.
+- **Consumir 1 / Acabou** (`consumeStock`) e **Descartar** (`discardStock`, `Waste.gs`). O descarte grava PERDA e uma linha em `DESCARTES` (log pequeno; o analytics não lê `MOVIMENTACOES`).
+  - O valor estimado é a quantidade × o último preço pago.
+  - Descartar sem estoque é recusado.
+- **Desperdício**:
+  - `getWasteSummary`: mês corrente, mais descartados em 90 dias e totais por motivo.
+  - `MONTHLY_STATS` passa a ter `waste_value` e `waste_count`.
+  - Card no Histórico e aviso na Home a partir de R$ 20 no mês.
+- **Local do produto** (`PRODUTOS.local_estoque`): locais sugeridos ou texto livre, exibidos no estoque e com filtro por local.
+- **Cestas** (`CESTAS`, `Baskets.gs`, Lista › *Cestas*):
+  - cada cesta tem produtos, quantidade e indicação de obrigatório ou opcional;
+  - *Adicionar à lista* desconta o estoque e pode pular os opcionais;
+  - os itens entram com o motivo `CESTA`, protegido como `MANUAL` (nunca sai sozinho nem tem a quantidade reduzida);
+  - os itens ficam em `itens_json`, então salvar é atômico.
+
+### Implantação
+- **Criar:** `Waste.gs`, `Baskets.gs`, `Scripts_Household.html`.
+- **Atualizar:** `Config.gs`, `Repository.gs`, `Products.gs`, `StockFast.gs`, `ShoppingList.gs`, `Stats.gs`, `Analytics.gs`, `Reset.gs`, `Setup.gs`, `code.gs`, `Tests.gs`, `Index.html`, `App.html`, `Styles.html`, `Scripts_Init`, `Scripts_Actions`, `Scripts_Render`, `Scripts_Planning`, `Scripts_Insights`.
+- **Migração:** abas e colunas são criadas no primeiro acesso.
+- **Implantação:** criar nova versão.
+
+### Limitações
+- Movimentações anteriores ficam com `natureza` vazia (legado), sem preenchimento retroativo: isso evitaria reescrever a maior aba da planilha.
 
 ## [3.6.0] — 2026-10-01 · schema 12
 
