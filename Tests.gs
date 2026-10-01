@@ -18,6 +18,7 @@ function runRegressionTests() {
   report.suites.push(runTestSuite_('PARTE L — consumo e lista inteligente 2.0', listV2Suite_));
   report.suites.push(runTestSuite_('PARTE H — casa: consumo, descarte, local e cestas', householdSuite_));
   report.suites.push(runTestSuite_('PARTE D — desfazer, histórico de importações e alias por mercado', undoImportSuite_));
+  report.suites.push(runTestSuite_('PARTE Y — local-first: sync incremental, concorrência e idempotência', syncSuite_));
   report.results = []; report.suites.forEach(function (suite) { report.results = report.results.concat(suite.results); });
   report.passed = report.results.filter(function (r) { return r.status === 'PASSOU'; }).length;
   report.failed = report.results.filter(function (r) { return r.status === 'FALHOU'; }).length;
@@ -707,5 +708,26 @@ function undoImportSuite_(test) {
     var details = getImportDetails(draft.importacao_id);
     assert_(details.itens.length === 1 && details.itens[0].produto === 'Café' && details.aliases_criados[0] === 'CAF PIL TRAD 500G' && details.compra && details.compra.valor_total === 19.9 && /CAF PIL/.test(details.texto_original), 'detalhes: ' + JSON.stringify(details.itens));
     assert_(importSummaryJson_({itens: new Array(400).join('x').split('x').map(function () { return {d: new Array(150).join('a')}; }), aliases: [], barcodes: []}).length <= 40000, 'resumo não limitado');
+  });
+}
+
+function syncSuite_(test) {
+  var a = saveProduct({produto: 'Arroz', categoria_id: 'CAT005', estoque_atual: 2, estoque_minimo: 0, estoque_ideal: 3}).product;
+  var b = saveProduct({produto: 'Feijão', categoria_id: 'CAT005', estoque_atual: 2, estoque_minimo: 0, estoque_ideal: 3}).product;
+  test('Y1. getChangesSince: só produtos alterados + arquivados; resto completo; versão diferente → completo', function () {
+    var boot = getAppData();
+    Utilities.sleep(5); var since = new Date(now_().getTime() + SYNC_MARGIN_MS_ + 1000);
+    var future = changesSince_({since: isoDateTime_(since), version: APP.VERSION, schema_version: APP.SCHEMA_VERSION});
+    assert_(future.mode === 'delta' && future.products.length === 0 && future.summary.produtos_ativos === boot.summary.produtos_ativos && future.list.length === boot.list.length, 'nada mudou: ' + future.products.length);
+    var delta = changesSince_({since: boot.generated_at, version: APP.VERSION, schema_version: APP.SCHEMA_VERSION});
+    assert_(delta.mode === 'delta' && delta.products.length >= 1, 'delta recente deveria trazer produtos');
+    setProductArchived(b.produto_id, true);
+    var archived = changesSince_({since: isoDateTime_(new Date(now_().getTime() - 1000)), version: APP.VERSION, schema_version: APP.SCHEMA_VERSION});
+    assert_(archived.removed_product_ids.indexOf(b.produto_id) >= 0, 'arquivado não informado');
+    var other = changesSince_({since: boot.generated_at, version: '0.0.1', schema_version: APP.SCHEMA_VERSION});
+    var old = changesSince_({since: '2020-01-01T00:00:00', version: APP.VERSION, schema_version: APP.SCHEMA_VERSION});
+    assert_(other.mode === 'full' && other.reason === 'versao' && old.mode === 'full' && old.reason === 'antigo', 'modos completos');
+    var endpoint = getChangesSince({since: boot.generated_at, version: APP.VERSION, schema_version: APP.SCHEMA_VERSION});
+    assert_(endpoint.mode === 'delta' && endpoint.features && endpoint.perf, 'endpoint');
   });
 }

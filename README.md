@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 3.10.0` · `SCHEMA_VERSION 14`.
+- **Versão:** `APP_VERSION 4.0.0` · `SCHEMA_VERSION 14`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -43,6 +43,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 | `Insights.gs` | Price Intelligence, preço por mercado com amostra, orçamento por categoria, projeção do mês pelo ritmo histórico, contexto da compra (fora do padrão) |
 | `Waste.gs` | Consumir / Acabou (CONSUMO) e Descartar (PERDA + DESCARTES), resumo de desperdício |
 | `Baskets.gs` | Cestas: salvar, arquivar e adicionar à lista (descontando o estoque, com/sem opcionais) |
+| `Sync.gs` | Local-first: `getChangesSince` (produtos alterados desde o último sync + tabelas pequenas completas) |
 | `Analytics.gs` | Payload de boot (`buildAppData_`), agregados de gasto em cache, detalhes, P50/P95 |
 | `Reset.gs` | Redefinir predefinições e redefinir tudo (preservando categorias reais) |
 | `Backup.gs` | Backup manual e trigger semanal opcional |
@@ -60,6 +61,8 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 | `Scripts_Render.html` | Renderização das telas |
 | `Scripts_Planning.html` | Lógica pura (testável em Node): plano de consumo, motivos da lista, avisos da Home inteligente |
 | `Scripts_Household.html` | Consumir/Acabou/Descartar no produto, local do produto e filtro, cestas, desperdício no Histórico |
+| `Scripts_SyncCore.html` | Lógica pura do sync (mesclar delta, preservar ajustes pendentes, validar snapshot) |
+| `Scripts_LocalStore.html` | IndexedDB: snapshot do estado, banner de sincronização, aplicação dos dados do servidor |
 | `Scripts_Insights.html` | Projeção e orçamentos na Home, card de preço do produto, preço por mercado, contexto da compra, orçamento por categoria nas configurações |
 | `Scripts_Perf.html` | Baseline de performance (P50/P95 persistidos no aparelho, gate v3.2) |
 | `Scripts_Stock.html` | UI otimista + **coalescing** do estoque (`StockSync`), rollback e reconciliação |
@@ -178,6 +181,13 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 - **Local do produto** (Despensa, Geladeira, Freezer… ou texto livre): exibido no estoque e filtrável ("o que tem no freezer?").
 - **Cestas** (Lista › *Cestas*): modelos com produtos, quantidade sugerida e obrigatório/opcional. *Adicionar à lista* desconta o que já há em casa (padrão) e pode ignorar opcionais; os itens entram com o motivo "Da cesta" e, como itens manuais, nunca saem sozinhos.
 
+### Local-first (v4.0)
+
+- **Abrir na hora**: o estado do app fica salvo no aparelho (IndexedDB, por implantação). Ao abrir, o app pinta com esses dados (*"Dados salvos há N min · atualizando…"*) e chama `getChangesSince`, que devolve só os **produtos alterados** desde o último sync (por `atualizado_em`, com margem de 2 min) + ids arquivados; lista pendente, categorias, mercados, configurações, sessões recentes, códigos e indicadores vêm completos (são pequenos).
+- Snapshot de outra versão/schema ou com mais de 7 dias → resposta completa. Sem conexão, o app segue com os dados salvos e avisa.
+- Ajustes de estoque ainda não confirmados são preservados ao aplicar os dados do servidor. *Redefinir tudo* apaga o snapshot. Flag `FF_LOCAL_CACHE`.
+- Sem snapshot (primeiro acesso), o boot continua sendo a única chamada `getAppData()`.
+
 ### Desfazer, importações e aprendizado por mercado (v3.10)
 
 - **Desfazer** (flag `FF_UNDO`): após `+`/`−`/*Zerou*, *Consumir/Acabou* e remover item da lista aparece um toast **DESFAZER** por ~6 s. Estoque: envia o delta inverso (registrado como `CORRECAO`, origem `DESFAZER`); lista: reativa o item sem duplicar. Com desfazer ligado, remover da lista não pede confirmação.
@@ -230,12 +240,12 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 
 | Comando | O que valida |
 |---|---|
-| `runRegressionTests()` (editor do Apps Script) | 84 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente, estatísticas materializadas, inteligência de preço, orçamento por categoria, projeção, comparador de cesta, consumo, lista 2.0, naturezas de movimentação, descarte, cestas, desfazer, histórico de importações e alias por mercado. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
+| `runRegressionTests()` (editor do Apps Script) | 85 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente, estatísticas materializadas, inteligência de preço, orçamento por categoria, projeção, comparador de cesta, consumo, lista 2.0, naturezas de movimentação, descarte, cestas, desfazer, histórico de importações, alias por mercado e sync incremental. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
 | `runPerformanceBenchmark()` (editor do Apps Script) | P50/P95/máx **somente dos endpoints** (estoque, mercado, configurações, cancelamento, healthCheck, boot) em planilha temporária com volume realista |
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido e **governança da documentação** (versão e contagem real de testes em README, CHANGELOG, ROADMAP e checklist) |
 | `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
-| `node dev/run-frontend-tests.js` | 29 casos de lógica pura: alias por mercado e resumo da revisão, planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
-| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 46 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
+| `node dev/run-frontend-tests.js` | 30 casos de lógica pura: sync local-first, alias por mercado e resumo da revisão, planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
+| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 47 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
 | `node dev/benchmark.js <versão_anterior>` | custo por operação (chamadas ao Sheets e células) — não mede tempo real |
 
 Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.

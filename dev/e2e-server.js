@@ -35,6 +35,7 @@ window.google={script:{get run(){return runner();}}};})();
       if ((options.missingFiles || []).includes(name)) return `<script>(window.__missingPartials=window.__missingPartials||[]).push(${JSON.stringify(name)});</script>`;
       return fs.readFileSync(path.join(root, name + '.html'), 'utf8');
     });
+    htmlText = htmlText.replace(/<\?!= JSON\.stringify\(\{version: APP\.VERSION, schema: APP\.SCHEMA_VERSION\}\) \?>/, JSON.stringify({version: context.APP.VERSION, schema: context.APP.SCHEMA_VERSION}));
     return htmlText.replace('<head>', '<head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' + shim);
   }
   function hasDate(value) { if (value instanceof Date) return true; if (value && typeof value === 'object') return Object.values(value).some(hasDate); return false; }

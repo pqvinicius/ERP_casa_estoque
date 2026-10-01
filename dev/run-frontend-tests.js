@@ -3,6 +3,7 @@
 const {loadHtmlScript} = require('./load-html-script');
 const core = loadHtmlScript('Scripts_ImportCore.html');
 const planning = loadHtmlScript('Scripts_Planning.html');
+const sync = loadHtmlScript('Scripts_SyncCore.html');
 const results = [];
 function test(name, fn) { try { fn(); results.push(['PASSOU', name, '']); } catch (error) { results.push(['FALHOU', name, error.message]); } }
 function assert(condition, message) { if (!condition) throw new Error(message); }
@@ -137,6 +138,19 @@ test('alias por mercado tem prioridade (100%) sobre o alias geral; resumo da rev
   assert(core.marketKeyOf({mercado_id: 'MRC_1'}) === 'MKT:MRC_1' && core.marketKeyOf({}) === '', 'chave do mercado');
   const summary = core.reviewSummary([{produto_id: 'A', match: {level: 'strong'}}, {produto_id: 'B', match: {level: 'suggestion'}}, {produto_id: ''}, {produto_id: 'A', ignorar: true, match: {level: 'strong'}}]);
   assert(summary.total === 3 && summary.alta_confianca === 1 && summary.revisar === 1 && summary.nao_identificado === 1 && summary.ignorados === 1, JSON.stringify(summary));
+});
+
+test('sync local-first: mescla delta, remove arquivados, preserva estoque otimista e valida snapshot', () => {
+  const current = {products: [{produto_id: 'A', produto: 'Arroz', categoria: 'M', estoque_atual: 1}, {produto_id: 'B', produto: 'Feijão', categoria: 'M', estoque_atual: 2}, {produto_id: 'C', produto: 'Sal', categoria: 'M', estoque_atual: 3}]};
+  const merged = sync.mergeSyncPayload(current, {mode: 'delta', products: [{produto_id: 'A', produto: 'Arroz', categoria: 'M', estoque_atual: 5}, {produto_id: 'D', produto: 'Óleo', categoria: 'M', estoque_atual: 1}], removed_product_ids: ['B'], list: []});
+  assert(merged.products.map(p => p.produto_id + ':' + p.estoque_atual).join() === 'A:5,D:1,C:3' && merged.mode === 'merged', JSON.stringify(merged.products));
+  const full = {mode: 'full', products: [{produto_id: 'Z'}]};
+  assert(sync.mergeSyncPayload(current, full) === full, 'completo substitui');
+  const products = [{produto_id: 'A', estoque_atual: 5}];
+  sync.preserveLocalStock(products, {A: 7}, ['A']);
+  assert(products[0].estoque_atual === 7, 'ajuste pendente perdido');
+  const snap = {version: '4.0.0', schema_version: '14', generated_at: 'x', config: {FF_LOCAL_CACHE: true}};
+  assert(sync.snapshotIsUsable(snap, {version: '4.0.0', schema: '14'}) && !sync.snapshotIsUsable(snap, {version: '4.0.1', schema: '14'}) && !sync.snapshotIsUsable({...snap, config: {FF_LOCAL_CACHE: false}}, {version: '4.0.0', schema: '14'}) && !sync.snapshotIsUsable(null, {}), 'validação do snapshot');
 });
 
 results.forEach(([status, name, error]) => console.log(`${status}  ${name}${error ? '  → ' + error : ''}`));

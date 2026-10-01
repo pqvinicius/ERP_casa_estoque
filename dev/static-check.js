@@ -16,7 +16,7 @@ includes.forEach(name => { if (!fs.existsSync(path.join(root, name + '.html'))) 
 html.filter(f => f !== 'Index.html').forEach(f => { if (!includes.includes(f.replace('.html', ''))) problems.push('parcial não incluído no Index: ' + f); });
 
 const scripts = {}, markup = {};
-html.forEach(f => { const src = read(f); scripts[f] = [...src.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n'); markup[f] = src.replace(/<script>[\s\S]*?<\/script>/g, ''); });
+html.forEach(f => { const src = read(f).replace(/<\?!?=[\s\S]*?\?>/g, 'null'); scripts[f] = [...src.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n'); markup[f] = src.replace(/<script>[\s\S]*?<\/script>/g, ''); });
 Object.entries(scripts).forEach(([f, code]) => { if (!code) return; try { new vm.Script(code, {filename: f}); } catch (e) { problems.push(`sintaxe JS em ${f}: ${e.message}`); } });
 gs.forEach(f => { try { new vm.Script(read(f), {filename: f}); } catch (e) { problems.push(`sintaxe em ${f}: ${e.message}`); } });
 

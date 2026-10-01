@@ -1,0 +1,43 @@
+<script>
+/**
+ * IndexedDB (v4.0): snapshot do estado para abrir o app na hora e sincronizar depois.
+ * O banco é por origem (cada implantação do Apps Script tem a sua). Falhas de armazenamento nunca quebram o app.
+ */
+const LocalStore={
+  DB:'casa-estoque',VERSION:1,STORES:['snapshot','outbox'],db:null,timer:null,
+  open(){
+    if(this.db)return Promise.resolve(this.db);
+    return new Promise((resolve,reject)=>{
+      if(!window.indexedDB){reject(new Error('IndexedDB indisponível'));return;}
+      const request=indexedDB.open(this.DB,this.VERSION);
+      request.onupgradeneeded=()=>{const db=request.result;this.STORES.forEach(name=>{if(!db.objectStoreNames.contains(name))db.createObjectStore(name);});};
+      request.onsuccess=()=>{this.db=request.result;resolve(this.db);};request.onerror=()=>reject(request.error);request.onblocked=()=>reject(new Error('IndexedDB bloqueado'));
+    });
+  },
+  async tx(store,mode,work){const db=await this.open();return new Promise((resolve,reject)=>{const tx=db.transaction(store,mode),os=tx.objectStore(store),request=work(os);tx.oncomplete=()=>resolve(request?.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});},
+  get(store,key){return this.tx(store,'readonly',os=>os.get(key)).catch(()=>null);},
+  set(store,key,value){return this.tx(store,'readwrite',os=>os.put(value,key)).catch(error=>console.warn('IndexedDB: não gravado',error));},
+  del(store,key){return this.tx(store,'readwrite',os=>os.delete(key)).catch(()=>null);},
+  all(store){return this.tx(store,'readonly',os=>os.getAll()).catch(()=>[]);},
+  async loadSnapshot(){const snapshot=await this.get('snapshot','appData');return snapshotIsUsable(snapshot,window.__APP||{})?snapshot:null;},
+  /** Grava o estado atual (debounce). Respeita FF_LOCAL_CACHE. */
+  saveSoon(){clearTimeout(this.timer);this.timer=setTimeout(()=>this.saveNow(),1000);},
+  saveNow(){if(!State.data||!feature('LOCAL_CACHE'))return;const copy={...State.data,saved_at:new Date().toISOString()};delete copy.perf;return this.set('snapshot','appData',copy);},
+  clear(){return this.del('snapshot','appData');}
+};
+
+function showSyncBanner(message,kind=''){const box=$('#syncBanner');if(!box)return;box.textContent=message||'';box.className=`sync-banner ${kind}`;box.classList.toggle('hidden',!message);}
+function timeAgo(iso){const minutes=Math.round((Date.now()-new Date(iso).getTime())/60000);return minutes<1?'agora':minutes<60?`há ${minutes} min`:minutes<1440?`há ${Math.round(minutes/60)} h`:`há ${Math.round(minutes/1440)} dia(s)`;}
+
+/** Aplica dados do servidor (boot completo ou delta) preservando ajustes de estoque ainda não confirmados. */
+function applyFreshData(fresh,current){
+  const merged=mergeSyncPayload(current,fresh)||fresh;
+  const active=Object.entries(StockSync.queues||{}).filter(([,queue])=>queue.pending||queue.inFlight||queue.zero).map(([id])=>id);
+  const local={};active.forEach(id=>{const product=current?.products?.find(item=>String(item.produto_id)===String(id));if(product)local[id]=product.estoque_atual;});
+  preserveLocalStock(merged.products,local,active);
+  delete merged.perf;merged.barcodes=merged.barcodes||[];
+  State.data=merged;return merged;
+}
+
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')LocalStore.saveNow();});
+</script>

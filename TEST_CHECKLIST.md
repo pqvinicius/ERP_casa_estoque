@@ -1,4 +1,4 @@
-# Checklist pós-deploy (v3.10.0)
+# Checklist pós-deploy (v4.0.0)
 
 Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) e no dispositivo indicado.
 
@@ -6,7 +6,7 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 
 1. `migrateToLatestVersion()` → `ok: true`, `avisos: []`.
 2. `healthCheck()` → `ok: true`, `contagens.orfaos = 0`.
-3. `runRegressionTests()` → `failed: 0` (84 casos, planilhas temporárias; tokens e cotas reais são preservados).
+3. `runRegressionTests()` → `failed: 0` (85 casos, planilhas temporárias; tokens e cotas reais são preservados).
 
 4. No projeto DEV: `setEnvironment('DEV')` → o selo **DEV** aparece no topo. No real: `setEnvironment('PROD')` → sem selo.
 6. Depois da migração, as abas `PRODUCT_STATS`, `MONTHLY_STATS`, `CATEGORY_STATS` e `MARKET_STATS` existem; após abrir o app, têm linhas (se houver compras). *Diagnóstico* mostra "estatísticas: atualizadas hoje".
@@ -95,3 +95,10 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 - Importar o mesmo cupom do mesmo mercado duas vezes: na 2ª, os itens associados vêm como "aprendido neste mercado" (100%).
 - Cupom grande: "Revisar apenas pendências" esconde os itens de alta confiança.
 - Histórico › Importações: abrir uma importação mostra itens, ações, associações e o texto original.
+
+## 14. Local-first
+
+- Abrir o app, fechar e abrir de novo: a tela aparece na hora com "Dados salvos há … · atualizando…" e o aviso some após sincronizar.
+- Alterar um estoque em outro aparelho e reabrir neste: o valor atualizado aparece após a sincronização.
+- Modo avião e abrir o app: aparece "Sem conexão com o servidor: mostrando os dados salvos neste aparelho".
+- *Diagnóstico*: "Abrir com dados locais (IndexedDB)" com P95 < 800 ms.

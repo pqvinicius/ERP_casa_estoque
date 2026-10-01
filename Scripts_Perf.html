@@ -16,6 +16,8 @@ const Perf={
     {op:'finalizePurchase',label:'finalizePurchase',metric:'client',p95:2500},
     {op:'boot',label:'Boot (abrir → tela pronta)',metric:'client',p50:2000,p95:4000},
     {op:'getAppData',label:'getAppData (chamada)',metric:'client'},
+    {op:'boot_cached',label:'Abrir com dados locais (IndexedDB)',metric:'client',p95:800},
+    {op:'getChangesSince',label:'Sincronização incremental',metric:'client'},
     {op:'confirmImportedPurchase',label:'Confirmar importação',metric:'client'},
     {op:'lookupBarcodeInfo',label:'Consulta de código (fontes gratuitas)',metric:'client'},
     {op:'fetchNfcePublic',label:'Consulta NFC-e (portal)',metric:'client'},

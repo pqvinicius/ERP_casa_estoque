@@ -113,6 +113,6 @@ const Store={
     const alerts=[];if(s.estoques_baixos)alerts.push(`${s.estoques_baixos} ${s.estoques_baixos===1?'produto está acabando':'produtos estão acabando'}`);if(s.itens_lista)alerts.push(`${s.itens_lista} ${s.itens_lista===1?'item aguarda compra':'itens aguardam compra'}`);
     State.data.alerts=alerts.concat((State.data.alerts||[]).filter(text=>/mês passado/.test(text)));
   },
-  refreshViews(...views){Store.recomputeSummary();const map={home:renderHome,stock:renderStock,list:renderShoppingList,market:renderMarket,history:renderHistory,settings:renderSettings,badge:renderBadge};(views.length?views:Object.keys(map)).forEach(view=>map[view]?.());renderBadge();}
+  refreshViews(...views){Store.recomputeSummary();const map={home:renderHome,stock:renderStock,list:renderShoppingList,market:renderMarket,history:renderHistory,settings:renderSettings,badge:renderBadge};(views.length?views:Object.keys(map)).forEach(view=>map[view]?.());renderBadge();if(typeof LocalStore!=='undefined')LocalStore.saveSoon();}
 };
 </script>

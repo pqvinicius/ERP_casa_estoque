@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Material+Symbols+Rounded:opsz,wght,FILL@20..48,400,0..1&display=swap" rel="stylesheet">
   <?!= include('Styles'); ?>
+  <script>window.__APP=<?!= JSON.stringify({version: APP.VERSION, schema: APP.SCHEMA_VERSION}) ?>;</script>
 </head>
 <body>
   <?!= include('App'); ?>
@@ -17,6 +18,8 @@
   <?!= include('Scripts_Planning'); ?>
   <?!= include('Scripts_Insights'); ?>
   <?!= include('Scripts_Perf'); ?>
+  <?!= include('Scripts_SyncCore'); ?>
+  <?!= include('Scripts_LocalStore'); ?>
   <?!= include('Scripts_Stock'); ?>
   <?!= include('Scripts_Actions'); ?>
   <?!= include('Scripts_Household'); ?>

@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 4.0.0 | 14 | 2026-10-01 | Não | Sim | Local-first: IndexedDB + sync incremental |
 | 3.10.0 | 14 | 2026-10-01 | Automática no 1º acesso | Sim | Desfazer, histórico de importações, só pendências, alias por mercado |
 | 3.9.0 | 13 | 2026-10-01 | Automática no 1º acesso | Sim | Consumo/descarte com natureza, desperdício, local do produto, cestas |
 | 3.6.0 | 12 | 2026-10-01 | Automática no 1º acesso | Sim | Consumo e cobertura, Lista 2.0 (vários motivos), Home inteligente |
@@ -28,6 +29,37 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [4.0.0] — 2026-10-01 · schema 14
+
+Os itens 4.0 (IndexedDB) e 4.1 (sync incremental) foram entregues juntos, porque o primeiro não faz sentido sem o segundo.
+
+### Adicionado
+- **IndexedDB** (`Scripts_LocalStore.html`):
+  - o snapshot do estado é salvo com debounce após cada atualização de tela e ao ocultar a página;
+  - no boot, um snapshot válido (mesma versão e schema, `FF_LOCAL_CACHE` ligado) pinta a tela imediatamente com o aviso "Dados salvos há … · atualizando…";
+  - a versão é injetada no `Index.html` (`window.__APP`) para invalidar snapshots antigos;
+  - o tempo até a primeira tela vai para o gate (`boot_cached`, meta P95 < 800 ms).
+- **Sync incremental** (`Sync.gs`, `getChangesSince`):
+  - **o que volta:** os mesmos passos do boot, mas com **produtos alterados** desde o `generated_at` anterior (com margem de 2 min) mais os ids arquivados; as tabelas pequenas vêm completas;
+  - **quando volta tudo:** com outra versão ou schema, ou com snapshot de mais de 7 dias, a resposta é completa (`mode: full`);
+  - **no frontend:** `mergeSyncPayload` mescla o resultado, e `preserveLocalStock` mantém os ajustes de estoque ainda não confirmados.
+- **Sem conexão no boot:** com snapshot, o app continua utilizável e mostra um aviso.
+- **Sem snapshot:** o boot segue com uma única chamada `getAppData()`.
+
+### Alterado
+- `buildAppData_(options)` aceita `productsSince`. Resumo, favoritos e contagens usam sempre todos os produtos.
+- *Redefinir tudo* apaga o snapshot local.
+- A checagem estática passou a aceitar scriptlets (`<?!= … ?>`) dentro de `<script>`.
+
+### Implantação
+- **Criar:** `Sync.gs`, `Scripts_SyncCore.html`, `Scripts_LocalStore.html`.
+- **Atualizar:** `Config.gs`, `Analytics.gs`, `code.gs`, `Tests.gs`, `Index.html`, `App.html`, `Styles.html`, `Scripts_Core`, `Scripts_Init`, `Scripts_Perf`, `Scripts_System`.
+- **Implantação:** criar nova versão.
+
+### Limitações
+- Alterações feitas em outro aparelho em campos que **não** atualizam `atualizado_em` (categorias, mercados, configurações) chegam porque essas tabelas vêm sempre completas.
+- Edições diretas na planilha que não mexam em `atualizado_em` só aparecem num boot completo, quando o snapshot tiver mais de 7 dias ou a versão mudar.
 
 ## [3.10.0] — 2026-10-01 · schema 14
 

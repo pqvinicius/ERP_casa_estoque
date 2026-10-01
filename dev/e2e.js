@@ -601,6 +601,19 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert(/\| adjustStock \|/.test(report) && /\| readProducts \|/.test(report) && /INSUFICIENTE|OK|ACIMA/.test(report), report.slice(0, 300));
     await page.click('#settingsDialog [data-close-dialog=settingsDialog]');
   });
+  await test('T47. local-first: reabrir pinta do IndexedDB e sincroniza só o que mudou (getChangesSince)', async () => {
+    await page.evaluate(() => server('saveProduct', {produto: 'Produto offline', categoria_id: State.data.categories[0].categoria_id, estoque_atual: 1, estoque_minimo: 0, estoque_ideal: 2}).then(r => { Store.upsertProduct(r.product); Store.refreshViews(); }));
+    await page.evaluate(() => LocalStore.saveNow());
+    const saved = await page.evaluate(async () => { const s = await LocalStore.get('snapshot', 'appData'); return s ? {v: s.version, n: s.products.length} : null; });
+    assert(saved && saved.n > 0, 'snapshot não gravado: ' + JSON.stringify(saved));
+    const name = await page.evaluate(() => State.data.products[0].produto);
+    backend.adjustStock(productId(name), 2, false);
+    await page.reload(); await page.waitForSelector('#appShell:not(.is-loading)', {timeout: 15000});
+    await page.waitForFunction(() => window.__rpcLog.some(e => e.method === 'getChangesSince'), null, {timeout: 10000});
+    await page.waitForFunction(() => document.querySelector('#syncBanner').classList.contains('hidden'), null, {timeout: 10000});
+    const state = await page.evaluate(n => ({methods: window.__rpcLog.map(e => e.method), stock: State.data.products.find(p => p.produto === n).estoque_atual, cached: Perf.stats('boot_cached').n}), name);
+    assert(!state.methods.includes('getAppData') && state.cached >= 1 && state.stock === stockOf(name), 'estado: ' + JSON.stringify(state) + ' esperado ' + stockOf(name));
+  });
   await test('T26. layouts mobile e desktop sem rolagem horizontal', async () => {
     const problems = [];
     for (const viewport of [{width: 360, height: 780}, {width: 1280, height: 800}]) {

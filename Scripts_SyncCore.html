@@ -1,0 +1,23 @@
+<script>
+/**
+ * Sincronização local-first (lógica pura, testável em Node).
+ * mergeSyncPayload: aplica a resposta de getChangesSince sobre o snapshot local.
+ * preserveLocalStock: mantém o valor otimista de produtos com ajustes ainda não confirmados (fila do StockSync).
+ */
+function mergeSyncPayload(current,fresh){
+  if(!fresh||fresh.mode!=='delta'||!current)return fresh;
+  const byId=new Map((current.products||[]).map(product=>[String(product.produto_id),product]));
+  (fresh.products||[]).forEach(product=>byId.set(String(product.produto_id),product));
+  (fresh.removed_product_ids||[]).forEach(id=>byId.delete(String(id)));
+  const products=[...byId.values()].sort((a,b)=>String(a.categoria).localeCompare(String(b.categoria),'pt-BR')||String(a.produto).localeCompare(String(b.produto),'pt-BR'));
+  return {...fresh,products,mode:'merged'};
+}
+function preserveLocalStock(products,localById,activeIds){
+  (activeIds||[]).forEach(id=>{const product=(products||[]).find(item=>String(item.produto_id)===String(id)),local=localById[String(id)];if(product&&local!=null)product.estoque_atual=local;});
+  return products;
+}
+function snapshotIsUsable(snapshot,expected){
+  return Boolean(snapshot&&snapshot.version===expected.version&&snapshot.schema_version===expected.schema&&snapshot.generated_at&&snapshot.config&&snapshot.config.FF_LOCAL_CACHE!==false&&String(snapshot.config.FF_LOCAL_CACHE)!=='false');
+}
+if(typeof module!=='undefined')module.exports={mergeSyncPayload,preserveLocalStock,snapshotIsUsable};
+</script>

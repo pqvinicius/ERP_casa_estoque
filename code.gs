@@ -26,6 +26,19 @@ function mutation_(operation, callback, timeoutMs) {
 
 /* ------------------------------ Boot ------------------------------ */
 
+/** Sincronização após abrir com dados locais (v4): mesmos passos do boot, produtos só alterados. */
+function getChangesSince(payload) {
+  var perf = perf_('getChangesSince');
+  ensureAppReady_(); perf.mark('ensureReady');
+  ensureStatsFresh_(); perf.mark('stats');
+  syncSmartListDaily_(); perf.mark('dailySync');
+  resetRepositoryMemo_();
+  var data = changesSince_(payload); perf.mark('build');
+  data.integrations = integrationStatus_(); data.env = appEnvironment_(); data.features = publicFeatureFlags_();
+  data.perf = perf.done();
+  return data;
+}
+
 function getAppData() {
   var perf = perf_('getAppData');
   ensureAppReady_(); perf.mark('ensureReady');
@@ -176,7 +189,7 @@ function getDiagnostics() {
 /** Mapa explícito usado pelo healthCheck para garantir que todo endpoint chamado pelo frontend existe. */
 function publicEndpointMap_() {
   return {
-    getAppData: typeof getAppData === 'function', adjustStock: typeof adjustStock === 'function', getStockSnapshot: typeof getStockSnapshot === 'function', consumeStock: typeof consumeStock === 'function', discardStock: typeof discardStock === 'function', getWasteSummary: typeof getWasteSummary === 'function',
+    getAppData: typeof getAppData === 'function', getChangesSince: typeof getChangesSince === 'function', adjustStock: typeof adjustStock === 'function', getStockSnapshot: typeof getStockSnapshot === 'function', consumeStock: typeof consumeStock === 'function', discardStock: typeof discardStock === 'function', getWasteSummary: typeof getWasteSummary === 'function',
     getBaskets: typeof getBaskets === 'function', saveBasket: typeof saveBasket === 'function', archiveBasket: typeof archiveBasket === 'function', addBasketToList: typeof addBasketToList === 'function',
     saveProduct: typeof saveProduct === 'function', setProductArchived: typeof setProductArchived === 'function',
     saveListItem: typeof saveListItem === 'function', removeFromList: typeof removeFromList === 'function',
