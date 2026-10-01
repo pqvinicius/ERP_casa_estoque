@@ -480,6 +480,8 @@ function governanceSuite_(test) {
       assert_(['DEV', 'PROD'].indexOf(appEnvironment_()) >= 0, 'ambiente inválido');
       setEnvironment('dev'); assert_(appEnvironment_() === 'DEV', 'DEV não aplicado');
       var failed = false; try { setEnvironment('HML'); } catch (error) { failed = true; } assert_(failed, 'ambiente inválido aceito');
+      var empty = ''; try { setEnvironment(); } catch (error) { empty = error.message; } assert_(/setEnvironmentProd/.test(empty), 'sem argumento deveria orientar: ' + empty);
+      setEnvironmentProd(); assert_(appEnvironment_() === 'PROD', 'setEnvironmentProd');
     } finally { if (saved == null) props.deleteProperty('APP_ENV'); else props.setProperty('APP_ENV', saved); }
   });
 }

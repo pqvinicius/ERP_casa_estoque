@@ -12,10 +12,17 @@ function appEnvironment_() {
   return APP_ENVIRONMENTS_.indexOf(value) >= 0 ? value : 'PROD';
 }
 
-/** Rodar no editor: setEnvironment('DEV') na cópia de testes; setEnvironment('PROD') na real. */
+/**
+ * No editor do Apps Script, o botão "Executar" não passa argumentos: use setEnvironmentProd() (planilha real)
+ * ou setEnvironmentDev() (cópia de testes). setEnvironment('DEV'|'PROD') serve para chamadas com argumento.
+ */
+function setEnvironmentProd() { return setEnvironment('PROD'); }
+function setEnvironmentDev() { return setEnvironment('DEV'); }
+
 function setEnvironment(env) {
+  assert_(text_(env), 'Nenhum ambiente informado. No editor, execute setEnvironmentProd (planilha real) ou setEnvironmentDev (cópia de testes).');
   env = upper_(env);
-  assert_(APP_ENVIRONMENTS_.indexOf(env) >= 0, 'Ambiente inválido. Use DEV ou PROD.');
+  assert_(APP_ENVIRONMENTS_.indexOf(env) >= 0, 'Ambiente inválido: ' + env + '. Use DEV ou PROD.');
   PropertiesService.getScriptProperties().setProperty('APP_ENV', env);
   console.log('APP_ENV = ' + env + ' (planilha ' + spreadsheet_().getName() + ')');
   return {env: env, spreadsheet: spreadsheet_().getName()};
