@@ -6,14 +6,14 @@ function upsertListItem_(payload) {
   var quantity = Math.max(1, integer_(payload.quantidade, 1));
   var priority = ['BAIXA','NORMAL','ALTA'].indexOf(upper_(payload.prioridade)) >= 0 ? upper_(payload.prioridade) : 'NORMAL';
   var records = readTable_(TABLES.LIST, {skipIncomplete: true}), id = text_(payload.lista_id), record;
-  var changes = {quantidade: quantity, prioridade: priority, observacao: text_(payload.observacao), origem: LIST_ORIGIN.MANUAL};
+  var changes = {quantidade: quantity, prioridade: priority, observacao: text_(payload.observacao)};
   record = id ? records.filter(function (item) { return String(item.lista_id) === id; })[0]
               : records.filter(function (item) { return String(item.produto_id) === productId && upper_(item.status) === LIST_STATUS.PENDING; })[0];
   if (id) assert_(record, 'Item da lista não encontrado.');
-  if (record) { Object.keys(changes).forEach(function (key) { record[key] = changes[key]; }); writeRecords_(TABLES.LIST, [record]); }
+  if (record) { applyListReasons_(record, ['MANUAL'].concat(listReasons_(record))); Object.keys(changes).forEach(function (key) { record[key] = changes[key]; }); writeRecords_(TABLES.LIST, [record]); }
   else {
     record = {lista_id: uid_('LST'), produto_id: productId, status: LIST_STATUS.PENDING, data_adicao: now_()};
-    Object.keys(changes).forEach(function (key) { record[key] = changes[key]; });
+    applyListReasons_(record, ['MANUAL']); Object.keys(changes).forEach(function (key) { record[key] = changes[key]; });
     appendObjects_(TABLES.LIST, [record]);
   }
   return decorateListItem_(record, product, categoryMap_());
@@ -37,25 +37,88 @@ function removePendingForProduct_(productId) {
 }
 
 /**
- * Sincronização global (recorrência/previsão dependem da data). Executada no máximo uma vez por dia
- * no carregamento e após finalizar compras. Grava somente as linhas alteradas/novas.
+ * Lista inteligente 2.0: um item por produto com MÚLTIPLOS motivos (LISTA_COMPRAS.motivos) e
+ * quantidade = máximo das necessidades (estoque baixo, previsão de consumo, recorrência) e da quantidade manual.
+ * - Caminho do +/− (StockFast): só adiciona/remove o motivo ESTOQUE_BAIXO (incremental, sem ler estatísticas).
+ * - Sincronização diária (aqui): recalcula todos os motivos a partir de PRODUCT_STATS — não lê COMPRAS.
+ * Itens com motivo MANUAL nunca são removidos automaticamente e a quantidade manual nunca é reduzida.
  */
+var LIST_REASON_ORDER_ = ['MANUAL', 'ESTOQUE_BAIXO', 'PREVISAO', 'RECORRENCIA'];
+var LIST_REASON_TEXT_ = {MANUAL: 'Adicionado por você', ESTOQUE_BAIXO: 'Estoque baixo', PREVISAO: 'Pode acabar antes da próxima compra', RECORRENCIA: 'Produto recorrente'};
+
+function listReasons_(item) {
+  var raw = text_(item && item.motivos), codes = raw ? raw.split(',') : [upper_(item && item.origem)];
+  var out = [];
+  codes.forEach(function (code) { code = upper_(code); if (LIST_REASON_ORDER_.indexOf(code) >= 0 && out.indexOf(code) < 0) out.push(code); });
+  return out.sort(function (a, b) { return LIST_REASON_ORDER_.indexOf(a) - LIST_REASON_ORDER_.indexOf(b); });
+}
+
+/** Aplica os motivos ao item: origem = motivo dominante (MANUAL prevalece), prioridade ALTA com estoque baixo. */
+function applyListReasons_(item, reasons) {
+  reasons = listReasons_({motivos: reasons.join(',')});
+  item.motivos = reasons.join(',');
+  item.origem = reasons[0] || LIST_ORIGIN.MANUAL;
+  if (reasons.indexOf('ESTOQUE_BAIXO') >= 0) item.prioridade = 'ALTA'; else if (!item.prioridade) item.prioridade = 'NORMAL';
+  if (reasons.indexOf('MANUAL') < 0) item.observacao = reasons.map(function (code) { return LIST_REASON_TEXT_[code]; }).join(' · ');
+  return item;
+}
+
+/** Dias até a próxima compra: PROXIMA_COMPRA futura; senão a cadência da casa (mediana entre compras em 120 dias); senão 7. */
+function planningHorizon_(config, sessions) {
+  var next = safeDate_(config.PROXIMA_COMPRA), now = now_();
+  if (next && next.getTime() > now.getTime()) return {dias: Math.max(1, Math.ceil((next.getTime() - now.getTime()) / DAY_MS_)), fonte: 'PROXIMA_COMPRA'};
+  var since = now.getTime() - 120 * DAY_MS_, days = {};
+  (sessions || []).forEach(function (session) { var date = safeDate_(session.data_fim || session.data_inicio); if (upper_(session.status) === SESSION_STATUS.FINISHED && date && date.getTime() >= since) days[isoDate_(date)] = date.getTime(); });
+  var times = Object.keys(days).map(function (key) { return days[key]; }).sort(function (a, b) { return a - b; }), intervals = [];
+  for (var index = 1; index < times.length; index++) intervals.push((times[index] - times[index - 1]) / DAY_MS_);
+  if (intervals.length >= 2) return {dias: Math.min(45, Math.max(2, Math.round(percentile_(intervals, .5)))), fonte: 'CADENCIA'};
+  return {dias: 7, fonte: 'PADRAO'};
+}
+
+/**
+ * Plano de consumo APARENTE (compras registradas ≠ consumo observado). Mesma regra de consumptionPlan() no frontend.
+ * necessidade = ⌈consumo × horizonte − estoque⌉ (quanto comprar para não faltar até a próxima compra).
+ */
+function consumptionPlan_(stock, dailyConsumption, horizonDays) {
+  var daily = number_(dailyConsumption, 0); stock = Math.max(0, number_(stock, 0));
+  if (!(daily > 0)) return {disponivel: false};
+  var coverage = stock / daily;
+  return {disponivel: true, consumo_diario: daily, cobertura_dias: Math.round(coverage * 10) / 10, falta_em: isoDate_(new Date(now_().getTime() + coverage * DAY_MS_)), horizonte_dias: horizonDays, risco: coverage < horizonDays, necessidade: Math.max(0, Math.ceil(daily * horizonDays - stock - 1e-9))};
+}
+
+/** Necessidades automáticas de um produto (sem MANUAL). stats: linha pública de PRODUCT_STATS (ou null). */
+function listNeeds_(product, stats, horizon, config) {
+  var needs = [], stock = Math.max(0, integer_(product.estoque_atual, 0)), minimum = Math.max(0, integer_(product.estoque_minimo, 0)), ideal = Math.max(minimum, integer_(product.estoque_ideal, minimum));
+  if (truthy_(product.lista_auto) && isLowStock_(stock, minimum, ideal)) needs.push({code: 'ESTOQUE_BAIXO', quantity: Math.max(1, ideal - stock)});
+  if (stats && truthy_(config.PREVISAO_ATIVA) && featureEnabled_('CONSUMPTION')) {
+    var plan = consumptionPlan_(stock, stats.estimated_daily_consumption, horizon.dias);
+    if (plan.disponivel && plan.risco && plan.necessidade > 0) needs.push({code: 'PREVISAO', quantity: plan.necessidade});
+  }
+  if (stats && truthy_(product.recorrente) && integer_(product.intervalo_dias, 0) > 0 && safeDate_(stats.last_purchase) && daysBetween_(stats.last_purchase, now_()) >= integer_(product.intervalo_dias, 0)) needs.push({code: 'RECORRENCIA', quantity: Math.max(1, ideal - stock)});
+  return needs;
+}
+
+/** Sincronização global (no máximo 1×/dia e após setup). Grava só as linhas alteradas/novas. */
 function syncSmartList_() {
   var config = configMap_();
   if (!truthy_(config.LISTA_AUTOMATICA)) return {changed: 0};
   var products = readTable_(TABLES.PRODUCTS, {skipIncomplete: true}).filter(function (p) { return truthy_(p.ativo); });
-  var list = readTable_(TABLES.LIST, {skipIncomplete: true}), purchases = readTable_(TABLES.PURCHASES, {skipIncomplete: true});
-  var pendingByProduct = {}, historyByProduct = {}, updates = [], appends = [];
+  var list = readTable_(TABLES.LIST, {skipIncomplete: true}), stats = productStatsMap_(), horizon = planningHorizon_(config, readTable_(TABLES.SESSIONS, {skipIncomplete: true}));
+  var pendingByProduct = {}, updates = [], appends = [];
   list.forEach(function (item) { if (upper_(item.status) === LIST_STATUS.PENDING && !pendingByProduct[String(item.produto_id)]) pendingByProduct[String(item.produto_id)] = item; });
-  purchases.forEach(function (purchase) { (historyByProduct[String(purchase.produto_id)] = historyByProduct[String(purchase.produto_id)] || []).push(purchase); });
   products.forEach(function (product) {
-    var pending = pendingByProduct[String(product.produto_id)], suggestion = smartSuggestion_(product, historyByProduct[String(product.produto_id)] || [], config);
-    if (suggestion) {
-      if (!pending) appends.push({lista_id: uid_('LST'), produto_id: product.produto_id, quantidade: suggestion.quantity, origem: suggestion.origin, status: LIST_STATUS.PENDING, data_adicao: now_(), prioridade: suggestion.priority, observacao: suggestion.note});
-      else if (upper_(pending.origem) !== LIST_ORIGIN.MANUAL && (number_(pending.quantidade) !== suggestion.quantity || upper_(pending.origem) !== suggestion.origin)) {
-        pending.quantidade = suggestion.quantity; pending.origem = suggestion.origin; pending.observacao = suggestion.note; updates.push(pending);
-      }
-    } else if (pending && upper_(pending.origem) !== LIST_ORIGIN.MANUAL) { pending.status = LIST_STATUS.REMOVED; updates.push(pending); }
+    var id = String(product.produto_id), pending = pendingByProduct[id], needs = listNeeds_(product, stats[id], horizon, config);
+    var autoCodes = needs.map(function (need) { return need.code; }), autoQuantity = needs.reduce(function (max, need) { return Math.max(max, need.quantity); }, 0);
+    if (!pending) {
+      if (needs.length) appends.push(applyListReasons_({lista_id: uid_('LST'), produto_id: product.produto_id, quantidade: autoQuantity, status: LIST_STATUS.PENDING, data_adicao: now_(), prioridade: 'NORMAL'}, autoCodes));
+      return;
+    }
+    var manual = listReasons_(pending).indexOf('MANUAL') >= 0;
+    if (!needs.length && !manual) { pending.status = LIST_STATUS.REMOVED; updates.push(pending); return; }
+    var reasons = (manual ? ['MANUAL'] : []).concat(autoCodes), quantity = manual ? Math.max(integer_(pending.quantidade, 1), autoQuantity) : autoQuantity;
+    var before = text_(pending.motivos) + '|' + integer_(pending.quantidade, 1) + '|' + upper_(pending.origem);
+    applyListReasons_(pending, reasons); pending.quantidade = quantity;
+    if (before !== text_(pending.motivos) + '|' + quantity + '|' + upper_(pending.origem)) updates.push(pending);
   });
   var uow = createUnitOfWork_();
   updates.forEach(function (item) { uow.update(TABLES.LIST, item); });
@@ -71,30 +134,4 @@ function syncSmartListDaily_() {
   withDocumentLock_(syncSmartList_);
   try { cache.put(key, '1', 21600); } catch (error) {}
   return true;
-}
-
-function smartSuggestion_(product, history, config) {
-  var stock = Math.max(0, integer_(product.estoque_atual, 0)), minimum = Math.max(0, integer_(product.estoque_minimo, 0)), ideal = Math.max(minimum, integer_(product.estoque_ideal, minimum));
-  if (truthy_(product.lista_auto) && isLowStock_(stock, minimum, ideal)) return {quantity: Math.max(1, ideal - stock), origin: LIST_ORIGIN.LOW_STOCK, priority: 'ALTA', note: 'Adicionado automaticamente por estoque baixo'};
-  history = (history || []).slice().sort(function (a, b) { return safeDate_(a.data_compra) - safeDate_(b.data_compra); });
-  if (truthy_(product.recorrente) && integer_(product.intervalo_dias, 0) > 0 && history.length) {
-    var elapsed = daysBetween_(history[history.length - 1].data_compra, now_());
-    if (elapsed >= integer_(product.intervalo_dias)) return {quantity: Math.max(1, ideal - stock), origin: LIST_ORIGIN.RECURRENCE, priority: 'NORMAL', note: 'Recorrência de ' + product.intervalo_dias + ' dias'};
-  }
-  if (truthy_(config.PREVISAO_ATIVA) && history.length >= 3) {
-    var forecast = calculateForecast_(product, history, config.PROXIMA_COMPRA);
-    if (forecast.suggested > 0) return {quantity: forecast.suggested, origin: LIST_ORIGIN.FORECAST, priority: 'NORMAL', note: 'Sugestão baseada no histórico de consumo'};
-  }
-  return null;
-}
-
-function calculateForecast_(product, history, nextPurchase) {
-  var sorted = history.slice().sort(function (a, b) { return safeDate_(a.data_compra) - safeDate_(b.data_compra); });
-  if (sorted.length < 3) return {eligible: false, suggested: 0};
-  var total = sorted.reduce(function (sum, item) { return sum + Math.max(0, number_(item.quantidade)); }, 0);
-  var period = Math.max(1, daysBetween_(sorted[0].data_compra, sorted[sorted.length - 1].data_compra));
-  var daily = total / period;
-  var next = safeDate_(nextPurchase), days = next ? Math.max(1, daysBetween_(now_(), next)) : Math.max(7, Math.round(period / (sorted.length - 1)));
-  var intervals = []; for (var index = 1; index < sorted.length; index++) intervals.push(daysBetween_(sorted[index - 1].data_compra, sorted[index].data_compra));
-  return {eligible: true, purchases: sorted.length, warning: 'Compras registradas são uma aproximação, não consumo observado.', average_interval: Math.round(period / (sorted.length - 1)), median_interval: Math.round(percentile_(intervals, .5)), average_quantity: roundMoney_(total / sorted.length), daily_consumption: roundMoney_(daily), approximate_coverage_days: daily > 0 ? Math.round(number_(product.estoque_atual) / daily) : 0, days_to_next_purchase: days, suggested: Math.max(0, Math.ceil(daily * days - number_(product.estoque_atual)))};
 }

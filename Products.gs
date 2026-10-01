@@ -90,6 +90,7 @@ function decorateListItem_(item, product, categories) {
   copy.categoria_id = product ? product.categoria_id : ''; copy.ultimo_preco = product ? number_(product.ultimo_preco) : 0;
   copy.quantidade = integer_(item.quantidade, 1);
   copy.valor_estimado = roundMoney_(copy.quantidade * copy.ultimo_preco);
+  copy.motivos = listReasons_(item);
   return copy;
 }
 

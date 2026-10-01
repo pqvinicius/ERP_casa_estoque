@@ -449,7 +449,7 @@ async function showProductDetails(id){
       ${chartCard(unit?`Evolução do preço por ${unit}`:'Evolução do preço',data.history.filter(i=>unit?number(i.preco_por_unidade)>0:number(i.preco_unitario)>0).map(i=>({label:formatDate(i.data_compra),value:unit?i.preco_por_unidade:i.preco_unitario})))}
       ${data.market_prices?.length&&feature('PRICE_INTEL')?marketPricesHtml(data.market_prices,unit):data.markets.length?`<div class="section-heading"><h3>Por mercado${suffix}</h3></div>${data.markets.map(m=>`<div class="manage-row"><span>${esc(m.market)} <small class="muted">(${m.samples} obs. · melhor ${fmt(m.best)})</small></span><b>${fmt(m.last)}</b></div>`).join('')}<p class="meta">Último preço observado em cada mercado; não é uma comparação de cesta.</p>`:''}
       ${recent?`<div class="section-heading"><h3>Últimas compras</h3></div>${recent}`:''}
-      ${data.forecast.eligible?`<div class="chart-card"><h3>Indicadores aproximados de consumo</h3><p class="meta">${esc(data.forecast.warning)} Intervalo mediano: ${data.forecast.median_interval} dias · Cobertura aproximada: ${data.forecast.approximate_coverage_days} dias · Sugestão atual: ${data.forecast.suggested}</p></div>`:''}`;
+      ${consumptionHtml(data.consumo,data.product)}`;
     closeDialog('productDialog');openDialog('detailsDialog');
   }catch(error){toast(error.message,'error');}finally{setBusy(false);}
 }

@@ -30,6 +30,7 @@ function buildAppData_() {
     summary: {produtos_ativos: products.length, categorias_ativas: categories.filter(function (c) { return truthy_(c.ativo); }).length, estoques_baixos: low, itens_lista: list.length, gasto_mes: spent, orcamento_mensal: budget, orcamento_percentual: percent, saldo_orcamento: roundMoney_(budget - spent), estimativa_lista: roundMoney_(list.reduce(function (sum, i) { return sum + number_(i.valor_estimado); }, 0)), ticket_medio: analytics.ticket_medio},
     favorites: products.filter(function (p) { return p.favorito; }).slice(0, 8), alerts: alerts,
     projection: monthProjection_(spent, analytics.monthly_rows || [], now_()),
+    horizon: planningHorizon_(config, sessions),
     category_budgets: categoryBudgets_(categories, analytics.category_spent || {}),
     product_intel: analytics.product_intel || [],
     analytics: {monthly: analytics.monthly, by_category: analytics.by_category, by_market: analytics.by_market}
@@ -66,7 +67,7 @@ function buildProductDetails_(productId) {
     stats: {ultimo: last, anterior: prices.length > 1 ? prices[prices.length - 2] : 0, medio: roundMoney_(mean_(prices)), mediana: roundMoney_(percentile_(prices, .5)), minimo: prices.length ? Math.min.apply(null, prices) : 0, maximo: prices.length ? Math.max.apply(null, prices) : 0, p25: p25, p75: p75, classificacao: classification, observacoes: prices.length, variacao: prices.length > 1 && prices[prices.length - 2] > 0 ? roundMoney_((last - prices[prices.length - 2]) / prices[prices.length - 2] * 100) : ''},
     history: rows,
     markets: Object.keys(byMarket).map(function (name) { var list = byMarket[name]; return {market: name, average: roundMoney_(mean_(list)), last: list[list.length - 1], best: Math.min.apply(null, list), samples: list.length}; }).sort(function (a, b) { return a.last - b.last; }),
-    forecast: calculateForecast_(product, history, configMap_().PROXIMA_COMPRA),
+    consumo: productConsumption_(product),
     intel: priceIntel_(productStatsMap_()[String(productId)]), market_prices: marketPricesForProduct_(productId)
   };
 }

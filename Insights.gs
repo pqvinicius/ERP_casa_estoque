@@ -153,3 +153,14 @@ function compareBasket_(payload) {
     aviso: 'Estimativa pela mediana do preço pago nos últimos 6 meses em cada mercado. Promoções e embalagens diferentes podem mudar o valor real.'
   };
 }
+
+/** Consumo do produto para a tela de detalhes (aparente, com aviso). */
+function productConsumption_(product) {
+  var stats = productStatsMap_()[String(product.produto_id)], horizon = planningHorizon_(configMap_(), readTable_(TABLES.SESSIONS, {skipIncomplete: true}));
+  var plan = stats ? consumptionPlan_(integer_(product.estoque_atual, 0), stats.estimated_daily_consumption, horizon.dias) : {disponivel: false};
+  plan.horizonte = horizon; plan.compras = stats ? integer_(stats.purchase_count, 0) : 0;
+  plan.intervalo_mediano = stats && stats.median_interval_days !== '' ? number_(stats.median_interval_days, 0) : '';
+  plan.quantidade_mediana = stats ? number_(stats.median_quantity, 0) : '';
+  plan.aviso = 'Baseado em compras registradas, não em consumo observado.';
+  return plan;
+}

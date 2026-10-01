@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 3.6.0 | 12 | 2026-10-01 | Automática no 1º acesso | Sim | Consumo e cobertura, Lista 2.0 (vários motivos), Home inteligente |
 | 3.5.0 | 11 | 2026-10-01 | Automática no 1º acesso | Sim | Comparador de cesta entre mercados |
 | 3.4.0 | 10 | 2026-10-01 | Automática no 1º acesso (ou `migrateToLatestVersion()`) | Sim | Price Intelligence, orçamento por categoria, projeção do mês, compra fora do padrão |
 | 3.3.0 | 9 | 2026-10-01 | Automática no 1º acesso (ou `migrateToLatestVersion()`) | Sim | Analytics materializado (`*_STATS`) |
@@ -25,6 +26,38 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [3.6.0] — 2026-10-01 · schema 12
+
+Entrega conjunta dos itens 3.6, 3.7 e 3.8 do roadmap, porque eles dependem do mesmo cálculo de consumo.
+
+### Adicionado
+- **Consumo aparente e cobertura** (`consumptionPlan_`/`consumptionPlan`, mesma regra no back e no front):
+  - consumo por dia (de `PRODUCT_STATS`), cobertura em dias e data provável de falta;
+  - risco de faltar até a próxima compra e sugestão `⌈consumo × horizonte − estoque⌉`;
+  - horizonte (`planningHorizon_`): `PROXIMA_COMPRA`, senão a cadência da casa (mediana entre compras em 120 dias), senão 7 dias;
+  - aparece nos detalhes do produto (card "Consumo") e no estoque ("~N dias").
+- **Lista inteligente 2.0**: coluna `LISTA_COMPRAS.motivos` com vários motivos por item; quantidade = máximo das necessidades e da quantidade manual.
+  - O `+`/`−` continua incremental e mexe só em `ESTOQUE_BAIXO`.
+  - A sincronização diária usa `PRODUCT_STATS`: não lê mais `COMPRAS` e roda depois da reconstrução das estatísticas.
+  - Item manual nunca sai sozinho e nunca tem a quantidade reduzida.
+  - A lista mostra os motivos como etiquetas.
+- **Home inteligente** ("Precisa de atenção", `homeInsights`): no máximo 5 avisos, um por produto, ordenados por urgência.
+  - Tipos de aviso: cobertura de 3 dias ou menos, risco antes da próxima compra, no mínimo fora da lista, perto do mínimo, orçamento ou projeção, categoria a partir de 90%, preço da última compra vs. mediana recente.
+  - Flag `FF_HOME_INSIGHTS` (desligada volta aos alertas antigos).
+- **E2E (T99):** falha se ocorrer qualquer erro de JavaScript na página durante a suíte.
+
+### Alterado
+- `calculateForecast_` e `smartSuggestion_` foram substituídos por `listNeeds_` e `consumptionPlan_`.
+- A previsão continua condicionada a *Previsões* (`PREVISAO_ATIVA`).
+- `getStockSnapshot` devolve o item da lista já decorado, com motivos.
+- A reconciliação remove o item local quando o servidor não tem pendência.
+
+### Implantação
+- **Criar:** `Scripts_Planning.html`.
+- **Atualizar:** `Config.gs`, `ShoppingList.gs`, `StockFast.gs`, `Products.gs`, `Analytics.gs`, `Insights.gs`, `code.gs`, `Tests.gs`, `Index.html`, `Styles.html`, `Scripts_Init`, `Scripts_Render`, `Scripts_Actions`, `Scripts_Insights`, `Scripts_Stock`.
+- **Migração:** a coluna é criada no primeiro acesso. Itens antigos são lidos pela origem até ganharem motivos.
+- **Implantação:** criar nova versão.
 
 ## [3.5.0] — 2026-10-01 · schema 11
 

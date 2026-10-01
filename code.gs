@@ -29,8 +29,8 @@ function mutation_(operation, callback, timeoutMs) {
 function getAppData() {
   var perf = perf_('getAppData');
   ensureAppReady_(); perf.mark('ensureReady');
-  syncSmartListDaily_(); perf.mark('dailySync');
   ensureStatsFresh_(); perf.mark('stats');
+  syncSmartListDaily_(); perf.mark('dailySync');
   resetRepositoryMemo_();
   var data = buildAppData_(); perf.mark('build');
   data.integrations = integrationStatus_();

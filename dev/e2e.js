@@ -7,7 +7,7 @@ const path = require('path'), fs = require('fs');
 const {chromium} = require('playwright');
 const {createApp} = require('./e2e-server');
 const shots = process.env.E2E_SHOTS || path.join(__dirname, 'screenshots');
-const results = [];
+const results = [], pageErrors = [];
 let currentPage = null;
 async function test(name, fn) {
   const started = Date.now();
@@ -62,7 +62,7 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
 
   const page = await openPage();
   currentPage = page;
-  page.on('pageerror', error => console.log('pageerror:', error.message));
+  page.on('pageerror', error => { pageErrors.push(error.message); console.log('pageerror:', error.message); });
   await test('T1. startup não carrega ZXing/Tesseract nem aciona câmera', async () => {
     assert(!external.some(u => /zxing|tesseract/i.test(u)), 'Biblioteca pesada no startup: ' + external.filter(u => /zxing|tesseract/i.test(u)));
     assert(await page.evaluate(() => window.__gum) === 0, 'getUserMedia chamado no startup');
@@ -515,6 +515,15 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert(/baseada em \d+ de \d+ produtos|Sem histórico suficiente/.test(text) && /(mediana do preço pago|Ainda não há preços)/.test(text), text.slice(0, 300));
     await page.click('#detailsDialog [data-close-dialog=detailsDialog]');
   });
+  await test('T44. Home "Precisa de atenção" (≤ 5) e motivos na lista', async () => {
+    await page.click('[data-nav=home]');
+    const insights = await page.$$eval('#alerts .insight', els => els.length);
+    const heading = await page.textContent('#alerts');
+    assert(/Precisa de atenção/.test(heading) && insights <= 5 && (insights > 0 || /Nada urgente/.test(heading)), heading.slice(0, 200));
+    await page.click('[data-nav=list]');
+    const chips = await page.$$eval('#shoppingList .reason-chip', els => els.map(e => e.textContent));
+    assert(chips.length > 0 && chips.every(t => /Estoque baixo|Adicionado por você|Pode acabar|recorrente/i.test(t)), 'motivos: ' + chips.slice(0, 5).join(' | '));
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);
@@ -564,6 +573,7 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     }
     assert(!problems.length, problems.join(', '));
   });
+  results.push([pageErrors.length ? 'FALHOU' : 'PASSOU', 'T99. nenhum erro de JavaScript na página durante a suíte', pageErrors.slice(0, 3).join(' | '), 0]);
   results.forEach(([s, n, e, ms]) => console.log(`${s}  ${n} (${ms} ms)${e ? '  → ' + e : ''}`));
   const failed = results.filter(r => r[0] === 'FALHOU').length;
   console.log(`\nTotal: ${results.length - failed} passaram, ${failed} falharam`);

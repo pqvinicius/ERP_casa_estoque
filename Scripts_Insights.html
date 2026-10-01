@@ -67,6 +67,21 @@ async function submitCategoryBudgets(form){
   if(!result)return;State.data.categories=result.categories;State.data.category_budgets=result.category_budgets;renderCategoryBudgets();renderCategoryBudgetSettings();toast('Orçamentos por categoria salvos');
 }
 
+/** Consumo aparente nos detalhes: cobertura, data provável de falta, risco até a próxima compra e sugestão. */
+function consumptionHtml(plan,product){
+  if(!plan||!feature('CONSUMPTION'))return '';
+  if(!plan.disponivel)return `<div class="chart-card"><h3>Consumo</h3><p class="meta">Ainda sem histórico suficiente (são necessárias 2 compras com pelo menos 7 dias de intervalo). ${esc(plan.aviso||'')}</p></div>`;
+  const unit=esc(product?.unidade_padrao||'un'),source={PROXIMA_COMPRA:'data planejada',CADENCIA:'seu ritmo de compras',PADRAO:'padrão de 7 dias'}[plan.horizonte?.fonte]||'';
+  return `<div class="chart-card consumption ${plan.risco?'risk':''}"><h3>Consumo</h3>
+    <div class="manage-row"><span>Estoque</span><b>${number(product?.estoque_atual)}</b></div>
+    <div class="manage-row"><span>Consumo aparente</span><b>${number(plan.consumo_diario).toLocaleString('pt-BR',{maximumFractionDigits:2})} ${unit}/dia</b></div>
+    <div class="manage-row"><span>Cobertura</span><b>~${Math.round(plan.cobertura_dias)} dias${plan.falta_em?` <small class="muted">(até ${formatDate(plan.falta_em)})</small>`:''}</b></div>
+    <div class="manage-row"><span>Próxima compra</span><b>~${plan.horizonte_dias} dias <small class="muted">(${esc(source)})</small></b></div>
+    <div class="manage-row"><span>Risco</span><b>${plan.risco?'Pode faltar antes da próxima compra':'Deve durar até a próxima compra'}</b></div>
+    ${plan.risco&&plan.necessidade?`<div class="manage-row"><span>Sugestão</span><b>Comprar ${plan.necessidade}</b></div>`:''}
+    <p class="meta">${plan.intervalo_mediano!==''?`Intervalo mediano entre compras: ${Math.round(plan.intervalo_mediano)} dias · `:''}${plan.quantidade_mediana?`quantidade mediana: ${plan.quantidade_mediana} · `:''}${esc(plan.aviso)}</p></div>`;
+}
+
 /** Comparador de cesta: estimativa por mercado com cobertura explícita; ranking só pela cesta comum (≥ 3 produtos). */
 async function openBasketComparison(button){
   if(!State.data.list.length){toast('A lista está vazia.','error');return;}

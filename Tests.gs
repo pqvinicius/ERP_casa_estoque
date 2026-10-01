@@ -15,6 +15,7 @@ function runRegressionTests() {
   report.suites.push(runTestSuite_('PARTE S — analytics materializado', statsSuite_));
   report.suites.push(runTestSuite_('PARTE I — inteligência de preço, orçamento e projeção', insightsSuite_));
   report.suites.push(runTestSuite_('PARTE C — comparador de cesta', basketSuite_));
+  report.suites.push(runTestSuite_('PARTE L — consumo e lista inteligente 2.0', listV2Suite_));
   report.results = []; report.suites.forEach(function (suite) { report.results = report.results.concat(suite.results); });
   report.passed = report.results.filter(function (r) { return r.status === 'PASSOU'; }).length;
   report.failed = report.results.filter(function (r) { return r.status === 'FALHOU'; }).length;
@@ -583,5 +584,48 @@ function basketSuite_(test) {
     assert_(!result.cesta_comum.suficiente && !result.cesta_comum.ranking.length, JSON.stringify(result.cesta_comum));
     saveSettings({FF_BASKET_COMPARE: false}); var failed = false; try { compareBasket({}); } catch (error) { failed = /desligada/.test(error.message); }
     saveSettings({FF_BASKET_COMPARE: true}); assert_(failed, 'flag ignorada');
+  });
+}
+
+function listV2Suite_(test) {
+  var pendingFor = function (id) { resetRepositoryMemo_(); return readTable_(TABLES.LIST).filter(function (i) { return i.produto_id === id && upper_(i.status) === LIST_STATUS.PENDING; })[0] || null; };
+  var forceDailySync = function () { invalidateAllCaches_(); rebuildStats(); syncSmartList_(); };
+  test('L1. plano de consumo (exemplo: estoque 4, 0,45/dia, próxima compra em 12 dias → comprar 2)', function () {
+    var plan = consumptionPlan_(4, 0.45, 12);
+    assert_(plan.disponivel && plan.cobertura_dias === 8.9 && plan.risco && plan.necessidade === 2, JSON.stringify(plan));
+    assert_(!consumptionPlan_(4, '', 12).disponivel && !consumptionPlan_(10, 0.45, 12).risco, 'sem consumo / sem risco');
+  });
+  test('L2. múltiplos motivos num item só, quantidade = máximo das necessidades', function () {
+    var product = saveProduct({produto: 'Ração', categoria_id: 'CAT010', estoque_atual: 1, estoque_minimo: 1, estoque_ideal: 3, lista_auto: true, recorrente: true, intervalo_dias: 7}).product;
+    buyDaysAgo_(15, 'Pet Shop', [{description: 'Ração', produto_id: product.produto_id, quantity: 1, unit_price: 80, total_price: 80}]);
+    adjustStock(product.produto_id, -(stockOf_(product.produto_id) - 1), false);
+    forceDailySync();
+    var item = pendingFor(product.produto_id);
+    assert_(item && listReasons_(item).join() === 'ESTOQUE_BAIXO,RECORRENCIA' && integer_(item.quantidade) === 2 && item.origem === 'ESTOQUE_BAIXO' && item.prioridade === 'ALTA', JSON.stringify(item && {m: item.motivos, q: item.quantidade, o: item.origem}));
+    assert_(readTable_(TABLES.LIST).filter(function (i) { return i.produto_id === product.produto_id && upper_(i.status) === LIST_STATUS.PENDING; }).length === 1, 'item duplicado');
+  });
+  test('L3. manual + estoque baixo: nunca reduz a quantidade manual; ao normalizar, mantém o manual', function () {
+    var product = saveProduct({produto: 'Detergente', categoria_id: 'CAT008', estoque_atual: 5, estoque_minimo: 2, estoque_ideal: 6, lista_auto: true}).product;
+    saveListItem({produto_id: product.produto_id, quantidade: 3});
+    adjustStock(product.produto_id, -3, false);
+    var item = pendingFor(product.produto_id);
+    assert_(listReasons_(item).join() === 'MANUAL,ESTOQUE_BAIXO' && integer_(item.quantidade) === 4 && item.origem === 'MANUAL', 'baixo: ' + JSON.stringify({m: item.motivos, q: item.quantidade}));
+    adjustStock(product.produto_id, 4, false);
+    item = pendingFor(product.produto_id);
+    assert_(item && listReasons_(item).join() === 'MANUAL' && integer_(item.quantidade) === 4, 'normalizado: ' + JSON.stringify(item && {m: item.motivos, q: item.quantidade}));
+  });
+  test('L4. previsão: pode faltar antes da próxima compra → motivo PREVISAO com a necessidade', function () {
+    var product = saveProduct({produto: 'Leite', categoria_id: 'CAT003', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 1, lista_auto: true}).product;
+    [60, 30].forEach(function (d) { buyDaysAgo_(d, 'Mercado', [{description: 'Leite', produto_id: product.produto_id, quantity: 12, unit_price: 5, total_price: 60}]); });
+    adjustStock(product.produto_id, 3 - stockOf_(product.produto_id), false);
+    var next = new Date(now_().getTime() + 20 * 86400000);
+    saveSettings({PREVISAO_ATIVA: true, PROXIMA_COMPRA: Utilities.formatDate(next, APP.TIME_ZONE, 'yyyy-MM-dd')});
+    forceDailySync();
+    var item = pendingFor(product.produto_id);
+    assert_(item && listReasons_(item).join() === 'PREVISAO' && integer_(item.quantidade) === 5, 'previsão: ' + JSON.stringify(item && {m: item.motivos, q: item.quantidade}));
+    var boot = getAppData(), listItem = boot.list.filter(function (i) { return i.produto_id === product.produto_id; })[0];
+    assert_(listItem && listItem.motivos.join() === 'PREVISAO' && boot.horizon.fonte === 'PROXIMA_COMPRA', 'boot: ' + JSON.stringify(listItem && listItem.motivos));
+    saveSettings({PREVISAO_ATIVA: false}); forceDailySync();
+    assert_(!pendingFor(product.produto_id), 'sem previsão ativa o item automático deveria sair');
   });
 }

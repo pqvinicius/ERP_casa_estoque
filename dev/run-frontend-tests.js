@@ -2,6 +2,7 @@
 'use strict';
 const {loadHtmlScript} = require('./load-html-script');
 const core = loadHtmlScript('Scripts_ImportCore.html');
+const planning = loadHtmlScript('Scripts_Planning.html');
 const results = [];
 function test(name, fn) { try { fn(); results.push(['PASSOU', name, '']); } catch (error) { results.push(['FALHOU', name, error.message]); } }
 function assert(condition, message) { if (!condition) throw new Error(message); }
@@ -96,6 +97,34 @@ test('sugestão de compra: mesmos produtos no mesmo dia vence compra antiga', ()
   const same = core.scoreSessionMatch(draft, {data: '2026-09-20T18:00:00', valor_total: 45, items: [{produto_id: 'A'}, {produto_id: 'B'}]});
   const old = core.scoreSessionMatch(draft, {data: '2026-09-01T10:00:00', valor_total: 60, items: [{produto_id: 'A'}]});
   assert(same.suggested && same.common === 2 && !old.suggested && same.score > old.score, JSON.stringify({same, old}));
+});
+
+test('consumo: mesma regra do backend (estoque 4, 0,45/dia, 12 dias → cobertura 8,9, comprar 2)', () => {
+  const plan = planning.consumptionPlan(4, 0.45, 12);
+  assert(plan.disponivel && plan.cobertura_dias === 8.9 && plan.risco && plan.necessidade === 2, JSON.stringify(plan));
+  assert(!planning.consumptionPlan(4, 0, 12).disponivel, 'sem consumo deveria ficar indisponível');
+});
+test('Home inteligente: no máximo 5 avisos, 1 por produto, mais urgentes primeiro', () => {
+  const now = new Date('2026-10-10T12:00:00');
+  const products = [
+    {produto_id: 'R', produto: 'Ração', estoque_atual: 1, stock_status: 'healthy'},
+    {produto_id: 'L', produto: 'Leite', estoque_atual: 4, stock_status: 'healthy'},
+    {produto_id: 'D', produto: 'Detergente', estoque_atual: 3, stock_status: 'warning'},
+    {produto_id: 'C', produto: 'Café', estoque_atual: 9, stock_status: 'healthy'},
+    {produto_id: 'S', produto: 'Sal', estoque_atual: 1, stock_status: 'low'},
+    {produto_id: 'A', produto: 'Arroz', estoque_atual: 1, stock_status: 'warning'}
+  ];
+  const intel = [
+    {produto_id: 'R', consumo_diario: 0.5}, {produto_id: 'L', consumo_diario: 0.45},
+    {produto_id: 'C', consumo_diario: 0.01, obs_6m: 6, mediana_6m: 45, referencia: 39.6, ultima_compra: '2026-10-08T10:00:00'}
+  ];
+  const out = planning.homeInsights({products, product_intel: intel, list: [], summary: {orcamento_mensal: 1500, orcamento_percentual: 76}, projection: {valor: 1400}, category_budgets: [], horizon: {dias: 12}}, now);
+  assert(out.length === 5, 'máximo 5: ' + out.length);
+  assert(out[0].title === 'Ração' && /~2 dias/.test(out[0].text), 'mais urgente primeiro: ' + JSON.stringify(out[0]));
+  assert(out.some(i => i.title === 'Leite' && /comprar 2/.test(i.text)) && out.some(i => i.title === 'Orçamento' && /76%/.test(i.text)), JSON.stringify(out.map(i => i.title + ': ' + i.text)));
+  assert(new Set(out.map(i => i.title)).size === out.length, 'duplicado por produto');
+  const quiet = planning.homeInsights({products: [{produto_id: 'X', produto: 'X', estoque_atual: 9, stock_status: 'healthy'}], product_intel: [], list: [], summary: {}, category_budgets: []}, now);
+  assert(quiet.length === 0, 'sem avisos quando está tudo em ordem');
 });
 
 results.forEach(([status, name, error]) => console.log(`${status}  ${name}${error ? '  → ' + error : ''}`));

@@ -57,23 +57,31 @@ function syncSmartListForProduct_(product, previousStock, force) {
   })[0] || null;
   var original = pending ? Object.assign({}, pending) : null;
   if (isLow) {
-    var quantity = Math.max(1, ideal - stock);
+    var need = Math.max(1, ideal - stock);
     if (!pending) {
-      pending = {lista_id: uid_('LST'), produto_id: product.produto_id, quantidade: quantity, origem: LIST_ORIGIN.LOW_STOCK, status: LIST_STATUS.PENDING, data_adicao: now_(), prioridade: 'ALTA', observacao: 'Adicionado automaticamente por estoque baixo'};
+      pending = applyListReasons_({lista_id: uid_('LST'), produto_id: product.produto_id, quantidade: need, status: LIST_STATUS.PENDING, data_adicao: now_(), prioridade: 'ALTA'}, ['ESTOQUE_BAIXO']);
       appendObjects_(TABLES.LIST, [pending]);
       return {action: 'ADDED', item: pending, rollback: {type: 'append', row: pending._row}};
     }
-    if (upper_(pending.origem) !== LIST_ORIGIN.MANUAL && (integer_(pending.quantidade) !== quantity || upper_(pending.origem) !== LIST_ORIGIN.LOW_STOCK)) {
-      pending.quantidade = quantity; pending.origem = LIST_ORIGIN.LOW_STOCK; pending.prioridade = 'ALTA'; pending.observacao = 'Adicionado automaticamente por estoque baixo';
+    var reasons = listReasons_(pending), others = reasons.filter(function (code) { return code !== 'ESTOQUE_BAIXO'; }).length;
+    var quantity = others ? Math.max(integer_(pending.quantidade, 1), need) : need;
+    if (reasons.indexOf('ESTOQUE_BAIXO') < 0 || integer_(pending.quantidade, 1) !== quantity || text_(pending.motivos) !== listReasons_(pending).join(',')) {
+      applyListReasons_(pending, reasons.concat('ESTOQUE_BAIXO')); pending.quantidade = quantity;
       writeRecords_(TABLES.LIST, [pending]);
       return {action: 'UPDATED', item: pending, rollback: {type: 'update', record: original}};
     }
     return {action: 'NONE', item: pending};
   }
-  if (pending && upper_(pending.origem) === LIST_ORIGIN.LOW_STOCK) {
-    pending.status = LIST_STATUS.REMOVED;
+  if (pending && listReasons_(pending).indexOf('ESTOQUE_BAIXO') >= 0) {
+    var remaining = listReasons_(pending).filter(function (code) { return code !== 'ESTOQUE_BAIXO'; });
+    if (!remaining.length) {
+      pending.status = LIST_STATUS.REMOVED;
+      writeRecords_(TABLES.LIST, [pending]);
+      return {action: 'REMOVED', item: null, removed_id: String(pending.lista_id), rollback: {type: 'update', record: original}};
+    }
+    applyListReasons_(pending, remaining);
     writeRecords_(TABLES.LIST, [pending]);
-    return {action: 'REMOVED', item: null, removed_id: String(pending.lista_id), rollback: {type: 'update', record: original}};
+    return {action: 'UPDATED', item: pending, rollback: {type: 'update', record: original}};
   }
   return {action: 'NONE', item: pending};
 }
@@ -102,5 +110,5 @@ function stockSnapshot_(productId) {
   productId = assertId_(productId, 'Produto');
   var product = findRecord_(TABLES.PRODUCTS, 'produto_id', productId); assert_(product, 'Produto não encontrado.');
   var pending = readTable_(TABLES.LIST, {skipIncomplete: true}).filter(function (item) { return String(item.produto_id) === productId && upper_(item.status) === LIST_STATUS.PENDING; })[0];
-  return {produto_id: productId, estoque_atual: integer_(product.estoque_atual, 0), stock_status: stockStatus_(product.estoque_atual, product.estoque_minimo, product.estoque_ideal), version: isoDateTime_(product.atualizado_em), list_item: pending ? publicObject_(pending) : null};
+  return {produto_id: productId, estoque_atual: integer_(product.estoque_atual, 0), stock_status: stockStatus_(product.estoque_atual, product.estoque_minimo, product.estoque_ideal), version: isoDateTime_(product.atualizado_em), list_item: pending ? decorateListItem_(pending, product, categoryMap_()) : null};
 }

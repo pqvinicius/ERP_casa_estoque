@@ -52,7 +52,7 @@ const StockSync={
       if(!product||queue.inFlight||queue.pending)return;
       queue.confirmed=number(snapshot.estoque_atual);product.estoque_atual=queue.confirmed;product.stock_status=snapshot.stock_status;
       const existing=State.data.list.find(item=>String(item.produto_id)===String(id));
-      if(snapshot.list_item)Store.upsertListItem(snapshot.list_item);else if(existing&&existing.origem==='ESTOQUE_BAIXO')Store.removeListIds([existing.lista_id]);
+      if(snapshot.list_item)Store.upsertListItem(snapshot.list_item);else if(existing)Store.removeListIds([existing.lista_id]);
       this.paint(id);Store.refreshViews('home','list');
     }catch(error){console.warn('Reconciliação do estoque falhou',error);}
   },

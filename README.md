@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 3.5.0` · `SCHEMA_VERSION 11`.
+- **Versão:** `APP_VERSION 3.6.0` · `SCHEMA_VERSION 12`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -56,6 +56,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 | `Styles.html` | Design system responsivo (mobile com navegação inferior; desktop com barra lateral) |
 | `Scripts_Core.html` | Estado, `server()` **com timeout obrigatório**, `Store` (aplicação de deltas e resumo local) |
 | `Scripts_Render.html` | Renderização das telas |
+| `Scripts_Planning.html` | Lógica pura (testável em Node): plano de consumo, motivos da lista, avisos da Home inteligente |
 | `Scripts_Insights.html` | Projeção e orçamentos na Home, card de preço do produto, preço por mercado, contexto da compra, orçamento por categoria nas configurações |
 | `Scripts_Perf.html` | Baseline de performance (P50/P95 persistidos no aparelho, gate v3.2) |
 | `Scripts_Stock.html` | UI otimista + **coalescing** do estoque (`StockSync`), rollback e reconciliação |
@@ -87,7 +88,7 @@ Nenhuma mutation chama `getAppData()` nem recarrega o app.
 |---|---|---|
 | `PRODUTOS` | `produto_id` | nome, categoria, estoque atual/mínimo/ideal, flags, preços, recorrência, marca, `unidade_comparacao` (kg/L/un), `conteudo_padrao`, `ultimo_preco_unidade`, auditoria (`barcode`/`barcode_type` são legados) |
 | `CATEGORIAS` | `categoria_id` | nome, ícone, ordem, ativo, `orcamento_mensal` (opcional) |
-| `LISTA_COMPRAS` | `lista_id` | produto, quantidade, origem (`MANUAL`, `ESTOQUE_BAIXO`, `RECORRENCIA`, `PREVISAO`), status, prioridade |
+| `LISTA_COMPRAS` | `lista_id` | produto, quantidade, origem (motivo dominante), `motivos` (`MANUAL`, `ESTOQUE_BAIXO`, `PREVISAO`, `RECORRENCIA` — vários por item), status, prioridade |
 | `COMPRAS` | `compra_id` | uma linha por item comprado, vinculada à sessão; `conteudo_embalagem`, `unidade_comparacao`, `preco_por_unidade` |
 | `SESSOES_COMPRA` | `sessao_compra_id` | mercado, orçamento, total, status (`ABERTA`, `FINALIZADA`, `CANCELADA`) |
 | `MOVIMENTACOES` | `movimentacao_id` | trilha de estoque (antes/depois, origem, referência) |
@@ -150,6 +151,9 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 
 ## 6. Regras de negócio
 
+- **Lista inteligente 2.0**: um item por produto com **vários motivos** (estoque baixo, pode acabar antes da próxima compra, recorrente, adicionado por você) e quantidade = **máximo** das necessidades e da quantidade manual. O `+`/`−` só adiciona/remove o motivo "estoque baixo" (incremental); a sincronização diária recalcula previsão e recorrência a partir de `PRODUCT_STATS`. Itens manuais nunca saem sozinhos nem têm a quantidade reduzida.
+- **Consumo aparente e cobertura** (detalhes do produto e estoque): consumo/dia, cobertura em dias, data provável de falta, risco até a próxima compra e sugestão `⌈consumo × dias até a próxima compra − estoque⌉`. "Próxima compra" = `PROXIMA_COMPRA` se definida; senão o ritmo da casa (mediana entre compras nos últimos 120 dias); senão 7 dias. Sempre com o aviso: *baseado em compras registradas, não em consumo observado*.
+- **Home inteligente** ("Precisa de atenção"): no máximo 5 avisos, um por produto, do mais urgente ao menos — pode acabar em ~N dias, pode faltar antes da próxima compra, no mínimo fora da lista, perto do mínimo, orçamento ≥ 75% ou projeção acima, categoria ≥ 90%, última compra bem abaixo/acima da mediana recente. Sem nada urgente, diz isso.
 - Produto ativo com `lista_auto` entra na lista quando `estoque_atual <= estoque_minimo` **e** `estoque_atual < estoque_ideal`, com quantidade `max(1, ideal − atual)`; sai quando deixa de estar baixo (itens `MANUAL` nunca saem automaticamente). Com **mínimo = ideal**, estar no mínimo é estar no ideal: estoque OK (só entra na lista abaixo do mínimo).
 - A lista é sincronizada **por produto** a cada ajuste; a sincronização global (recorrência/previsão) roda no máximo uma vez por dia e após compras.
 - **Próximo do mínimo** (bolinha amarela): estoque **abaixo do ideal** e até `mínimo + max(1, ⌈25% × (ideal − mínimo)⌉)`. Ex.: mín. 2 / ideal 6 → alerta com estoque 3; mín. 2 / ideal 3 → estoque 3 já é OK. Estoque no ideal ou acima nunca gera alerta.
@@ -207,12 +211,12 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 
 | Comando | O que valida |
 |---|---|
-| `runRegressionTests()` (editor do Apps Script) | 74 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente, estatísticas materializadas, inteligência de preço, orçamento por categoria, projeção e comparador de cesta. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
+| `runRegressionTests()` (editor do Apps Script) | 78 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente, estatísticas materializadas, inteligência de preço, orçamento por categoria, projeção, comparador de cesta, consumo e lista 2.0. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
 | `runPerformanceBenchmark()` (editor do Apps Script) | P50/P95/máx **somente dos endpoints** (estoque, mercado, configurações, cancelamento, healthCheck, boot) em planilha temporária com volume realista |
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido e **governança da documentação** (versão e contagem real de testes em README, CHANGELOG, ROADMAP e checklist) |
 | `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
-| `node dev/run-frontend-tests.js` | 26 casos de lógica pura: parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
-| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 43 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
+| `node dev/run-frontend-tests.js` | 28 casos de lógica pura: planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
+| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 44 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
 | `node dev/benchmark.js <versão_anterior>` | custo por operação (chamadas ao Sheets e células) — não mede tempo real |
 
 Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.
