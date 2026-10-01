@@ -1,6 +1,6 @@
 # Roadmap
 
-Versão atual: `4.3.0` · schema 15. Sequência acordada (itens do plano de evolução, exceto **13 — receitas** e **14 — validade/lotes**, descartados pelo dono do produto).
+Versão atual: `4.3.1` · schema 15. Sequência acordada (itens do plano de evolução, exceto **13 — receitas** e **14 — validade/lotes**, descartados pelo dono do produto).
 
 > Regra: cada versão só é considerada entregue com testes automatizados verdes, documentação alinhada (`node dev/static-check.js`) e entrada no `CHANGELOG.md`.
 

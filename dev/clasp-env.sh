@@ -14,4 +14,4 @@ if [ "$action" = "deploy" ]; then
   version="$(grep -o "VERSION: '[^']*'" Config.gs | head -1 | cut -d"'" -f2)"
   clasp deploy --description "v${version} (${env})"
 fi
-echo "Publicado em ${env}. No editor desse projeto, confirme setEnvironment('$(echo "$env" | tr a-z A-Z)')."
+echo "Publicado em ${env}. No editor desse projeto, execute setEnvironment$( [ "$env" = dev ] && echo Dev || echo Prod )."

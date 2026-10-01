@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 4.3.1 | 15 | 2026-10-01 | Não | Sim | Hotfix: `setEnvironmentProd`/`setEnvironmentDev` para executar no editor |
 | 4.3.0 | 15 | 2026-10-01 | Automática no 1º acesso | Sim | Concorrência otimista + fila offline idempotente |
 | 4.0.0 | 14 | 2026-10-01 | Não | Sim | Local-first: IndexedDB + sync incremental |
 | 3.10.0 | 14 | 2026-10-01 | Automática no 1º acesso | Sim | Desfazer, histórico de importações, só pendências, alias por mercado |
@@ -30,6 +31,17 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [4.3.1] — 2026-10-01 · schema 15
+
+### Corrigido
+- **Erro "Ambiente inválido. Use DEV ou PROD." ao executar `setEnvironment` pelo botão *Executar* do editor.** O editor não passa argumentos, e a função recebia `undefined`.
+  - Novas funções sem argumento, para escolher na lista do editor: **`setEnvironmentProd`** (planilha real) e **`setEnvironmentDev`** (cópia de testes).
+  - `setEnvironment()` chamado sem argumento agora explica o que executar.
+
+### Implantação
+- **Atualizar:** `Environment.gs` e `Config.gs`; `Tests.gs` é opcional.
+- **Implantação:** a nova versão é opcional, porque a mudança só afeta o editor.
 
 ## [4.3.0] — 2026-10-01 · schema 15
 
