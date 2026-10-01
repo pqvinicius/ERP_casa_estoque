@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 3.5.0 | 11 | 2026-10-01 | Automática no 1º acesso | Sim | Comparador de cesta entre mercados |
 | 3.4.0 | 10 | 2026-10-01 | Automática no 1º acesso (ou `migrateToLatestVersion()`) | Sim | Price Intelligence, orçamento por categoria, projeção do mês, compra fora do padrão |
 | 3.3.0 | 9 | 2026-10-01 | Automática no 1º acesso (ou `migrateToLatestVersion()`) | Sim | Analytics materializado (`*_STATS`) |
 | 3.2.10 | 8 | 2026-10-01 | Não | Sim | Governança: docs×versão×testes, feature flags, DEV/PROD, desfecho das chamadas |
@@ -24,6 +25,21 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [3.5.0] — 2026-10-01 · schema 11
+
+### Adicionado
+- **Comparador de cesta**: botão *Comparar mercados para esta lista* na aba Lista (`compareBasket`, flag `FF_BASKET_COMPARE`).
+  - **Estimativa por mercado:** quantidade × mediana do **preço pago** nos últimos 6 meses (nova coluna `MARKET_STATS.median_paid_6m`), com cobertura ("baseada em N de M produtos"), número de preços e produtos sem histórico.
+  - **Ranking:** usa somente a **cesta comum**, isto é, os produtos com preço em todos os mercados comparados (até os 4 de maior cobertura, mínimo de 3 produtos). Mostra a diferença entre o mais barato e o mais caro.
+  - **Sem cesta comum suficiente:** o app não afirma qual mercado é mais barato.
+  - **Preços antigos:** preços com mais de 6 meses não entram.
+- O preço por mercado nos detalhes do produto, com amostra, já tinha saído na 3.4.
+
+### Implantação
+- **Atualizar:** `Config.gs`, `Stats.gs`, `Insights.gs`, `code.gs`, `Tests.gs`, `App.html`, `Styles.html`, `Scripts_Insights`, `Scripts_Render`.
+- **Migração:** a coluna é criada no primeiro acesso, e as estatísticas são reconstruídas pela mudança de versão.
+- **Implantação:** criar nova versão.
 
 ## [3.4.0] — 2026-10-01 · schema 10
 

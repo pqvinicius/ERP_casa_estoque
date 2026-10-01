@@ -67,8 +67,24 @@ async function submitCategoryBudgets(form){
   if(!result)return;State.data.categories=result.categories;State.data.category_budgets=result.category_budgets;renderCategoryBudgets();renderCategoryBudgetSettings();toast('Orçamentos por categoria salvos');
 }
 
-document.addEventListener('click',event=>{
+/** Comparador de cesta: estimativa por mercado com cobertura explícita; ranking só pela cesta comum (≥ 3 produtos). */
+async function openBasketComparison(button){
+  if(!State.data.list.length){toast('A lista está vazia.','error');return;}
+  setButtonLoading(button,true);
+  try{
+    const started=performance.now(),data=await server('compareBasket',{},opts({timeout:30000}));Perf.record('compareBasket',performance.now()-started);
+    $('#detailsTitle').textContent='Comparar mercados';
+    if(!data.mercados.length){$('#detailsContent').innerHTML=emptyState('compare_arrows','Sem histórico suficiente','Ainda não há preços desta lista em nenhum mercado nos últimos 6 meses.');openDialog('detailsDialog');return;}
+    const common=data.cesta_comum;
+    const ranking=common.suficiente?`<div class="chart-card"><h3>Cesta comum (${common.produtos} produtos com preço em todos)</h3>${common.ranking.map((r,i)=>`<div class="manage-row"><span>${i===0?'<b>':''}${esc(r.mercado)}${i===0?'</b>':''}</span><b>${money(r.cesta_comum)}</b></div>`).join('')}${common.economia>0?`<p class="meta">Diferença entre o mais barato e o mais caro nesta cesta: <b>${money(common.economia)}</b>.</p>`:''}</div>`:`<p class="meta">Comparação justa indisponível: só ${common.produtos} produto(s) têm preço em todos os mercados (mínimo ${3}).</p>`;
+    $('#detailsContent').innerHTML=`${ranking}<div class="section-heading"><h3>Estimativa da lista por mercado</h3></div>${data.mercados.map(m=>`<div class="manage-row"><span>${esc(m.mercado)}<br><small class="muted">baseada em ${m.cobertos} de ${m.total_itens} produtos · ${m.observacoes} preço(s)${m.sem_historico.length?` · sem histórico: ${esc(m.sem_historico.slice(0,4).join(', '))}${m.sem_historico.length>4?'…':''}`:''}</small></span><b>${money(m.estimativa)}</b></div>`).join('')}${data.sem_historico_algum.length?`<p class="meta">${data.sem_historico_algum.length} produto(s) sem histórico em nenhum mercado: ${esc(data.sem_historico_algum.slice(0,6).join(', '))}.</p>`:''}<p class="meta">${esc(data.aviso)} Estimativas com coberturas diferentes não são comparáveis entre si — use a cesta comum.</p>`;
+    openDialog('detailsDialog');
+  }finally{setButtonLoading(button,false);}
+}
+
+document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-action]'),action=button?.dataset.action;
+  if(action==='compare-basket')await openBasketComparison(button).catch(error=>toast(error.message,'error'));
   if(action==='open-category-budgets'){renderSettings();openDialog('settingsDialog');setTimeout(()=>$('#categoryBudgetForm')?.scrollIntoView({block:'start'}),60);}
 });
 </script>

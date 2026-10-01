@@ -106,6 +106,7 @@ function recordQuickPurchase(payload) {
 /* ------------------------------ Consultas ------------------------------ */
 
 function getProductDetails(productId) { return buildProductDetails_(productId); }
+function compareBasket(payload) { assert_(featureEnabled_('BASKET_COMPARE'), 'A comparação de mercados está desligada em Configurações › Recursos.'); return compareBasket_(payload); }
 function getPurchaseDetails(sessionId) { return buildPurchaseDetails_(sessionId); }
 function getArchivedRecords() { return buildArchivedRecords_(); }
 
@@ -166,7 +167,7 @@ function publicEndpointMap_() {
     resetPreferencesToDefaults: typeof resetPreferencesToDefaults === 'function', resetAllDataPreserveCategories: typeof resetAllDataPreserveCategories === 'function',
     startPurchaseSession: typeof startPurchaseSession === 'function', cancelPurchaseSession: typeof cancelPurchaseSession === 'function',
     finalizePurchase: typeof finalizePurchase === 'function', recordQuickPurchase: typeof recordQuickPurchase === 'function',
-    getProductDetails: typeof getProductDetails === 'function', getPurchaseDetails: typeof getPurchaseDetails === 'function', getArchivedRecords: typeof getArchivedRecords === 'function',
+    getProductDetails: typeof getProductDetails === 'function', compareBasket: typeof compareBasket === 'function', getPurchaseDetails: typeof getPurchaseDetails === 'function', getArchivedRecords: typeof getArchivedRecords === 'function',
     findProductByBarcode: typeof findProductByBarcode === 'function', lookupBarcodeInfo: typeof lookupBarcodeInfo === 'function', saveProductBarcode: typeof saveProductBarcode === 'function', setBarcodeActive: typeof setBarcodeActive === 'function',
     recordBarcodeScan: typeof recordBarcodeScan === 'function', completeBarcodeImport: typeof completeBarcodeImport === 'function',
     getImportReferenceData: typeof getImportReferenceData === 'function', getImportMatchContext: typeof getImportMatchContext === 'function', saveImportDraft: typeof saveImportDraft === 'function', cancelImport: typeof cancelImport === 'function',

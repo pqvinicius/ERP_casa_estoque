@@ -1,7 +1,7 @@
 var APP = Object.freeze({
   NAME: 'Casa — Estoque e Compras',
-  VERSION: '3.4.0',
-  SCHEMA_VERSION: '10',
+  VERSION: '3.5.0',
+  SCHEMA_VERSION: '11',
   LOCK_TIMEOUT_MS: 20000,
   FAST_LOCK_TIMEOUT_MS: 10000,
   TIME_ZONE: 'America/Sao_Paulo'
@@ -32,7 +32,7 @@ var SCHEMAS = Object.freeze({
   PRODUCT_STATS: ['produto_id','purchase_count','total_quantity','last_purchase','last_price','previous_price','price_change_pct','avg_price','median_price','p25_price','p75_price','min_price','max_price','comparison_unit','last_unit_price','reference_price','median_unit_price','median_unit_price_3m','median_unit_price_12m','p25_unit_price','p75_unit_price','min_unit_price_3m','observations_6m','price_band','avg_interval_days','median_interval_days','median_quantity','estimated_daily_consumption','updated_at'],
   MONTHLY_STATS: ['month','total_spent','purchase_count','items_count','avg_ticket','median_ticket','max_ticket','cumulative_by_day','updated_at'],
   CATEGORY_STATS: ['stat_id','month','categoria_id','categoria','total_spent','items_count','purchase_count','median_session_spent_12m','updated_at'],
-  MARKET_STATS: ['stat_id','mercado_key','mercado_nome','produto_id','comparison_unit','observations_total','observations_6m','median_price_6m','last_price','last_date','updated_at']
+  MARKET_STATS: ['stat_id','mercado_key','mercado_nome','produto_id','comparison_unit','observations_total','observations_6m','median_price_6m','median_paid_6m','last_price','last_date','updated_at']
 });
 
 /**

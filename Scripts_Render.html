@@ -33,6 +33,7 @@ function productCard(p){
 }
 
 function renderShoppingList(){
+  $('#compareBasketButton')?.classList.toggle('hidden',!feature('BASKET_COMPARE')||!State.data.list.length);
   const list=State.data.list,suggestions=listSuggestions();
   $$('[data-list-tab]').forEach(button=>button.classList.toggle('active',button.dataset.listTab===State.listTab));
   $('#listPane').classList.toggle('hidden',State.listTab!=='list');$('#suggestionPane').classList.toggle('hidden',State.listTab!=='suggestions');

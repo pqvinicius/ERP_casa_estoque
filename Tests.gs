@@ -14,6 +14,7 @@ function runRegressionTests() {
   report.suites.push(runTestSuite_('PARTE G — governança (flags e ambiente)', governanceSuite_));
   report.suites.push(runTestSuite_('PARTE S — analytics materializado', statsSuite_));
   report.suites.push(runTestSuite_('PARTE I — inteligência de preço, orçamento e projeção', insightsSuite_));
+  report.suites.push(runTestSuite_('PARTE C — comparador de cesta', basketSuite_));
   report.results = []; report.suites.forEach(function (suite) { report.results = report.results.concat(suite.results); });
   report.passed = report.results.filter(function (r) { return r.status === 'PASSOU'; }).length;
   report.failed = report.results.filter(function (r) { return r.status === 'FALHOU'; }).length;
@@ -560,5 +561,27 @@ function insightsSuite_(test) {
     var result = buyDaysAgo_(0, 'Bahamas', [{description: 'Picanha', produto_id: carne.produto_id, quantity: 3, unit_price: 100, total_price: 300}]);
     var ctx = result.contexto;
     assert_(ctx && ctx.suficiente && ctx.fora_do_padrao && ctx.variacao_pct >= 100 && ctx.categorias.length === 1 && ctx.categorias[0].categoria_id === 'CAT002', JSON.stringify(ctx));
+  });
+}
+
+function basketSuite_(test) {
+  var make = function (name) { return saveProduct({produto: name, categoria_id: 'CAT005', estoque_atual: 5, estoque_minimo: 0, estoque_ideal: 5}).product; };
+  var a = make('Arroz'), b = make('Feijão'), c = make('Óleo'), d = make('Sal');
+  test('C1. cesta comum só com produtos em todos os mercados; cobertura e faltantes informados', function () {
+    var item = function (p, price) { return {description: p.produto, produto_id: p.produto_id, quantity: 1, unit_price: price, total_price: price}; };
+    buyDaysAgo_(20, 'Bahamas', [item(a, 25), item(b, 8), item(c, 7)]);
+    buyDaysAgo_(10, 'EPA', [item(a, 27), item(b, 9), item(c, 6.5), item(d, 3)]);
+    buyDaysAgo_(400, 'Antigo', [item(a, 10)]);
+    var result = compareBasket({items: [{produto_id: a.produto_id, quantidade: 2}, {produto_id: b.produto_id, quantidade: 1}, {produto_id: c.produto_id, quantidade: 1}, {produto_id: d.produto_id, quantidade: 1}]});
+    var bahamas = result.mercados.filter(function (m) { return m.mercado === 'Bahamas'; })[0], epa = result.mercados.filter(function (m) { return m.mercado === 'EPA'; })[0];
+    assert_(result.mercados.length === 2 && !result.mercados.some(function (m) { return m.mercado === 'Antigo'; }), 'mercado com preço velho (> 6 meses) entrou: ' + JSON.stringify(result.mercados.map(function (m) { return m.mercado; })));
+    assert_(epa.cobertos === 4 && epa.estimativa === 72.5 && bahamas.cobertos === 3 && bahamas.estimativa === 65 && bahamas.sem_historico.join() === 'Sal', 'estimativas: ' + JSON.stringify(result.mercados));
+    assert_(result.cesta_comum.suficiente && result.cesta_comum.produtos === 3 && result.cesta_comum.ranking[0].mercado === 'Bahamas' && result.cesta_comum.ranking[0].cesta_comum === 65 && result.cesta_comum.economia === 4.5, 'cesta comum: ' + JSON.stringify(result.cesta_comum));
+  });
+  test('C2. poucos produtos em comum: sem ranking (não afirma qual é mais barato)', function () {
+    var result = compareBasket({items: [{produto_id: a.produto_id, quantidade: 1}, {produto_id: d.produto_id, quantidade: 1}]});
+    assert_(!result.cesta_comum.suficiente && !result.cesta_comum.ranking.length, JSON.stringify(result.cesta_comum));
+    saveSettings({FF_BASKET_COMPARE: false}); var failed = false; try { compareBasket({}); } catch (error) { failed = /desligada/.test(error.message); }
+    saveSettings({FF_BASKET_COMPARE: true}); assert_(failed, 'flag ignorada');
   });
 }

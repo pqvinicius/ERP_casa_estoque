@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 3.4.0` · `SCHEMA_VERSION 10`.
+- **Versão:** `APP_VERSION 3.5.0` · `SCHEMA_VERSION 11`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -99,7 +99,7 @@ Nenhuma mutation chama `getAppData()` nem recarrega o app.
 | `PRODUCT_STATS` ¹ | `produto_id` | compras, quantidade, último/anterior preço, variação %, preço pago (média, mediana, P25/P75, mín/máx — 6 meses), preço de referência por kg/L/un (último, mediana 3/6/12 meses, P25/P75 6 m, mínimo 3 m), observações 6 m, faixa (`BAIXO`/`NORMAL`/`ALTO`/`INSUFICIENTE`), intervalo médio/mediano, quantidade mediana, consumo diário aparente |
 | `MONTHLY_STATS` ¹ | `month` | gasto, nº de compras e itens, ticket médio/mediano/máximo, `cumulative_by_day` (gasto acumulado por dia do mês) |
 | `CATEGORY_STATS` ¹ | `stat_id` (mês\|categoria) | gasto, itens e compras por mês e categoria; mediana do gasto por compra em 12 meses |
-| `MARKET_STATS` ¹ | `stat_id` (mercado\|produto) | observações (total e 6 m), mediana do preço de referência em 6 m, último preço e data |
+| `MARKET_STATS` ¹ | `stat_id` (mercado\|produto) | observações (total e 6 m), mediana do preço de referência e do **preço pago** em 6 m, último preço e data |
 
 ¹ **Abas derivadas** (`Stats.gs`): reconstruídas por completo a partir de `COMPRAS`/`SESSOES_COMPRA` quando ficam desatualizadas (após compra, importação, edição de produto ou reset; ao virar o dia; ao mudar a versão) — nunca no caminho do `+`/`−`. Não edite à mão; para forçar, rode `rebuildStats()` no editor.
 
@@ -166,6 +166,7 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 
 - **Detalhes do produto**: último preço pago, preço normalizado (R$/kg, R$/L, R$/un), medianas de 3, 6 e 12 meses, mínimo recente, faixa histórica (`BAIXO` ≤ P25, `ALTO` ≥ P75, `NORMAL` entre; `INSUFICIENTE` com menos de 4 preços em 6 meses), variação vs. compra anterior e vs. mediana. A janela é móvel para a inflação não fazer todo preço novo parecer alto.
 - **Preço por mercado**: mediana de 6 meses e último preço, sempre com o número de observações; o app só aponta o mercado de menor mediana quando ≥ 2 mercados têm ≥ 3 preços em 6 meses.
+- **Comparar mercados para esta lista** (aba Lista): estima a lista em cada mercado pela mediana do preço pago em 6 meses, informando a cobertura ("baseada em 14 de 19 produtos") e os produtos sem histórico. O **ranking** usa apenas a *cesta comum* — produtos com preço em todos os mercados comparados (até 4, mínimo 3 produtos); sem isso, o app não diz qual é mais barato.
 - **Orçamento por categoria** (*Configurações › Orçamento por categoria*): limite mensal opcional por categoria; a Home mostra uso do mês e destaca a partir de 80% e 100%.
 - **Projeção do mês**: com ≥ 2 meses anteriores, usa o ritmo histórico (no dia N você costuma ter gasto X% do mês) — projeção = gasto atual ÷ fatia típica; sem histórico, extrapolação linear rotulada.
 - **Compra fora do padrão**: no resumo da compra, ticket vs. mediana de 12 meses e categorias ≥ 50% acima da mediana por compra (com ≥ 3 compras anteriores). Só informa.
@@ -206,12 +207,12 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 
 | Comando | O que valida |
 |---|---|
-| `runRegressionTests()` (editor do Apps Script) | 72 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente, estatísticas materializadas, inteligência de preço, orçamento por categoria e projeção. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
+| `runRegressionTests()` (editor do Apps Script) | 74 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente, estatísticas materializadas, inteligência de preço, orçamento por categoria, projeção e comparador de cesta. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
 | `runPerformanceBenchmark()` (editor do Apps Script) | P50/P95/máx **somente dos endpoints** (estoque, mercado, configurações, cancelamento, healthCheck, boot) em planilha temporária com volume realista |
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido e **governança da documentação** (versão e contagem real de testes em README, CHANGELOG, ROADMAP e checklist) |
 | `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
 | `node dev/run-frontend-tests.js` | 26 casos de lógica pura: parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
-| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 42 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
+| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 43 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
 | `node dev/benchmark.js <versão_anterior>` | custo por operação (chamadas ao Sheets e células) — não mede tempo real |
 
 Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.

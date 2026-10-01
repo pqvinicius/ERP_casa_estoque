@@ -166,8 +166,8 @@ function buildMarketStats_(valid, now, stamp) {
     cell.rows.push(row); cell.name = text_(row.purchase.mercado_nome) || cell.name;
   });
   return Object.keys(cells).sort().map(function (key) {
-    var cell = cells[key], recent = sinceDays_(cell.rows, STATS_WINDOWS_.MID, now).map(function (row) { return row.ref; }), last = cell.rows[cell.rows.length - 1];
-    return {stat_id: key, mercado_key: cell.market, mercado_nome: cell.name, produto_id: cell.productId, comparison_unit: cell.unit, observations_total: cell.rows.length, observations_6m: recent.length, median_price_6m: median_(recent), last_price: roundMoney_(last.ref), last_date: isoDateTime_(last.date), updated_at: stamp};
+    var cell = cells[key], window6 = sinceDays_(cell.rows, STATS_WINDOWS_.MID, now), recent = window6.map(function (row) { return row.ref; }), paid = window6.filter(function (row) { return row.paid > 0; }).map(function (row) { return row.paid; }), last = cell.rows[cell.rows.length - 1];
+    return {stat_id: key, mercado_key: cell.market, mercado_nome: cell.name, produto_id: cell.productId, comparison_unit: cell.unit, observations_total: cell.rows.length, observations_6m: recent.length, median_price_6m: median_(recent), median_paid_6m: median_(paid), last_price: roundMoney_(last.ref), last_date: isoDateTime_(last.date), updated_at: stamp};
   });
 }
 

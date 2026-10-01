@@ -117,3 +117,39 @@ function saveCategoryBudgets_(payload) {
   var spent = categorySpentThisMonth_();
   return {categories: cachedReferenceTable_(TABLES.CATEGORIES).filter(function (c) { return truthy_(c.ativo); }).map(publicObject_), category_budgets: categoryBudgets_(cachedReferenceTable_(TABLES.CATEGORIES), spent)};
 }
+
+/**
+ * Comparador de cesta (v3.5). Estima a lista (ou os itens enviados) em cada mercado com a MEDIANA DO PREÇO PAGO em
+ * 6 meses (MARKET_STATS). Só entra o que tem histórico naquele mercado; a cobertura é sempre informada.
+ * Ranking justo = "cesta comum": somente produtos com preço em TODOS os mercados comparados (exige ≥ 3 produtos).
+ */
+var BASKET_MIN_COMMON_ = 3;
+
+function compareBasket_(payload) {
+  ensureStatsFresh_();
+  payload = payload || {};
+  var products = productIndexById_(), items = Array.isArray(payload.items) && payload.items.length ? payload.items : readTable_(TABLES.LIST, {skipIncomplete: true}).filter(function (item) { return upper_(item.status) === LIST_STATUS.PENDING; });
+  var wanted = {};
+  items.forEach(function (item) { var id = String(item.produto_id || ''); if (id && products[id]) wanted[id] = (wanted[id] || 0) + Math.max(1, number_(item.quantidade != null ? item.quantidade : item.quantity, 1)); });
+  var ids = Object.keys(wanted), markets = {};
+  marketStatsRows_().forEach(function (row) {
+    var id = String(row.produto_id), price = number_(row.median_paid_6m, 0);
+    if (!wanted[id] || !(price > 0) || integer_(row.observations_6m, 0) < 1) return;
+    var market = markets[row.mercado_key] || (markets[row.mercado_key] = {mercado_key: row.mercado_key, mercado: row.mercado_nome, prices: {}, samples: {}});
+    market.prices[id] = price; market.samples[id] = integer_(row.observations_6m, 0);
+  });
+  var list = Object.keys(markets).map(function (key) {
+    var market = markets[key], covered = ids.filter(function (id) { return market.prices[id]; });
+    return {mercado_key: key, mercado: market.mercado, cobertos: covered.length, total_itens: ids.length, estimativa: roundMoney_(covered.reduce(function (sum, id) { return sum + market.prices[id] * wanted[id]; }, 0)), observacoes: covered.reduce(function (sum, id) { return sum + market.samples[id]; }, 0), sem_historico: ids.filter(function (id) { return !market.prices[id]; }).map(function (id) { return products[id].produto; }), prices: market.prices};
+  }).filter(function (market) { return market.cobertos > 0; }).sort(function (a, b) { return b.cobertos - a.cobertos || a.estimativa - b.estimativa; });
+  var compared = list.slice(0, 4), common = ids.filter(function (id) { return compared.length >= 2 && compared.every(function (market) { return market.prices[id]; }); });
+  compared.forEach(function (market) { market.cesta_comum = roundMoney_(common.reduce(function (sum, id) { return sum + market.prices[id] * wanted[id]; }, 0)); });
+  var fair = common.length >= BASKET_MIN_COMMON_;
+  list.forEach(function (market) { delete market.prices; });
+  var ranking = fair ? compared.slice().sort(function (a, b) { return a.cesta_comum - b.cesta_comum; }).map(function (market) { return {mercado: market.mercado, cesta_comum: market.cesta_comum}; }) : [];
+  return {
+    itens: ids.length, mercados: list, cesta_comum: {produtos: common.length, nomes: common.map(function (id) { return products[id].produto; }), suficiente: fair, ranking: ranking, economia: fair && ranking.length > 1 ? roundMoney_(ranking[ranking.length - 1].cesta_comum - ranking[0].cesta_comum) : 0},
+    sem_historico_algum: ids.filter(function (id) { return !list.some(function (market) { return market.sem_historico.indexOf(products[id].produto) < 0; }); }).map(function (id) { return products[id].produto; }),
+    aviso: 'Estimativa pela mediana do preço pago nos últimos 6 meses em cada mercado. Promoções e embalagens diferentes podem mudar o valor real.'
+  };
+}

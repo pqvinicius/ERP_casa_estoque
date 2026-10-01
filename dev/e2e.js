@@ -508,6 +508,13 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert(/Orçamento por categoria/.test(budgets) && /R\$\s?50,00/.test(budgets), budgets);
     assert(/Projeção do mês/.test(await page.textContent('#heroSummary')), 'projeção ausente');
   });
+  await test('T43. comparar mercados para a lista: cobertura por mercado e aviso', async () => {
+    await page.click('[data-nav=list]'); await page.waitForSelector('#compareBasketButton:not(.hidden)', {timeout: 5000});
+    await page.click('#compareBasketButton'); await page.waitForSelector('#detailsDialog[open]', {timeout: 8000});
+    const text = await page.textContent('#detailsContent');
+    assert(/baseada em \d+ de \d+ produtos|Sem histórico suficiente/.test(text) && /(mediana do preço pago|Ainda não há preços)/.test(text), text.slice(0, 300));
+    await page.click('#detailsDialog [data-close-dialog=detailsDialog]');
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);
