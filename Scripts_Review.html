@@ -17,8 +17,9 @@ const ImportPipeline={
   },
   async match(parsed){
     const refs=await this.references();
-    parsed.items.forEach(item=>this.applyMatch(item,matchProduct(item,refs)));
     parsed.mercado_id=parsed.mercado_id||matchMarket(parsed.establishment,State.data.markets);
+    refs.marketKey=marketKeyOf(parsed);
+    parsed.items.forEach(item=>this.applyMatch(item,matchProduct(item,refs)));
     return parsed;
   },
   applyMatch(item,match){item.match=match;item.confidence_match=match.confidence;item.produto_id=match.level==='strong'?match.product_id:'';item.suggestion_id=match.level==='suggestion'?match.product_id:(match.suggested_id||'');},
@@ -84,6 +85,30 @@ const ImportPipeline={
   }
 };
 
+/* ------------------------------ Histórico de importações ------------------------------ */
+const IMPORT_TYPE_LABELS={NFCE:'NFC-e',OCR:'Foto do cupom',MANUAL:'Manual'};
+async function renderImportHistory(){
+  const box=$('#importHistory');box.innerHTML='<p class="meta"><span class="spinner"></span> Carregando importações…</p>';
+  try{
+    const rows=await server('getImportHistory',30,opts({timeout:20000}));
+    box.innerHTML=rows.length?rows.map(r=>`<button class="history-card full-width" data-action="import-details" data-id="${esc(r.importacao_id)}"><div class="row"><div class="product-copy"><b>${esc(IMPORT_TYPE_LABELS[r.tipo]||r.tipo)}${r.estabelecimento?` — ${esc(r.estabelecimento)}`:''}</b><span class="meta">${formatDate(r.data)} · ${r.itens_detectados} itens · ${r.itens_associados} lançados${r.ja_registrados?` · ${r.ja_registrados} já registrados`:''}${r.aliases?` · ${r.aliases} associação(ões)`:''}${r.barcodes?` · ${r.barcodes} código(s)`:''}${r.erro?` · ${esc(r.erro)}`:''}</span></div><span class="status-pill ${esc(r.status.toLowerCase())}">${esc({IMPORTADO:'Importado',CANCELADO:'Cancelado',ERRO:'Erro',REVISAO:'Em revisão'}[r.status]||r.status)}</span></div></button>`).join(''):emptyState('receipt_long','Nenhuma importação ainda','Cupons, NFC-e e lançamentos manuais aparecem aqui.');
+  }catch(error){box.innerHTML=`<p class="meta">${esc(error.message)}</p>`;}
+}
+async function showImportDetails(id){
+  setBusy(true);
+  try{
+    const d=await server('getImportDetails',id,opts({timeout:20000})),imp=d.importacao;
+    $('#detailsTitle').textContent=`${IMPORT_TYPE_LABELS[imp.tipo]||imp.tipo}${imp.estabelecimento?` — ${imp.estabelecimento}`:''}`;
+    const actions={ALL:'somado',DIFF:'só a diferença',SKIP:'já registrado'};
+    $('#detailsContent').innerHTML=`${d.compra?`<div class="estimate-card"><small>${formatDate(d.compra.data)} · ${esc(d.compra.mercado)}${d.compra_existente?' (associada a compra existente)':''}</small><b>${money(d.compra.valor_total)}</b><small>${d.compra.total_itens} itens na compra</small></div>`:''}
+      ${d.itens.length?`<div class="section-heading"><h3>Itens</h3></div>${d.itens.map(i=>`<div class="manage-row"><span>${esc(i.descricao)}<br><small class="muted">→ ${esc(i.produto)}${d.compra_existente?` · ${esc(actions[i.acao]||i.acao)}`:''}</small></span><b>${number(i.quantidade)} · ${money(i.valor)}</b></div>`).join('')}`:`<p class="meta">${d.resumo_disponivel?'Sem itens.':'Resumo detalhado indisponível (importação anterior à versão 3.10).'}</p>`}
+      ${d.aliases_criados.length?`<p class="meta"><b>Associações aprendidas:</b> ${esc(d.aliases_criados.join(' · '))}</p>`:''}
+      ${d.codigos_aprendidos.length?`<p class="meta"><b>Códigos aprendidos:</b> ${esc(d.codigos_aprendidos.join(', '))}</p>`:''}
+      ${d.texto_original?`<details class="raw-text"><summary>Texto original</summary><pre>${esc(d.texto_original)}</pre></details>`:''}`;
+    openDialog('detailsDialog');
+  }catch(error){toast(error.message,'error');}finally{setBusy(false);}
+}
+
 function applyImportDelta(result){
   const delta=result.delta||{};
   (delta.products||[]).forEach(product=>{Store.upsertProduct(product);if(StockSync.queues[product.produto_id]&&!StockSync.queues[product.produto_id].inFlight)StockSync.queues[product.produto_id].confirmed=number(product.estoque_atual);});
@@ -105,6 +130,8 @@ document.addEventListener('click',async event=>{
     if(action==='confirm-import')await ImportPipeline.confirm(button);
     if(action==='review-add-item'){collectImportReview();State.importDraft.items.push(ImportPipeline.normalize({items:[{description:'',quantity:1,unit_price:0,confidence:1}]}).items[0]);State.importDraft.items.at(-1).match={level:'none',confidence:0,reason:'manual'};renderImportReview();}
     if(action==='review-accept-suggestion'){collectImportReview();const item=State.importDraft.items[index];item.produto_id=item.suggestion_id;renderImportReview();}
+    if(action==='import-details')await showImportDetails(button.dataset.id);
+    if(action==='review-only-pending'){collectImportReview();State.importDraft.onlyPending=!State.importDraft.onlyPending;renderReviewSummary(State.importDraft);}
     if(action==='review-remove-item'){collectImportReview();State.importDraft.items.splice(index,1);renderImportReview();}
     if(action==='ocr-new-product'){collectImportReview();State.pendingOcrItem=index;const item=State.importDraft.items[index];closeDialog('ocrReviewDialog');openProduct();$('#productForm [name=produto]').value=titleCase(item.description);if(item.barcode){$('#productForm [name=barcode]').value=item.barcode;}}
   }catch(error){toast(error.message,'error');}
@@ -134,7 +161,7 @@ function renderImportReview(){
   $('#retryOcrButton').classList.toggle('hidden',draft.tipo!=='OCR');
   $('#reviewDriveOcrButton').classList.toggle('hidden',!hasPhoto||draft.engine==='DRIVE'||!feature('DRIVE_OCR'));
   $('#reviewAiOcrButton').classList.toggle('hidden',!hasPhoto||draft.engine==='AI'||!State.data.integrations?.gemini?.enabled||!feature('AI_OCR'));
-  renderReconcile(draft);
+  renderReconcile(draft);renderReviewSummary(draft);
   $('#ocrReviewItems').innerHTML=draft.items.map(reviewItemHtml).join('')||emptyState('find_in_page','Nenhum item reconhecido','Adicione itens manualmente, refaça a foto ou use a imagem original.');
   showFormError('ocrReviewError','');updateReviewTotals();
 }
@@ -143,7 +170,7 @@ function reviewItemHtml(item,index){
   const product=item.produto_id?productById(item.produto_id):null,suggestion=!item.produto_id&&item.suggestion_id&&item.match?.level==='suggestion'?productById(item.suggestion_id):null;
   const options='<option value="">— Produto não associado —</option>'+State.data.products.map(p=>`<option value="${esc(p.produto_id)}" ${String(p.produto_id)===String(item.produto_id)?'selected':''}>${esc(p.produto)}</option>`).join('');
   const level=item.match?.level||'none',status=product?`${confidenceBadge(item.confidence_match,level)} ${esc(item.match?.reason||'associado')}`:suggestion?`${confidenceBadge(item.confidence_match,'suggestion')} Sugestão: <b>${esc(suggestion.produto)}</b> <button type="button" class="text-button" data-action="review-accept-suggestion" data-index="${index}">Associar</button>`:`${confidenceBadge(item.confidence_match||0,'none')} Sem associação automática`;
-  return `<article class="ocr-item ${item.ignorar?'ignored':''} ${item.produto_id?'':'unmatched'} ${item.acao==='SKIP'&&State.importDraft?.sessao_compra_id?'already':''}" data-review-item="${index}">
+  return `<article class="ocr-item ${item.produto_id&&item.match?.level==='strong'&&!item.ignorar?'confident':''} ${item.ignorar?'ignored':''} ${item.produto_id?'':'unmatched'} ${item.acao==='SKIP'&&State.importDraft?.sessao_compra_id?'already':''}" data-review-item="${index}">
     <div class="row"><small class="meta" title="${esc(item.raw_text)}">${esc(String(item.raw_text||'').split('\n')[0].slice(0,80))}${item.barcode?`<br><span class="review-code">Código ${esc(item.barcode)}${item.produto_id?' · vinculado ao produto ao confirmar':''}</span>`:''}</small><button type="button" class="icon-button small" data-action="review-remove-item" data-index="${index}" aria-label="Remover item"><span class="material-symbols-rounded">delete</span></button></div>
     <label class="field"><span>Descrição</span><input data-review-field="description" value="${esc(item.description)}"></label>
     <label class="field"><span>Produto associado</span><select data-review-field="produto_id">${options}</select></label>
@@ -152,6 +179,14 @@ function reviewItemHtml(item,index){
     <div class="form-grid"><label class="field"><span>Embalagem</span><input data-review-field="embalagem" value="${esc(item.embalagem||'')}" placeholder="ex.: 5 kg, 500 g, 12"></label><div class="field"><span>Preço por unidade</span><small class="meta" data-unit-price></small></div></div>
     <div class="row wrap"><label class="meta"><input data-review-field="ignorar" type="checkbox" ${item.ignorar?'checked':''}> Ignorar</label><label class="meta"><input data-review-field="remember_alias" type="checkbox" ${item.remember_alias?'checked':''}> Lembrar associação</label><button type="button" class="text-button" data-action="ocr-new-product" data-index="${index}">Cadastrar novo</button></div>
   </article>`;
+}
+
+/** "17 itens · 13 alta confiança · 3 revisar · 1 não identificado" + alternar "Revisar apenas pendências". */
+function renderReviewSummary(draft){
+  const box=$('#ocrReviewSummary');if(!box)return;const s=reviewSummary(draft.items);
+  if(!s.total){box.innerHTML='';return;}
+  box.innerHTML=`<div class="review-summary"><span><b>${s.total}</b> itens · <span class="ok">${s.alta_confianca} alta confiança</span> · <span class="warn">${s.revisar} revisar</span> · <span class="bad">${s.nao_identificado} não identificado(s)</span></span>${s.alta_confianca&&s.alta_confianca<s.total?`<button type="button" class="text-button" data-action="review-only-pending">${draft.onlyPending?'Mostrar todos':'Revisar apenas pendências'}</button>`:''}</div>`;
+  $('#ocrReviewItems').classList.toggle('only-pending',Boolean(draft.onlyPending));
 }
 
 /** Bloco "Esta compra já foi registrada?": compras finalizadas recentes, ordenadas pela semelhança com o cupom. */

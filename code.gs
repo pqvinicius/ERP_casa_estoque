@@ -41,7 +41,11 @@ function getAppData() {
 
 /* ------------------------------ Estoque ------------------------------ */
 
-function adjustStock(productId, delta, setToZero) { return adjustStockFast_(productId, delta, setToZero); }
+/** options.origin aceita somente 'DESFAZER' (desfazer = delta inverso, registrado como CORRECAO). */
+function adjustStock(productId, delta, setToZero, options) {
+  var origin = options && upper_(options.origin) === 'DESFAZER' ? 'DESFAZER' : '';
+  return adjustStockFast_(productId, delta, setToZero, origin ? {origin: origin, note: 'Desfeito pelo usuário'} : undefined);
+}
 function getStockSnapshot(productId) { return stockSnapshot_(productId); }
 function consumeStock(productId, quantity, finished) { return consumeStock_(productId, quantity, finished); }
 function discardStock(payload) { return discardStock_(payload); }
@@ -64,6 +68,7 @@ function archiveProduct(productId) { return setProductArchived(productId, true);
 /* ------------------------------ Lista ------------------------------ */
 
 function saveListItem(payload) { return mutation_('saveListItem', function () { return upsertListItem_(payload); }); }
+function restoreListItem(listId) { return mutation_('restoreListItem', function () { return restoreListItem_(listId); }); }
 function removeFromList(listId) { return mutation_('removeFromList', function () { return setListStatus_(listId, LIST_STATUS.REMOVED); }); }
 
 /* ------------------------------ Categorias e mercados ------------------------------ */
@@ -137,6 +142,8 @@ function setBarcodeActive(barcodeId, active) { return mutation_('setBarcodeActiv
 function recordBarcodeScan(payload) { return mutation_('recordBarcodeScan', function () { return recordBarcodeScan_(payload); }); }
 function completeBarcodeImport(importId, productId) { return mutation_('completeBarcodeImport', function () { return completeBarcodeImport_(importId, productId); }); }
 function getImportReferenceData() { return importReferenceData_(); }
+function getImportHistory(limit) { return importHistory_(limit); }
+function getImportDetails(importId) { return importDetails_(importId); }
 function getImportMatchContext(payload) { return importMatchContext_(payload); }
 function saveImportDraft(payload) { return mutation_('saveImportDraft', function () { return saveImportDraft_(payload); }); }
 function cancelImport(importId) { return mutation_('cancelImport', function () { return cancelImport_(importId); }); }
@@ -181,7 +188,7 @@ function publicEndpointMap_() {
     getProductDetails: typeof getProductDetails === 'function', compareBasket: typeof compareBasket === 'function', getPurchaseDetails: typeof getPurchaseDetails === 'function', getArchivedRecords: typeof getArchivedRecords === 'function',
     findProductByBarcode: typeof findProductByBarcode === 'function', lookupBarcodeInfo: typeof lookupBarcodeInfo === 'function', saveProductBarcode: typeof saveProductBarcode === 'function', setBarcodeActive: typeof setBarcodeActive === 'function',
     recordBarcodeScan: typeof recordBarcodeScan === 'function', completeBarcodeImport: typeof completeBarcodeImport === 'function',
-    getImportReferenceData: typeof getImportReferenceData === 'function', getImportMatchContext: typeof getImportMatchContext === 'function', saveImportDraft: typeof saveImportDraft === 'function', cancelImport: typeof cancelImport === 'function',
+    getImportReferenceData: typeof getImportReferenceData === 'function', getImportHistory: typeof getImportHistory === 'function', getImportDetails: typeof getImportDetails === 'function', restoreListItem: typeof restoreListItem === 'function', getImportMatchContext: typeof getImportMatchContext === 'function', saveImportDraft: typeof saveImportDraft === 'function', cancelImport: typeof cancelImport === 'function',
     confirmImportedPurchase: typeof confirmImportedPurchase === 'function', parseNfceQr: typeof parseNfceQr === 'function', fetchNfcePublic: typeof fetchNfcePublic === 'function', parseNfceText: typeof parseNfceText === 'function',
     ocrImageWithDrive: typeof ocrImageWithDrive === 'function', extractReceiptWithAi: typeof extractReceiptWithAi === 'function', getIntegrationStatus: typeof getIntegrationStatus === 'function', saveIntegrationSettings: typeof saveIntegrationSettings === 'function',
     getDiagnostics: typeof getDiagnostics === 'function', createBackup: typeof createBackup === 'function', createWeeklyBackupTrigger: typeof createWeeklyBackupTrigger === 'function',

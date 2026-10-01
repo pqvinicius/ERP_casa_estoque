@@ -94,6 +94,8 @@ function marketTotals(){let total=0,count=0;Object.values(State.market.items).fo
 function renderHistory(){
   $$('[data-history-tab]').forEach(button=>button.classList.toggle('active',button.dataset.historyTab===State.historyTab));
   $('#purchaseHistory').classList.toggle('hidden',State.historyTab!=='purchases');$('#analytics').classList.toggle('hidden',State.historyTab!=='analytics');
+  $('#wasteSummary').classList.toggle('hidden',State.historyTab!=='purchases');$('#importHistory').classList.toggle('hidden',State.historyTab!=='imports');
+  if(State.view==='history'&&State.historyTab==='imports')renderImportHistory();
   if(State.view==='history'&&State.historyTab==='purchases')renderWasteSummary();
   const sessions=State.data.sessions.filter(s=>s.status==='FINALIZADA');
   $('#purchaseHistory').innerHTML=sessions.length?sessions.map(s=>`<button class="history-card full-width" data-action="purchase-details" data-id="${esc(s.sessao_compra_id)}"><div class="row"><div class="product-copy"><b>${esc(s.mercado_nome)}</b><span class="meta">${formatDate(s.data_fim||s.data_inicio)} · ${s.total_itens} itens</span></div><strong>${money(s.valor_total)}</strong></div></button>`).join(''):emptyState('receipt_long','Ainda não há compras finalizadas');

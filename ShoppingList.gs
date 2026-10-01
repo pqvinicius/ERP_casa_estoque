@@ -26,6 +26,17 @@ function setListStatus_(listId, status) {
   return {lista_id: String(record.lista_id), status: status};
 }
 
+/** Desfazer remoção: reativa o item (se já houver outro pendente do mesmo produto, devolve esse e não duplica). */
+function restoreListItem_(listId) {
+  var records = readTable_(TABLES.LIST, {skipIncomplete: true}), record = records.filter(function (item) { return String(item.lista_id) === String(assertId_(listId, 'Item da lista')); })[0];
+  assert_(record, 'Item da lista não encontrado.');
+  var product = findRecord_(TABLES.PRODUCTS, 'produto_id', record.produto_id); assert_(product && truthy_(product.ativo), 'Produto arquivado: não é possível restaurar.');
+  var other = records.filter(function (item) { return String(item.produto_id) === String(record.produto_id) && upper_(item.status) === LIST_STATUS.PENDING && String(item.lista_id) !== String(record.lista_id); })[0];
+  if (other) return decorateListItem_(other, product, categoryMap_());
+  if (upper_(record.status) !== LIST_STATUS.PENDING) { record.status = LIST_STATUS.PENDING; writeRecords_(TABLES.LIST, [record]); }
+  return decorateListItem_(record, product, categoryMap_());
+}
+
 /** Marca como REMOVIDO os pendentes do produto e devolve os IDs removidos. */
 function removePendingForProduct_(productId) {
   var changed = readTable_(TABLES.LIST, {skipIncomplete: true}).filter(function (item) {

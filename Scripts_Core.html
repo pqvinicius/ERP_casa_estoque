@@ -37,6 +37,16 @@ function toast(message,type='success'){
   $('#toastRegion').appendChild(item);setTimeout(()=>item.remove(),type==='error'?5000:3000);
 }
 
+/** Toast com "Desfazer" (um por vez; some em ~6 s). Respeita a flag FF_UNDO. */
+let undoToastTimer=null;
+function undoToast(message,onUndo){
+  if(!feature('UNDO')){toast(message);return;}
+  $('#toastRegion .undo-toast')?.remove();clearTimeout(undoToastTimer);
+  const item=document.createElement('div');item.className='toast undo-toast';item.innerHTML=`<span>${esc(message)}</span><button type="button">DESFAZER</button>`;
+  item.querySelector('button').addEventListener('click',async()=>{item.remove();clearTimeout(undoToastTimer);try{await onUndo();}catch(error){toast(error.message,'error');}});
+  $('#toastRegion').appendChild(item);undoToastTimer=setTimeout(()=>item.remove(),6000);
+}
+
 function setBusy(busy){document.body.classList.toggle('busy',busy);}
 function setButtonLoading(button,loading){if(!button)return;button.disabled=loading;button.classList.toggle('loading',loading);}
 function showFormError(id,message){const box=$(`#${id}`);if(!box)return;box.textContent=message||'';box.classList.toggle('hidden',!message);}

@@ -16,7 +16,7 @@ function adjustStockFast_(productId, delta, setToZero, options) {
     assert_(product, 'Produto não encontrado.');
     assert_(truthy_(product.ativo), 'Produto arquivado não pode ter estoque alterado.');
     var before = Math.max(0, integer_(product.estoque_atual, 0)), after = setToZero ? 0 : Math.max(0, before + delta);
-    if (after === before) { result = stockMutationResponse_(product, before, {action: 'NONE', item: null}); return; }
+    if (after === before) { result = stockMutationResponse_(product, before, {action: 'NONE', item: null}, before); return; }
     var original = Object.assign({}, product);
     product.estoque_atual = after; product.atualizado_em = now_();
     writeRecords_(TABLES.PRODUCTS, [product]); perf.mark('writeStock');
@@ -32,7 +32,7 @@ function adjustStockFast_(productId, delta, setToZero, options) {
       catch (rollbackError) { console.error('Rollback do ajuste falhou: ' + rollbackError.message); }
       throw new Error('Não foi possível persistir o estoque. ' + error.message);
     }
-    result = stockMutationResponse_(product, after, listMutation);
+    result = stockMutationResponse_(product, after, listMutation, before);
   }, APP.FAST_LOCK_TIMEOUT_MS, perf);
   perf.mark('unlockFlush');
   result.perf = perf.done();
@@ -94,11 +94,11 @@ function rollbackListMutation_(mutation) {
 }
 
 /** Resposta mínima: nunca o payload do aplicativo. */
-function stockMutationResponse_(product, stock, listMutation) {
+function stockMutationResponse_(product, stock, listMutation, before) {
   listMutation = listMutation || {action: 'NONE', item: null};
   var item = listMutation.item ? publicObject_(listMutation.item) : null;
   return {
-    produto_id: String(product.produto_id), estoque_atual: stock, stock_status: stockStatus_(stock, product.estoque_minimo, product.estoque_ideal),
+    produto_id: String(product.produto_id), estoque_atual: stock, estoque_anterior: before == null ? stock : before, stock_status: stockStatus_(stock, product.estoque_minimo, product.estoque_ideal),
     lista_delta: {action: listMutation.action, item: item, removed_id: listMutation.removed_id || ''},
     version: isoDateTime_(product.atualizado_em), updated_at: isoDateTime_(now_()),
     entrou_lista: listMutation.action === 'ADDED', saiu_lista: listMutation.action === 'REMOVED', list_item: item

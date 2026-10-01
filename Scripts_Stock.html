@@ -30,12 +30,13 @@ const StockSync={
     queue.pending=0;queue.zero=false;queue.inFlight=true;this.paint(id);
     const started=performance.now();
     try{
-      const result=await server('adjustStock',id,setToZero?0:delta,setToZero,opts({timeout:30000}));
+      const base=queue.confirmed,result=await server('adjustStock',id,setToZero?0:delta,setToZero,opts({timeout:30000}));
       queue.confirmed=number(result.estoque_atual);
+      const applied=queue.confirmed-(result.estoque_anterior??base);if(applied)undoToast(`${product.produto}: ${setToZero?'zerado':`${applied>0?'+':''}${applied}`} (estoque ${queue.confirmed})`,()=>this.undo(id,applied));
       product.estoque_atual=Math.max(0,queue.confirmed+queue.pending);product.stock_status=stockStatus(product);
       Store.applyListDelta(result.lista_delta);
       Perf.record('adjustStock',performance.now()-started,result.perf);
-      if(setToZero)toast('Estoque zerado');
+
     }catch(error){
       queue.pending=0;product.estoque_atual=queue.confirmed;product.stock_status=stockStatus(product);
       toast(`Estoque restaurado para ${queue.confirmed}: ${error.message}`,'error');
@@ -44,6 +45,12 @@ const StockSync={
       queue.inFlight=false;this.paint(id);Store.refreshViews('home','list');
       if(queue.pending||queue.zero){clearTimeout(queue.timer);queue.timer=setTimeout(()=>this.flush(id),60);}
     }
+  },
+  /** Desfazer = enviar o delta inverso (registrado como CORRECAO). Antes, envia o que estiver pendente. */
+  async undo(id,applied){
+    const queue=this.queue(id);clearTimeout(queue.timer);if(queue.pending||queue.zero)await this.flush(id);
+    const result=await server('adjustStock',id,-applied,false,{origin:'DESFAZER'},opts({timeout:30000}));
+    applyStockResult(result);toast('Ajuste desfeito');
   },
   /** Após falha/timeout o servidor pode ter aplicado a alteração: lê o valor confirmado. */
   async reconcile(id){

@@ -237,8 +237,10 @@ async function addSuggestionToList(button,id,quantity){
 }
 
 async function removeListItem(button,id){
-  const ok=await confirmAction('Remover da lista?','Itens automáticos poderão reaparecer enquanto a regra continuar válida.','Remover');if(!ok)return;
-  await runMutation(button,'removeFromList',[id]);Store.removeListIds([id]);Store.refreshViews('home','list','market');toast('Item removido');
+  if(!feature('UNDO')){const ok=await confirmAction('Remover da lista?','Itens automáticos poderão reaparecer enquanto a regra continuar válida.','Remover');if(!ok)return;}
+  const name=listById(id)?.produto||'Item';
+  await runMutation(button,'removeFromList',[id]);Store.removeListIds([id]);Store.refreshViews('home','list','market');
+  undoToast(`${name} removido da lista`,async()=>{const item=await server('restoreListItem',id,opts({timeout:20000}));Store.upsertListItem(item);Store.refreshViews('home','list','market');toast('Item restaurado na lista');});
 }
 
 /* ------------------------------ Compra rápida ------------------------------ */

@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 3.9.0` · `SCHEMA_VERSION 13`.
+- **Versão:** `APP_VERSION 3.10.0` · `SCHEMA_VERSION 14`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -100,8 +100,8 @@ Nenhuma mutation chama `getAppData()` nem recarrega o app.
 | `MERCADOS` | `mercado_id` | nome, favorito, ativo, observação, timestamps |
 | `CONFIG` | `chave` | preferências + `APP_VERSION` e `SCHEMA_VERSION` |
 | `PRODUTO_BARCODES` | `barcode_id` | `produto_id`, `barcode`, `barcode_type`, `ativo`, timestamps |
-| `ALIASES_PRODUTOS` | `alias_id` | `produto_id`, `texto_original`, `texto_normalizado`, `origem`, `confidence`, `vezes_utilizado`, timestamps |
-| `IMPORTACOES` | `importacao_id` | `tipo` (BARCODE/OCR/NFCE/MANUAL), `status`, datas, `estabelecimento`, `cnpj`, `texto_raw`, itens detectados/associados, `sessao_compra_id`, `erro`, `chave_acesso` |
+| `ALIASES_PRODUTOS` | `alias_id` | `produto_id`, `texto_original`, `texto_normalizado`, `origem`, `confidence`, `vezes_utilizado`, timestamps, `mercado_key` (vazio = alias geral; `CNPJ:…`/`MKT:…` = aprendido naquele mercado) |
+| `IMPORTACOES` | `importacao_id` | `tipo` (BARCODE/OCR/NFCE/MANUAL), `status`, datas, `estabelecimento`, `cnpj`, `texto_raw`, itens detectados/associados, `sessao_compra_id`, `erro`, `chave_acesso`, `resumo_json` (itens e ações, aliases e códigos aprendidos) |
 | `PRODUCT_STATS` ¹ | `produto_id` | compras, quantidade, último/anterior preço, variação %, preço pago (média, mediana, P25/P75, mín/máx — 6 meses), preço de referência por kg/L/un (último, mediana 3/6/12 meses, P25/P75 6 m, mínimo 3 m), observações 6 m, faixa (`BAIXO`/`NORMAL`/`ALTO`/`INSUFICIENTE`), intervalo médio/mediano, quantidade mediana, consumo diário aparente |
 | `MONTHLY_STATS` ¹ | `month` | gasto, nº de compras e itens, ticket médio/mediano/máximo, `cumulative_by_day` (gasto acumulado por dia do mês) |
 | `CATEGORY_STATS` ¹ | `stat_id` (mês\|categoria) | gasto, itens e compras por mês e categoria; mediana do gasto por compra em 12 meses |
@@ -178,6 +178,13 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 - **Local do produto** (Despensa, Geladeira, Freezer… ou texto livre): exibido no estoque e filtrável ("o que tem no freezer?").
 - **Cestas** (Lista › *Cestas*): modelos com produtos, quantidade sugerida e obrigatório/opcional. *Adicionar à lista* desconta o que já há em casa (padrão) e pode ignorar opcionais; os itens entram com o motivo "Da cesta" e, como itens manuais, nunca saem sozinhos.
 
+### Desfazer, importações e aprendizado por mercado (v3.10)
+
+- **Desfazer** (flag `FF_UNDO`): após `+`/`−`/*Zerou*, *Consumir/Acabou* e remover item da lista aparece um toast **DESFAZER** por ~6 s. Estoque: envia o delta inverso (registrado como `CORRECAO`, origem `DESFAZER`); lista: reativa o item sem duplicar. Com desfazer ligado, remover da lista não pede confirmação.
+- **Histórico de importações** (Histórico › *Importações*): tipo, data, estabelecimento, itens detectados/lançados, já registrados, associações e códigos aprendidos; abrindo: itens com o produto associado e a ação, compra vinculada e texto original. Importações anteriores à 3.10 não têm o resumo detalhado.
+- **Revisar apenas pendências**: a revisão mostra "N itens · X alta confiança · Y revisar · Z não identificado(s)" e esconde os itens de alta confiança com um toque.
+- **Aprendizado por mercado**: ao confirmar, o alias também é gravado com a chave do mercado (CNPJ do cupom ou mercado cadastrado). No mesmo mercado, a mesma descrição é associada com 100% ("aprendido neste mercado"); em outros, vale o alias geral (99%).
+
 ### Inteligência de preço e orçamento (v3.4)
 
 - **Detalhes do produto**: último preço pago, preço normalizado (R$/kg, R$/L, R$/un), medianas de 3, 6 e 12 meses, mínimo recente, faixa histórica (`BAIXO` ≤ P25, `ALTO` ≥ P75, `NORMAL` entre; `INSUFICIENTE` com menos de 4 preços em 6 meses), variação vs. compra anterior e vs. mediana. A janela é móvel para a inflação não fazer todo preço novo parecer alto.
@@ -223,12 +230,12 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 
 | Comando | O que valida |
 |---|---|
-| `runRegressionTests()` (editor do Apps Script) | 81 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente, estatísticas materializadas, inteligência de preço, orçamento por categoria, projeção, comparador de cesta, consumo, lista 2.0, naturezas de movimentação, descarte e cestas. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
+| `runRegressionTests()` (editor do Apps Script) | 84 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente, estatísticas materializadas, inteligência de preço, orçamento por categoria, projeção, comparador de cesta, consumo, lista 2.0, naturezas de movimentação, descarte, cestas, desfazer, histórico de importações e alias por mercado. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
 | `runPerformanceBenchmark()` (editor do Apps Script) | P50/P95/máx **somente dos endpoints** (estoque, mercado, configurações, cancelamento, healthCheck, boot) em planilha temporária com volume realista |
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido e **governança da documentação** (versão e contagem real de testes em README, CHANGELOG, ROADMAP e checklist) |
 | `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
-| `node dev/run-frontend-tests.js` | 28 casos de lógica pura: planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
-| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 45 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
+| `node dev/run-frontend-tests.js` | 29 casos de lógica pura: alias por mercado e resumo da revisão, planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
+| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 46 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
 | `node dev/benchmark.js <versão_anterior>` | custo por operação (chamadas ao Sheets e células) — não mede tempo real |
 
 Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.

@@ -17,7 +17,11 @@ async function consumeFromDialog(finished){
   const id=$('#productForm [name=produto_id]').value;if(!id)return;
   StockSync.flushAll();
   const button=$(finished?'[data-action=consume-finished]':'[data-action=consume-one]');setButtonLoading(button,true);
-  try{const result=await server('consumeStock',id,1,Boolean(finished),opts({timeout:20000}));applyStockResult(result);$('#productForm [name=estoque_atual]').value=result.estoque_atual;toast(finished?'Marcado como acabou (consumo)':'Consumo registrado');}
+  try{
+    const before=number(productById(id)?.estoque_atual),result=await server('consumeStock',id,1,Boolean(finished),opts({timeout:20000}));applyStockResult(result);$('#productForm [name=estoque_atual]').value=result.estoque_atual;
+    const applied=number(result.estoque_atual)-number(result.estoque_anterior??before);
+    undoToast(finished?'Marcado como acabou (consumo)':'Consumo registrado',async()=>{if(!applied)return;const back=await server('adjustStock',id,-applied,false,{origin:'DESFAZER'},opts({timeout:20000}));applyStockResult(back);if($('#productDialog').open)$('#productForm [name=estoque_atual]').value=back.estoque_atual;toast('Consumo desfeito');});
+  }
   catch(error){toast(error.message,'error');}finally{setButtonLoading(button,false);}
 }
 

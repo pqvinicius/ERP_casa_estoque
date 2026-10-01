@@ -17,6 +17,7 @@ function runRegressionTests() {
   report.suites.push(runTestSuite_('PARTE C — comparador de cesta', basketSuite_));
   report.suites.push(runTestSuite_('PARTE L — consumo e lista inteligente 2.0', listV2Suite_));
   report.suites.push(runTestSuite_('PARTE H — casa: consumo, descarte, local e cestas', householdSuite_));
+  report.suites.push(runTestSuite_('PARTE D — desfazer, histórico de importações e alias por mercado', undoImportSuite_));
   report.results = []; report.suites.forEach(function (suite) { report.results = report.results.concat(suite.results); });
   report.passed = report.results.filter(function (r) { return r.status === 'PASSOU'; }).length;
   report.failed = report.results.filter(function (r) { return r.status === 'FALHOU'; }).length;
@@ -675,3 +676,36 @@ function householdSuite_(test) {
 
 function productStock_(id) { resetRepositoryMemo_(); return integer_(findRecord_(TABLES.PRODUCTS, 'produto_id', id).estoque_atual, 0); }
 function monthStatsFor_(month) { return monthlyStatsRows_().filter(function (row) { return row.month === month; })[0] || null; }
+
+function undoImportSuite_(test) {
+  var cafe = saveProduct({produto: 'Café', categoria_id: 'CAT005', estoque_atual: 2, estoque_minimo: 0, estoque_ideal: 3}).product;
+  test('D1. desfazer ajuste: delta inverso registrado como CORRECAO; estoque_anterior na resposta', function () {
+    var plus = adjustStock(cafe.produto_id, 3, false);
+    assert_(plus.estoque_anterior === 2 && plus.estoque_atual === 5, 'resposta: ' + JSON.stringify({a: plus.estoque_anterior, b: plus.estoque_atual}));
+    var undo = adjustStock(cafe.produto_id, -3, false, {origin: 'DESFAZER'});
+    var last = readTable_(TABLES.MOVEMENTS).filter(function (m) { return m.produto_id === cafe.produto_id; }).pop();
+    assert_(undo.estoque_atual === 2 && last.origem === 'DESFAZER' && last.natureza === 'CORRECAO', 'desfazer: ' + JSON.stringify({e: undo.estoque_atual, o: last.origem, n: last.natureza}));
+    var other = adjustStock(cafe.produto_id, -1, false, {origin: 'HACK'}), mov = readTable_(TABLES.MOVEMENTS).pop();
+    assert_(mov.origem === 'AJUSTE_APP', 'origem arbitrária aceita do cliente');
+  });
+  test('D2. desfazer remoção da lista: reativa sem duplicar', function () {
+    var item = saveListItem({produto_id: cafe.produto_id, quantidade: 2});
+    removeFromList(item.lista_id);
+    var restored = restoreListItem(item.lista_id);
+    assert_(restored.lista_id === item.lista_id && upper_(findRecord_(TABLES.LIST, 'lista_id', item.lista_id).status) === LIST_STATUS.PENDING, 'não reativou');
+    var again = restoreListItem(item.lista_id);
+    assert_(readTable_(TABLES.LIST).filter(function (i) { return i.produto_id === cafe.produto_id && upper_(i.status) === LIST_STATUS.PENDING; }).length === 1 && again.lista_id === item.lista_id, 'duplicou');
+  });
+  test('D3. alias por mercado (CNPJ) + resumo da importação no histórico e nos detalhes', function () {
+    var draft = saveImportDraft({tipo: 'NFCE', itens_detectados: 2, texto_raw: 'CAF PIL TRAD 500G'});
+    var result = confirmImportedPurchase({importacao_id: draft.importacao_id, tipo: 'NFCE', cnpj: '23.960.651/0001-29', estabelecimento: 'Bahamas', items: [{description: 'CAF PIL TRAD 500G', produto_id: cafe.produto_id, quantity: 1, unit_price: 19.9, total_price: 19.9, barcode: '7896089012345'}, {description: 'SACOLA', ignorar: true, quantity: 1, total_price: 0.1}]});
+    var scoped = readTable_(TABLES.ALIASES).filter(function (a) { return a.texto_normalizado === normalizeProductText_('CAF PIL TRAD 500G'); });
+    assert_(scoped.length === 2 && scoped.some(function (a) { return a.mercado_key === 'CNPJ:23960651000129'; }) && scoped.some(function (a) { return !a.mercado_key; }), 'aliases: ' + JSON.stringify(scoped.map(function (a) { return a.mercado_key; })));
+    assert_(getImportReferenceData().aliases.some(function (a) { return a.mercado_key === 'CNPJ:23960651000129'; }), 'referência sem mercado_key');
+    var history = getImportHistory(10), row = history.filter(function (h) { return h.importacao_id === draft.importacao_id; })[0];
+    assert_(row && row.status === 'IMPORTADO' && row.itens_detectados === 2 && row.aliases === 1 && row.ignorados === 1, 'histórico: ' + JSON.stringify(row));
+    var details = getImportDetails(draft.importacao_id);
+    assert_(details.itens.length === 1 && details.itens[0].produto === 'Café' && details.aliases_criados[0] === 'CAF PIL TRAD 500G' && details.compra && details.compra.valor_total === 19.9 && /CAF PIL/.test(details.texto_original), 'detalhes: ' + JSON.stringify(details.itens));
+    assert_(importSummaryJson_({itens: new Array(400).join('x').split('x').map(function () { return {d: new Array(150).join('a')}; }), aliases: [], barcodes: []}).length <= 40000, 'resumo não limitado');
+  });
+}

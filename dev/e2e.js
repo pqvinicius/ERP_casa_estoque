@@ -506,7 +506,8 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     await page.click('#settingsDialog [data-close-dialog=settingsDialog]'); await page.click('[data-nav=home]');
     const budgets = await page.textContent('#categoryBudgets');
     assert(/Orçamento por categoria/.test(budgets) && /R\$\s?50,00/.test(budgets), budgets);
-    assert(/Projeção do mês/.test(await page.textContent('#heroSummary')), 'projeção ausente');
+    const projected = await page.evaluate(() => Number(State.data.projection && State.data.projection.valor) > 0);
+    assert(/Projeção do mês/.test(await page.textContent('#heroSummary')) === projected, 'projeção: exibida só com gasto no mês');
   });
   await test('T43. comparar mercados para a lista: cobertura por mercado e aviso', async () => {
     await page.click('[data-nav=list]'); await page.waitForSelector('#compareBasketButton:not(.hidden)', {timeout: 5000});
@@ -546,6 +547,27 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     await page.click('#basketsList [data-action=add-basket]');
     await page.waitForFunction(id => State.data.list.some(i => i.produto_id === id && listReasonsOf(i).includes('CESTA')), target, {timeout: 8000});
     await page.click('#basketsDialog [data-close-dialog=basketsDialog]');
+    await noAppDataSinceBoot(page);
+  });
+  await test('T46. desfazer: ajuste de estoque e remoção da lista voltam com um toque; histórico de importações', async () => {
+    await page.click('[data-nav=stock]');
+    const id = await page.evaluate(() => document.querySelector('[data-product-card] [data-action=stock][data-delta="1"]').dataset.id);
+    const name = await page.evaluate(i => productById(i).produto, id), before = stockOf(name);
+    await page.evaluate(() => document.querySelectorAll('.undo-toast').forEach(t => t.remove()));
+    await page.click(`[data-product-card="${id}"] [data-action=stock][data-delta="1"]`);
+    await page.waitForFunction(n => [...document.querySelectorAll('.undo-toast')].some(t => t.textContent.includes(n)), name, {timeout: 6000});
+    assert(stockOf(name) === before + 1, 'ajuste não persistiu');
+    await page.click('.undo-toast button'); await page.waitForFunction(i => [...document.querySelectorAll('.toast')].some(t => /desfeito/.test(t.textContent)), id, {timeout: 6000});
+    assert(stockOf(name) === before, 'desfazer não voltou o estoque: ' + stockOf(name));
+    await page.click('[data-nav=list]'); const listId = await page.evaluate(() => State.data.list[0].lista_id);
+    await page.evaluate(() => document.querySelectorAll('.undo-toast').forEach(t => t.remove()));
+    await page.click(`[data-action=remove-list][data-id="${listId}"]`);
+    await page.waitForFunction(() => [...document.querySelectorAll('.undo-toast')].some(t => /removido da lista/.test(t.textContent)), null, {timeout: 6000}); assert(!(await page.evaluate(i => !!listById(i), listId)), 'item não saiu');
+    await page.click('.undo-toast button'); await page.waitForFunction(i => !!listById(i), listId, {timeout: 6000});
+    await page.click('[data-nav=history]'); await page.click('[data-history-tab=imports]');
+    await page.waitForSelector('#importHistory [data-action=import-details]', {timeout: 8000});
+    await page.click('#importHistory [data-action=import-details]'); await page.waitForSelector('#detailsDialog[open]', {timeout: 8000});
+    await page.click('#detailsDialog [data-close-dialog=detailsDialog]');
     await noAppDataSinceBoot(page);
   });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {

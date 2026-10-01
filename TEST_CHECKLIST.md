@@ -1,4 +1,4 @@
-# Checklist pós-deploy (v3.9.0)
+# Checklist pós-deploy (v3.10.0)
 
 Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) e no dispositivo indicado.
 
@@ -6,7 +6,7 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 
 1. `migrateToLatestVersion()` → `ok: true`, `avisos: []`.
 2. `healthCheck()` → `ok: true`, `contagens.orfaos = 0`.
-3. `runRegressionTests()` → `failed: 0` (81 casos, planilhas temporárias; tokens e cotas reais são preservados).
+3. `runRegressionTests()` → `failed: 0` (84 casos, planilhas temporárias; tokens e cotas reais são preservados).
 
 4. No projeto DEV: `setEnvironment('DEV')` → o selo **DEV** aparece no topo. No real: `setEnvironment('PROD')` → sem selo.
 6. Depois da migração, as abas `PRODUCT_STATS`, `MONTHLY_STATS`, `CATEGORY_STATS` e `MARKET_STATS` existem; após abrir o app, têm linhas (se houver compras). *Diagnóstico* mostra "estatísticas: atualizadas hoje".
@@ -87,3 +87,11 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 - *Descartar* 2 com motivo "Estragou": estoque cai 2; `DESCARTES` ganha a linha com valor estimado; Histórico mostra "Desperdício".
 - Definir *Local* = Freezer em alguns produtos → no Estoque › filtros, "Freezer" lista só eles.
 - Lista › *Cestas* › *Nova cesta* (ex.: Churrasco) → *Adicionar à lista*: itens que você já tem em quantidade suficiente são pulados; os demais aparecem com a etiqueta "Da cesta".
+
+## 13. Desfazer, importações e aprendizado
+
+- Tocar `+` num produto → toast "DESFAZER" → tocar: o estoque volta e a movimentação aparece como CORRECAO.
+- Remover item da lista → "DESFAZER" → o item volta (sem duplicar).
+- Importar o mesmo cupom do mesmo mercado duas vezes: na 2ª, os itens associados vêm como "aprendido neste mercado" (100%).
+- Cupom grande: "Revisar apenas pendências" esconde os itens de alta confiança.
+- Histórico › Importações: abrir uma importação mostra itens, ações, associações e o texto original.

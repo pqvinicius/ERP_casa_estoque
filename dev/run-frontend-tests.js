@@ -127,6 +127,18 @@ test('Home inteligente: no máximo 5 avisos, 1 por produto, mais urgentes primei
   assert(quiet.length === 0, 'sem avisos quando está tudo em ordem');
 });
 
+test('alias por mercado tem prioridade (100%) sobre o alias geral; resumo da revisão', () => {
+  const refs = {products: [{produto_id: 'A', produto: 'Café Pilão'}, {produto_id: 'B', produto: 'Café Melitta'}], barcodes: [], aliases: [
+    {texto_normalizado: core.normalizeProductText('CAF TRAD 500G'), produto_id: 'B', mercado_key: ''},
+    {texto_normalizado: core.normalizeProductText('CAF TRAD 500G'), produto_id: 'A', mercado_key: 'CNPJ:23960651000129'}]};
+  const inMarket = core.matchProduct({description: 'CAF TRAD 500G'}, {...refs, marketKey: core.marketKeyOf({cnpj: '23.960.651/0001-29'})});
+  const elsewhere = core.matchProduct({description: 'CAF TRAD 500G'}, {...refs, marketKey: 'CNPJ:11111111000111'});
+  assert(inMarket.product_id === 'A' && inMarket.confidence === 1 && /neste mercado/.test(inMarket.reason) && elsewhere.product_id === 'B' && elsewhere.confidence === 0.99, JSON.stringify({inMarket, elsewhere}));
+  assert(core.marketKeyOf({mercado_id: 'MRC_1'}) === 'MKT:MRC_1' && core.marketKeyOf({}) === '', 'chave do mercado');
+  const summary = core.reviewSummary([{produto_id: 'A', match: {level: 'strong'}}, {produto_id: 'B', match: {level: 'suggestion'}}, {produto_id: ''}, {produto_id: 'A', ignorar: true, match: {level: 'strong'}}]);
+  assert(summary.total === 3 && summary.alta_confianca === 1 && summary.revisar === 1 && summary.nao_identificado === 1 && summary.ignorados === 1, JSON.stringify(summary));
+});
+
 results.forEach(([status, name, error]) => console.log(`${status}  ${name}${error ? '  → ' + error : ''}`));
 const failed = results.filter(r => r[0] === 'FALHOU').length;
 console.log(`\nTotal: ${results.length - failed} passaram, ${failed} falharam`);

@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 3.10.0 | 14 | 2026-10-01 | Automática no 1º acesso | Sim | Desfazer, histórico de importações, só pendências, alias por mercado |
 | 3.9.0 | 13 | 2026-10-01 | Automática no 1º acesso | Sim | Consumo/descarte com natureza, desperdício, local do produto, cestas |
 | 3.6.0 | 12 | 2026-10-01 | Automática no 1º acesso | Sim | Consumo e cobertura, Lista 2.0 (vários motivos), Home inteligente |
 | 3.5.0 | 11 | 2026-10-01 | Automática no 1º acesso | Sim | Comparador de cesta entre mercados |
@@ -27,6 +28,28 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [3.10.0] — 2026-10-01 · schema 14
+
+### Adicionado
+- **Desfazer** (`undoToast`, flag `FF_UNDO`): toast com DESFAZER por cerca de 6 s após `+`/`−`/*Zerou* (StockSync), *Consumir/Acabou* e remoção da lista.
+  - **Estoque:** o desfazer envia o delta inverso, `adjustStock(id, −aplicado, false, {origin:'DESFAZER'})`, registrado com natureza `CORRECAO`. O servidor aceita só essa origem vinda do cliente.
+  - **Lista:** `restoreListItem` reativa o item sem duplicar.
+  - O delta aplicado vem do servidor (`estoque_anterior` na resposta), não do estado local.
+  - Com desfazer ligado, remover da lista não pede mais confirmação.
+- **Histórico de importações** (`getImportHistory` e `getImportDetails`, Histórico › *Importações*):
+  - `IMPORTACOES.resumo_json`, gravado na confirmação, guarda os itens com produto, quantidade, valor e ação, os aliases e códigos aprendidos e os itens já registrados;
+  - o resumo é limitado a 40 mil caracteres e continua sendo JSON válido.
+- **Revisar apenas pendências**: resumo "alta confiança / revisar / não identificado" (`reviewSummary`) e botão para esconder os itens de alta confiança.
+- **Aprendizado por mercado**:
+  - `ALIASES_PRODUTOS.mercado_key` guarda `CNPJ:` ou `MKT:` (`importMarketKey_`/`marketKeyOf`);
+  - a confirmação grava o alias geral e o do mercado;
+  - o matching prioriza o alias do mesmo mercado (confiança 1,0) antes do geral (0,99).
+
+### Implantação
+- **Atualizar:** `Config.gs`, `Imports.gs`, `ShoppingList.gs`, `StockFast.gs`, `Products.gs`, `code.gs`, `Tests.gs`, `App.html`, `Camera.html`, `Styles.html`, `Scripts_Core`, `Scripts_Stock`, `Scripts_Actions`, `Scripts_Household`, `Scripts_Render`, `Scripts_Review`, `Scripts_ImportCore`.
+- **Migração:** as colunas novas são criadas no primeiro acesso.
+- **Implantação:** criar nova versão.
 
 ## [3.9.0] — 2026-10-01 · schema 13
 

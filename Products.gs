@@ -52,7 +52,7 @@ function upsertProduct_(payload) {
 function movementNature_(origin, type) {
   origin = upper_(origin);
   if (origin === 'COMPRA' || origin === 'COMPRA_RAPIDA' || origin.indexOf('IMPORT_') === 0) return 'COMPRA';
-  if (origin === 'EDICAO_PRODUTO') return 'CORRECAO';
+  if (origin === 'EDICAO_PRODUTO' || origin === 'DESFAZER') return 'CORRECAO';
   if (origin === 'DESCARTE') return 'PERDA';
   if (origin === 'ZEROU' || origin === 'CONSUMO' || (origin === 'AJUSTE_APP' && upper_(type) === 'SAIDA')) return 'CONSUMO';
   return 'AJUSTE';

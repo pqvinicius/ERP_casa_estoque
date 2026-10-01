@@ -1,6 +1,6 @@
 # Roadmap
 
-Versão atual: `3.9.0` · schema 13. Sequência acordada (itens do plano de evolução, exceto **13 — receitas** e **14 — validade/lotes**, descartados pelo dono do produto).
+Versão atual: `3.10.0` · schema 14. Sequência acordada (itens do plano de evolução, exceto **13 — receitas** e **14 — validade/lotes**, descartados pelo dono do produto).
 
 > Regra: cada versão só é considerada entregue com testes automatizados verdes, documentação alinhada (`node dev/static-check.js`) e entrada no `CHANGELOG.md`.
 
@@ -37,7 +37,7 @@ No projeto real, uma vez por versão publicada:
 | 3.7 | Lista inteligente 2.0: múltiplos motivos, quantidade = máximo das necessidades | ✅ (entregue junto na 3.6.0) |
 | 3.8 | Home inteligente: até 5 avisos | ✅ (entregue junto na 3.6.0) |
 | 3.9 | Cestas, consumo/descarte semânticos, desperdício, local do produto | ✅ |
-| 3.10 | Desfazer, histórico de importações, revisar só pendências, aprendizado OCR por mercado | planejado |
+| 3.10 | Desfazer, histórico de importações, revisar só pendências, aprendizado OCR por mercado | ✅ |
 | 4.0 | IndexedDB: abrir com dados locais e sincronizar | planejado |
 | 4.1 | Sync incremental (`getChangesSince`) | planejado |
 | 4.2 | Concorrência: `expected_version` → `CONFLICT` em escritas absolutas (deltas de estoque continuam comutativos) | planejado |
