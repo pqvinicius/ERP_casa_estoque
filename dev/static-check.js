@@ -16,7 +16,7 @@ includes.forEach(name => { if (!fs.existsSync(path.join(root, name + '.html'))) 
 html.filter(f => f !== 'Index.html').forEach(f => { if (!includes.includes(f.replace('.html', ''))) problems.push('parcial não incluído no Index: ' + f); });
 
 const scripts = {}, markup = {};
-html.forEach(f => { const src = read(f); scripts[f] = [...src.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n'); markup[f] = src.replace(/<script>[\s\S]*?<\/script>/g, ''); });
+html.forEach(f => { const src = read(f).replace(/<\?!?=[\s\S]*?\?>/g, 'null'); scripts[f] = [...src.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n'); markup[f] = src.replace(/<script>[\s\S]*?<\/script>/g, ''); });
 Object.entries(scripts).forEach(([f, code]) => { if (!code) return; try { new vm.Script(code, {filename: f}); } catch (e) { problems.push(`sintaxe JS em ${f}: ${e.message}`); } });
 gs.forEach(f => { try { new vm.Script(read(f), {filename: f}); } catch (e) { problems.push(`sintaxe em ${f}: ${e.message}`); } });
 
@@ -52,8 +52,23 @@ const appDataCalls = [...allJs.matchAll(/server\('getAppData'/g)].length;
 if (appDataCalls !== 1 || !/server\('getAppData'/.test(scripts['Scripts_Init.html'])) problems.push('getAppData deve ser chamado somente no boot (encontradas ' + appDataCalls + ' chamadas).');
 if (/googleapis\.com\/v1\/images|vision\.googleapis|amazonaws|azure|openai|api\.anthropic/i.test(allJs + gsSource)) problems.push('Referência a API paga.');
 
+// Governança: documentação alinhada com APP.VERSION e com a contagem REAL de testes (fonte única: o código).
+const appVersion = (read('Config.gs').match(/VERSION: '([^']+)'/) || [])[1];
+const gasTests = (read('Tests.gs').match(/\btest\('/g) || []).length;
+const e2eTests = (fs.readFileSync(path.join(__dirname, 'e2e.js'), 'utf8').match(/await test\('/g) || []).length;
+const frontTests = (fs.readFileSync(path.join(__dirname, 'run-frontend-tests.js'), 'utf8').match(/^test\('/gm) || []).length;
+const docRules = [
+  ['README.md', `APP_VERSION ${appVersion}`], ['README.md', `| ${gasTests} casos`], ['README.md', `| ${e2eTests} cenários`], ['README.md', `| ${frontTests} casos de lógica pura`],
+  ['TEST_CHECKLIST.md', `(v${appVersion})`], ['TEST_CHECKLIST.md', `(${gasTests} casos`],
+  ['CHANGELOG.md', `| ${appVersion} |`], ['CHANGELOG.md', `## [${appVersion}]`], ['ROADMAP.md', `Versão atual: \`${appVersion}\``]
+];
+docRules.forEach(([file, needle]) => { if (!read(file).includes(needle)) problems.push(`documentação desatualizada: ${file} deveria conter "${needle}"`); });
+const firstRow = (read('CHANGELOG.md').match(/^\| (\d+\.\d+\.\d+) \|/m) || [])[1];
+if (firstRow !== appVersion) problems.push(`CHANGELOG: primeira linha da tabela (${firstRow}) ≠ APP.VERSION (${appVersion})`);
+
 files.concat(['README.md','AGENTS.md']).forEach(f => { const text = read(f); if (/Ã[\u0080-¿]|â€|�/.test(text)) problems.push('texto corrompido (mojibake) em ' + f); });
 
+console.log(`Versão ${appVersion} · testes: ${gasTests} backend, ${frontTests} frontend, ${e2eTests} E2E`);
 console.log(`Arquivos: ${gs.length} .gs, ${html.length} .html · endpoints chamados: ${serverCalls.size} · data-actions: ${actions.size} · IDs: ${referenced.size}`);
 if (problems.length) { console.log('PROBLEMAS:\n- ' + problems.join('\n- ')); process.exit(1); }
 console.log('Verificação estática: OK');

@@ -42,7 +42,7 @@ function renderDiagnosticsSummary(){
     ['BarcodeDetector nativo',yes(camera?.barcodeDetector)],['ZXing',loaded('ZXingBrowser')],['Tesseract',loaded('Tesseract')],
     ['Navegador / plataforma',esc(`${camera?.browser||''} · ${camera?.platform||''}`)],
     ['Cache (CacheService)',serverInfo?.cache?Object.entries(serverInfo.cache).map(([key,value])=>`${esc(key)}: ${esc(value)}`).join(' · '):esc(serverInfo?.error||'')],
-    ['APP_VERSION',esc(serverInfo?.app_version||State.data.version||'')],['SCHEMA_VERSION',esc(serverInfo?.schema_version||State.data.schema_version||'')],
+    ['Ambiente',`<b>${esc(serverInfo?.env||State.data.env||'PROD')}</b>`],['APP_VERSION',esc(serverInfo?.app_version||State.data.version||'')],['SCHEMA_VERSION',esc(serverInfo?.schema_version||State.data.schema_version||'')],
     ['CONFIG (planilha)',esc(serverInfo?`${serverInfo.config_app_version} / ${serverInfo.config_schema_version}`:'')]
   ];
   const serverPerf=serverInfo?.performance||{};
@@ -65,10 +65,18 @@ function renderPerfGate(){
   return `<div class="section-heading"><div><span class="section-kicker">Gate v3.2</span><h3>Baseline de performance</h3></div></div>
     <p class="meta">Medições reais deste aparelho (guardadas localmente, sem custo no servidor). Cada célula: P50 em cima, P95 embaixo. Status exige ≥ ${Perf.MIN_SAMPLES} amostras.</p>
     <div class="table-scroll"><table class="perf-table"><thead><tr><th>Operação</th><th>n</th><th>Cliente</th><th>Servidor</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${renderOutcomes()}
     <div class="section-heading"><h3>adjustStock por etapa</h3></div>
     ${stepRows?`<div class="table-scroll"><table class="perf-table"><thead><tr><th>Etapa</th><th>P50</th><th>P95</th><th>máx</th></tr></thead><tbody>${stepRows}</tbody></table></div>`:'<p class="meta">Sem amostras de adjustStock ainda.</p>'}
     <div class="form-grid" style="margin-top:10px"><button class="button secondary" data-action="copy-perf-report"><span class="material-symbols-rounded">content_copy</span>Copiar relatório</button><button class="button danger ghost" data-action="clear-perf">Zerar amostras</button></div>
     <textarea id="perfReportFallback" class="hidden" rows="8" readonly></textarea>`;
+}
+
+/** Taxa de sucesso/timeout/erro/rollback por endpoint (somente contagens, neste aparelho). */
+function renderOutcomes(){
+  const rows=Perf.outcomes?Perf.outcomes():[];
+  if(!rows.length)return '<div class="section-heading"><h3>Desfecho das chamadas</h3></div><p class="meta">Sem chamadas registradas ainda.</p>';
+  return `<div class="section-heading"><h3>Desfecho das chamadas</h3></div><div class="table-scroll"><table class="perf-table"><thead><tr><th>Endpoint</th><th>n</th><th>timeout</th><th>erro</th><th>rollback</th><th>falhas</th></tr></thead><tbody>${rows.slice(0,15).map(row=>`<tr><td>${esc(row.method)}</td><td>${row.total}</td><td>${row.timeout||0}</td><td>${row.error||0}</td><td>${row.rollback||0}</td><td class="${row.failure_rate>5?'outcome-bad':''}">${row.failure_rate}%</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 async function copyPerfReport(){

@@ -11,6 +11,14 @@ function runRegressionTests() {
   report.suites.push(runTestSuite_('PARTE F — fallbacks gratuitos', fallbackSuite_));
   report.suites.push(runTestSuite_('PARTE R — associar cupom a compra existente', reconcileSuite_));
   report.suites.push(runTestSuite_('PARTE E — regras de estoque baixo/alerta', stockRuleSuite_));
+  report.suites.push(runTestSuite_('PARTE G — governança (flags e ambiente)', governanceSuite_));
+  report.suites.push(runTestSuite_('PARTE S — analytics materializado', statsSuite_));
+  report.suites.push(runTestSuite_('PARTE I — inteligência de preço, orçamento e projeção', insightsSuite_));
+  report.suites.push(runTestSuite_('PARTE C — comparador de cesta', basketSuite_));
+  report.suites.push(runTestSuite_('PARTE L — consumo e lista inteligente 2.0', listV2Suite_));
+  report.suites.push(runTestSuite_('PARTE H — casa: consumo, descarte, local e cestas', householdSuite_));
+  report.suites.push(runTestSuite_('PARTE D — desfazer, histórico de importações e alias por mercado', undoImportSuite_));
+  report.suites.push(runTestSuite_('PARTE Y — local-first: sync incremental, concorrência e idempotência', syncSuite_));
   report.results = []; report.suites.forEach(function (suite) { report.results = report.results.concat(suite.results); });
   report.passed = report.results.filter(function (r) { return r.status === 'PASSOU'; }).length;
   report.failed = report.results.filter(function (r) { return r.status === 'FALHOU'; }).length;
@@ -452,5 +460,298 @@ function stockRuleSuite_(test) {
     assert_(pending().length === 1 && integer_(pending()[0].quantidade, 0) === 1, 'abaixo do mínimo deveria entrar na lista com 1');
     adjustStock(product.produto_id, 1, false);
     assert_(!pending().length, 'ao voltar ao ideal deveria sair da lista');
+  });
+}
+
+function governanceSuite_(test) {
+  test('G1. feature flags: default ligado, desligar bloqueia o recurso no backend, reset restaura', function () {
+    assert_(featureEnabled_('DRIVE_OCR') && featureEnabled_('FF_HOME_INSIGHTS') && !featureEnabled_('NAO_EXISTE'), 'defaults');
+    assert_(publicFeatureFlags_().length === Object.keys(FEATURE_FLAGS).length, 'flags públicas');
+    saveSettings({FF_DRIVE_OCR: false});
+    assert_(!featureEnabled_('DRIVE_OCR'), 'flag não desligou');
+    var failed = false; try { ocrImageWithDrive({data: 'x', mimeType: 'image/jpeg'}); } catch (error) { failed = /desligado/.test(error.message); }
+    assert_(failed, 'recurso desligado continuou acessível');
+    resetPreferencesToDefaults();
+    assert_(featureEnabled_('DRIVE_OCR'), 'reset de preferências não religou a flag');
+  });
+  test('G2. ambiente DEV/PROD em Script Properties (restaura o valor real)', function () {
+    var props = PropertiesService.getScriptProperties(), saved = props.getProperty('APP_ENV');
+    try {
+      assert_(['DEV', 'PROD'].indexOf(appEnvironment_()) >= 0, 'ambiente inválido');
+      setEnvironment('dev'); assert_(appEnvironment_() === 'DEV', 'DEV não aplicado');
+      var failed = false; try { setEnvironment('HML'); } catch (error) { failed = true; } assert_(failed, 'ambiente inválido aceito');
+    } finally { if (saved == null) props.deleteProperty('APP_ENV'); else props.setProperty('APP_ENV', saved); }
+  });
+}
+
+/** Compra com data relativa a hoje (dias atrás), via importação MANUAL (mesmo caminho de gravação das compras). */
+function buyDaysAgo_(daysAgo, marketName, items) {
+  var date = new Date(now_().getTime() - daysAgo * 86400000), iso = Utilities.formatDate(date, APP.TIME_ZONE, 'yyyy-MM-dd');
+  return confirmImportedPurchase({tipo: 'MANUAL', data: iso, estabelecimento: marketName, items: items});
+}
+
+function statsSuite_(test) {
+  var arroz = saveProduct({produto: 'Arroz', categoria_id: 'CAT005', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 2, unidade_comparacao: 'kg', conteudo_padrao: 5}).product;
+  var leite = saveProduct({produto: 'Leite', categoria_id: 'CAT003', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 6}).product;
+  test('S1. PRODUCT_STATS: preço por kg, janelas, faixa e consumo aparente', function () {
+    [[200, 30], [150, 25], [100, 26], [60, 27], [30, 28], [2, 22.5]].forEach(function (entry) {
+      buyDaysAgo_(entry[0], 'Mercado A', [{description: 'Arroz 5kg', produto_id: arroz.produto_id, quantity: 1, unit_price: entry[1], total_price: entry[1]}]);
+    });
+    var report = rebuildStats(), stats = productStatsMap_()[arroz.produto_id];
+    assert_(report.produtos >= 1 && stats, 'sem estatística do produto');
+    assert_(stats.comparison_unit === 'kg' && number_(stats.last_unit_price) === 4.5 && number_(stats.observations_6m) === 5, 'unidade/obs: ' + JSON.stringify(stats));
+    assert_(number_(stats.median_unit_price) === 5.2 && stats.price_band === 'BAIXO' && number_(stats.price_change_pct) === -19.64, 'mediana/faixa/variação: ' + stats.median_unit_price + ' ' + stats.price_band + ' ' + stats.price_change_pct);
+    assert_(number_(stats.median_unit_price_3m) === 5.4 && number_(stats.min_unit_price_3m) === 4.5 && number_(stats.purchase_count) === 6, '3 meses: ' + stats.median_unit_price_3m + ' / ' + stats.min_unit_price_3m);
+    assert_(Math.abs(number_(stats.estimated_daily_consumption) - 5 / 198) < 0.001 && number_(stats.median_interval_days) > 30, 'consumo: ' + stats.estimated_daily_consumption);
+  });
+  test('S2. MONTHLY/CATEGORY/MARKET_STATS coerentes com as compras', function () {
+    buyDaysAgo_(0, 'Mercado B', [{description: 'Leite', produto_id: leite.produto_id, quantity: 2, unit_price: 5, total_price: 10}, {description: 'Arroz', produto_id: arroz.produto_id, quantity: 1, unit_price: 25, total_price: 25}]);
+    rebuildStats();
+    var monthly = monthlyStatsRows_(), month = monthKey_(now_()), current = monthly.filter(function (row) { return row.month === month; })[0];
+    var expected = readTable_(TABLES.SESSIONS).filter(function (s) { return monthKey_(s.data_fim || s.data_inicio) === month; }).reduce(function (sum, s) { return sum + number_(s.valor_total); }, 0);
+    var cumulative = String(current && current.cumulative_by_day).split(';').map(Number);
+    assert_(current && number_(current.total_spent) === roundMoney_(expected) && cumulative.length === 31 && cumulative[30] === roundMoney_(expected) && cumulative[now_().getDate() - 1] === roundMoney_(expected), 'mensal: ' + JSON.stringify(current));
+    var dairy = categoryStatsRows_().filter(function (row) { return row.categoria_id === 'CAT003' && row.month === month; })[0];
+    assert_(dairy && number_(dairy.total_spent) === 10 && number_(dairy.purchase_count) === 1, 'categoria: ' + JSON.stringify(dairy));
+    var markets = marketStatsRows_().filter(function (row) { return row.produto_id === arroz.produto_id; });
+    assert_(markets.length >= 1 && markets.every(function (row) { return number_(row.observations_total) >= 1 && row.mercado_key; }), 'mercado: ' + JSON.stringify(markets));
+  });
+  test('S3. ciclo sujo → atualizado: compra marca, boot reconstrói, reset limpa', function () {
+    buyDaysAgo_(0, 'Mercado A', [{description: 'Leite', produto_id: leite.produto_id, quantity: 1, unit_price: 6, total_price: 6}]);
+    assert_(!statsAreFresh_(), 'compra não marcou estatísticas como pendentes');
+    var data = getAppData();
+    assert_(statsAreFresh_() && data.summary.gasto_mes > 0 && data.analytics.monthly.length >= 1, 'boot não reconstruiu: ' + data.summary.gasto_mes);
+    resetAllDataPreserveCategories({confirmationText: 'REDEFINIR'});
+    getAppData();
+    assert_(countOf_(TABLES.PRODUCT_STATS) === 0 && countOf_(TABLES.MONTHLY_STATS) === 0, 'reset não limpou as estatísticas');
+  });
+}
+
+function insightsSuite_(test) {
+  var cafe = saveProduct({produto: 'Café', categoria_id: 'CAT005', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 2, unidade_comparacao: 'kg', conteudo_padrao: 0.5}).product;
+  var carne = saveProduct({produto: 'Picanha', categoria_id: 'CAT002', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 1}).product;
+  test('I1. detalhes trazem Price Intelligence (R$/kg, medianas, faixa) e preço por mercado com amostra', function () {
+    [[170, 'Bahamas', 21], [120, 'Bahamas', 22], [80, 'EPA', 23], [40, 'Bahamas', 21.6], [3, 'EPA', 19.9]].forEach(function (e) { buyDaysAgo_(e[0], e[1], [{description: 'Café 500g', produto_id: cafe.produto_id, quantity: 1, unit_price: e[2], total_price: e[2]}]); });
+    var details = getProductDetails(cafe.produto_id), intel = details.intel;
+    assert_(intel && intel.por_unidade && intel.unidade === 'kg' && intel.referencia === 39.8 && intel.ultimo_pago === 19.9, 'referência: ' + JSON.stringify(intel));
+    assert_(intel.mediana_6m === 43.2 && intel.faixa === 'BAIXO' && intel.vs_mediana_pct === -7.87 && intel.observacoes_6m === 5, 'mediana/faixa: ' + JSON.stringify(intel));
+    var markets = details.market_prices, bahamas = markets.filter(function (m) { return m.mercado === 'Bahamas'; })[0], epa = markets.filter(function (m) { return m.mercado === 'EPA'; })[0];
+    assert_(bahamas && bahamas.observacoes_6m === 3 && bahamas.confiavel && bahamas.mediana_6m === 43.2 && epa && !epa.confiavel && epa.observacoes_6m === 2, 'mercados: ' + JSON.stringify(markets));
+  });
+  test('I2. orçamento por categoria: salvar, ler no boot com gasto do mês, 0 remove', function () {
+    buyDaysAgo_(0, 'Bahamas', [{description: 'Picanha', produto_id: carne.produto_id, quantity: 1, unit_price: 90, total_price: 90}]);
+    var saved = saveCategoryBudgets({CAT002: 120, CAT005: '200'});
+    assert_(saved.category_budgets.length === 2, 'budgets salvos: ' + JSON.stringify(saved.category_budgets));
+    var boot = getAppData(), meat = boot.category_budgets.filter(function (b) { return b.categoria_id === 'CAT002'; })[0];
+    assert_(meat && meat.orcamento === 120 && meat.gasto === 90 && meat.percentual === 75, 'gasto da categoria: ' + JSON.stringify(meat));
+    saveCategoryBudgets({CAT005: 0});
+    assert_(getAppData().category_budgets.length === 1, '0 deveria remover o orçamento');
+    var failed = false; try { saveCategoryBudgets({CAT002: -5}); } catch (error) { failed = true; } assert_(failed, 'orçamento negativo aceito');
+  });
+  test('I3. projeção do mês: ritmo histórico (≥ 2 meses) e linear sem histórico', function () {
+    var cumulative = function (perDay) { var out = [], run = 0; for (var d = 1; d <= 31; d++) { run += perDay(d); out.push(run); } return out.join(';'); };
+    var now = new Date(2026, 9, 10, 12), rows = [
+      {month: '2026-08', total_spent: 1000, cumulative_by_day: cumulative(function (d) { return d <= 10 ? 50 : 500 / 21; })},
+      {month: '2026-09', total_spent: 1000, cumulative_by_day: cumulative(function (d) { return d <= 10 ? 50 : 500 / 21; })}
+    ];
+    var historic = monthProjection_(600, rows, now);
+    assert_(historic.metodo === 'HISTORICO' && historic.tipico_pct === 50 && historic.valor === 1200 && historic.atual_pct === 60, JSON.stringify(historic));
+    var linear = monthProjection_(310, [], now);
+    assert_(linear.metodo === 'LINEAR' && linear.valor === 961, JSON.stringify(linear));
+  });
+  test('I4. compra fora do padrão: contexto com ticket mediano e categoria acima da mediana', function () {
+    [30, 20, 10].forEach(function (d) { buyDaysAgo_(d, 'Bahamas', [{description: 'Picanha', produto_id: carne.produto_id, quantity: 1, unit_price: 100, total_price: 100}]); });
+    rebuildStats();
+    var result = buyDaysAgo_(0, 'Bahamas', [{description: 'Picanha', produto_id: carne.produto_id, quantity: 3, unit_price: 100, total_price: 300}]);
+    var ctx = result.contexto;
+    assert_(ctx && ctx.suficiente && ctx.fora_do_padrao && ctx.variacao_pct >= 100 && ctx.categorias.length === 1 && ctx.categorias[0].categoria_id === 'CAT002', JSON.stringify(ctx));
+  });
+}
+
+function basketSuite_(test) {
+  var make = function (name) { return saveProduct({produto: name, categoria_id: 'CAT005', estoque_atual: 5, estoque_minimo: 0, estoque_ideal: 5}).product; };
+  var a = make('Arroz'), b = make('Feijão'), c = make('Óleo'), d = make('Sal');
+  test('C1. cesta comum só com produtos em todos os mercados; cobertura e faltantes informados', function () {
+    var item = function (p, price) { return {description: p.produto, produto_id: p.produto_id, quantity: 1, unit_price: price, total_price: price}; };
+    buyDaysAgo_(20, 'Bahamas', [item(a, 25), item(b, 8), item(c, 7)]);
+    buyDaysAgo_(10, 'EPA', [item(a, 27), item(b, 9), item(c, 6.5), item(d, 3)]);
+    buyDaysAgo_(400, 'Antigo', [item(a, 10)]);
+    var result = compareBasket({items: [{produto_id: a.produto_id, quantidade: 2}, {produto_id: b.produto_id, quantidade: 1}, {produto_id: c.produto_id, quantidade: 1}, {produto_id: d.produto_id, quantidade: 1}]});
+    var bahamas = result.mercados.filter(function (m) { return m.mercado === 'Bahamas'; })[0], epa = result.mercados.filter(function (m) { return m.mercado === 'EPA'; })[0];
+    assert_(result.mercados.length === 2 && !result.mercados.some(function (m) { return m.mercado === 'Antigo'; }), 'mercado com preço velho (> 6 meses) entrou: ' + JSON.stringify(result.mercados.map(function (m) { return m.mercado; })));
+    assert_(epa.cobertos === 4 && epa.estimativa === 72.5 && bahamas.cobertos === 3 && bahamas.estimativa === 65 && bahamas.sem_historico.join() === 'Sal', 'estimativas: ' + JSON.stringify(result.mercados));
+    assert_(result.cesta_comum.suficiente && result.cesta_comum.produtos === 3 && result.cesta_comum.ranking[0].mercado === 'Bahamas' && result.cesta_comum.ranking[0].cesta_comum === 65 && result.cesta_comum.economia === 4.5, 'cesta comum: ' + JSON.stringify(result.cesta_comum));
+  });
+  test('C2. poucos produtos em comum: sem ranking (não afirma qual é mais barato)', function () {
+    var result = compareBasket({items: [{produto_id: a.produto_id, quantidade: 1}, {produto_id: d.produto_id, quantidade: 1}]});
+    assert_(!result.cesta_comum.suficiente && !result.cesta_comum.ranking.length, JSON.stringify(result.cesta_comum));
+    saveSettings({FF_BASKET_COMPARE: false}); var failed = false; try { compareBasket({}); } catch (error) { failed = /desligada/.test(error.message); }
+    saveSettings({FF_BASKET_COMPARE: true}); assert_(failed, 'flag ignorada');
+  });
+}
+
+function listV2Suite_(test) {
+  var pendingFor = function (id) { resetRepositoryMemo_(); return readTable_(TABLES.LIST).filter(function (i) { return i.produto_id === id && upper_(i.status) === LIST_STATUS.PENDING; })[0] || null; };
+  var forceDailySync = function () { invalidateAllCaches_(); rebuildStats(); syncSmartList_(); };
+  test('L1. plano de consumo (exemplo: estoque 4, 0,45/dia, próxima compra em 12 dias → comprar 2)', function () {
+    var plan = consumptionPlan_(4, 0.45, 12);
+    assert_(plan.disponivel && plan.cobertura_dias === 8.9 && plan.risco && plan.necessidade === 2, JSON.stringify(plan));
+    assert_(!consumptionPlan_(4, '', 12).disponivel && !consumptionPlan_(10, 0.45, 12).risco, 'sem consumo / sem risco');
+  });
+  test('L2. múltiplos motivos num item só, quantidade = máximo das necessidades', function () {
+    var product = saveProduct({produto: 'Ração', categoria_id: 'CAT010', estoque_atual: 1, estoque_minimo: 1, estoque_ideal: 3, lista_auto: true, recorrente: true, intervalo_dias: 7}).product;
+    buyDaysAgo_(15, 'Pet Shop', [{description: 'Ração', produto_id: product.produto_id, quantity: 1, unit_price: 80, total_price: 80}]);
+    adjustStock(product.produto_id, -(stockOf_(product.produto_id) - 1), false);
+    forceDailySync();
+    var item = pendingFor(product.produto_id);
+    assert_(item && listReasons_(item).join() === 'ESTOQUE_BAIXO,RECORRENCIA' && integer_(item.quantidade) === 2 && item.origem === 'ESTOQUE_BAIXO' && item.prioridade === 'ALTA', JSON.stringify(item && {m: item.motivos, q: item.quantidade, o: item.origem}));
+    assert_(readTable_(TABLES.LIST).filter(function (i) { return i.produto_id === product.produto_id && upper_(i.status) === LIST_STATUS.PENDING; }).length === 1, 'item duplicado');
+  });
+  test('L3. manual + estoque baixo: nunca reduz a quantidade manual; ao normalizar, mantém o manual', function () {
+    var product = saveProduct({produto: 'Detergente', categoria_id: 'CAT008', estoque_atual: 5, estoque_minimo: 2, estoque_ideal: 6, lista_auto: true}).product;
+    saveListItem({produto_id: product.produto_id, quantidade: 3});
+    adjustStock(product.produto_id, -3, false);
+    var item = pendingFor(product.produto_id);
+    assert_(listReasons_(item).join() === 'MANUAL,ESTOQUE_BAIXO' && integer_(item.quantidade) === 4 && item.origem === 'MANUAL', 'baixo: ' + JSON.stringify({m: item.motivos, q: item.quantidade}));
+    adjustStock(product.produto_id, 4, false);
+    item = pendingFor(product.produto_id);
+    assert_(item && listReasons_(item).join() === 'MANUAL' && integer_(item.quantidade) === 4, 'normalizado: ' + JSON.stringify(item && {m: item.motivos, q: item.quantidade}));
+  });
+  test('L4. previsão: pode faltar antes da próxima compra → motivo PREVISAO com a necessidade', function () {
+    var product = saveProduct({produto: 'Leite', categoria_id: 'CAT003', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 1, lista_auto: true}).product;
+    [60, 30].forEach(function (d) { buyDaysAgo_(d, 'Mercado', [{description: 'Leite', produto_id: product.produto_id, quantity: 12, unit_price: 5, total_price: 60}]); });
+    adjustStock(product.produto_id, 3 - stockOf_(product.produto_id), false);
+    var next = new Date(now_().getTime() + 20 * 86400000);
+    saveSettings({PREVISAO_ATIVA: true, PROXIMA_COMPRA: Utilities.formatDate(next, APP.TIME_ZONE, 'yyyy-MM-dd')});
+    forceDailySync();
+    var item = pendingFor(product.produto_id);
+    assert_(item && listReasons_(item).join() === 'PREVISAO' && integer_(item.quantidade) === 5, 'previsão: ' + JSON.stringify(item && {m: item.motivos, q: item.quantidade}));
+    var boot = getAppData(), listItem = boot.list.filter(function (i) { return i.produto_id === product.produto_id; })[0];
+    assert_(listItem && listItem.motivos.join() === 'PREVISAO' && boot.horizon.fonte === 'PROXIMA_COMPRA', 'boot: ' + JSON.stringify(listItem && listItem.motivos));
+    saveSettings({PREVISAO_ATIVA: false}); forceDailySync();
+    assert_(!pendingFor(product.produto_id), 'sem previsão ativa o item automático deveria sair');
+  });
+}
+
+function householdSuite_(test) {
+  var banana = saveProduct({produto: 'Banana', categoria_id: 'CAT001', estoque_atual: 6, estoque_minimo: 1, estoque_ideal: 6, local_estoque: 'Geladeira'}).product;
+  var arroz = saveProduct({produto: 'Arroz', categoria_id: 'CAT005', estoque_atual: 1, estoque_minimo: 0, estoque_ideal: 2, local_estoque: 'Despensa'}).product;
+  var carvao = saveProduct({produto: 'Carvão', categoria_id: 'CAT012', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 1}).product;
+  test('H1. movimentações com natureza: compra, consumo, perda, ajuste e correção', function () {
+    buyDaysAgo_(0, 'Feira', [{description: 'Banana', produto_id: banana.produto_id, quantity: 6, unit_price: 0.8, total_price: 4.8}]);
+    consumeStock(banana.produto_id, 2, false);
+    adjustStock(banana.produto_id, -1, false); adjustStock(banana.produto_id, 1, false);
+    saveProduct({produto_id: banana.produto_id, produto: 'Banana', categoria_id: 'CAT001', estoque_atual: 9, estoque_minimo: 1, estoque_ideal: 6, local_estoque: 'Geladeira'});
+    var natures = readTable_(TABLES.MOVEMENTS).filter(function (m) { return m.produto_id === banana.produto_id; }).map(function (m) { return m.natureza; });
+    assert_(natures.join(',') === 'AJUSTE,COMPRA,CONSUMO,CONSUMO,AJUSTE,CORRECAO', natures.join(','));
+    assert_(productStock_(banana.produto_id) === 9 && getAppData().products.filter(function (p) { return p.produto_id === banana.produto_id; })[0].local_estoque === 'Geladeira', 'local/estoque');
+  });
+  test('H2. descarte: PERDA, linha em DESCARTES com valor estimado e resumo de desperdício', function () {
+    var result = discardStock({produto_id: banana.produto_id, quantidade: 3, motivo: 'Estragou'});
+    assert_(result.estoque_atual === 6 && result.descarte.valor_estimado === 2.4 && result.descarte.motivo === 'Estragou', JSON.stringify(result.descarte));
+    var movement = readTable_(TABLES.MOVEMENTS).filter(function (m) { return m.movimentacao_id === result.descarte.movimentacao_id; })[0];
+    assert_(movement && movement.natureza === 'PERDA' && movement.origem === 'DESCARTE', 'movimentação de perda');
+    var summary = getWasteSummary();
+    assert_(summary.valor_mes === 2.4 && summary.mais_descartados_90d[0].produto === 'Banana' && summary.por_motivo_90d[0].motivo === 'Estragou', JSON.stringify(summary));
+    rebuildStats(); var month = monthStatsFor_(monthKey_(now_()));
+    assert_(month && number_(month.waste_value) === 2.4 && integer_(month.waste_count) === 1, 'MONTHLY_STATS waste: ' + JSON.stringify(month));
+    var failed = false; try { discardStock({produto_id: carvao.produto_id, quantidade: 1, motivo: 'Outro'}); } catch (error) { failed = /estoque para descartar/.test(error.message); }
+    assert_(failed && countOf_(TABLES.WASTE) === 1, 'descarte sem estoque aceito');
+  });
+  test('H3. cestas: salvar, adicionar à lista descontando estoque, opcionais e motivo CESTA protegido', function () {
+    var saved = saveBasket({nome: 'Churrasco', itens: [{produto_id: carvao.produto_id, quantidade: 2}, {produto_id: arroz.produto_id, quantidade: 3, obrigatorio: false}, {produto_id: banana.produto_id, quantidade: 2}]}).basket;
+    assert_(saved.itens.length === 3 && getBaskets().length === 1, 'cesta não salva');
+    var failed = false; try { saveBasket({nome: 'churrasco', itens: [{produto_id: carvao.produto_id, quantidade: 1}]}); } catch (error) { failed = /Já existe/.test(error.message); } assert_(failed, 'nome duplicado aceito');
+    var onlyRequired = addBasketToList(saved.cesta_id, {incluir_opcionais: false});
+    assert_(onlyRequired.adicionados === 1 && onlyRequired.list[0].produto_id === carvao.produto_id && onlyRequired.list[0].quantidade === 2 && onlyRequired.list[0].motivos.indexOf('CESTA') >= 0, 'obrigatórios: ' + JSON.stringify(onlyRequired));
+    assert_(onlyRequired.pulados.some(function (p) { return p.motivo === 'já tem em casa'; }), 'banana (6 em casa) deveria ser pulada');
+    var all = addBasketToList(saved.cesta_id, {});
+    var arrozItem = all.list.filter(function (i) { return i.produto_id === arroz.produto_id; })[0];
+    assert_(all.adicionados === 2 && arrozItem.quantidade === 2, 'opcional com desconto do estoque: ' + JSON.stringify(all.list));
+    invalidateAllCaches_(); syncSmartList_();
+    var pending = readTable_(TABLES.LIST).filter(function (i) { return i.produto_id === carvao.produto_id && upper_(i.status) === LIST_STATUS.PENDING; });
+    assert_(pending.length === 1 && listReasons_(pending[0]).indexOf('CESTA') >= 0, 'item da cesta removido pela sincronização');
+    archiveBasket(saved.cesta_id); assert_(!getBaskets().length, 'cesta não arquivada');
+  });
+}
+
+function productStock_(id) { resetRepositoryMemo_(); return integer_(findRecord_(TABLES.PRODUCTS, 'produto_id', id).estoque_atual, 0); }
+function monthStatsFor_(month) { return monthlyStatsRows_().filter(function (row) { return row.month === month; })[0] || null; }
+
+function undoImportSuite_(test) {
+  var cafe = saveProduct({produto: 'Café', categoria_id: 'CAT005', estoque_atual: 2, estoque_minimo: 0, estoque_ideal: 3}).product;
+  test('D1. desfazer ajuste: delta inverso registrado como CORRECAO; estoque_anterior na resposta', function () {
+    var plus = adjustStock(cafe.produto_id, 3, false);
+    assert_(plus.estoque_anterior === 2 && plus.estoque_atual === 5, 'resposta: ' + JSON.stringify({a: plus.estoque_anterior, b: plus.estoque_atual}));
+    var undo = adjustStock(cafe.produto_id, -3, false, {origin: 'DESFAZER'});
+    var last = readTable_(TABLES.MOVEMENTS).filter(function (m) { return m.produto_id === cafe.produto_id; }).pop();
+    assert_(undo.estoque_atual === 2 && last.origem === 'DESFAZER' && last.natureza === 'CORRECAO', 'desfazer: ' + JSON.stringify({e: undo.estoque_atual, o: last.origem, n: last.natureza}));
+    var other = adjustStock(cafe.produto_id, -1, false, {origin: 'HACK'}), mov = readTable_(TABLES.MOVEMENTS).pop();
+    assert_(mov.origem === 'AJUSTE_APP', 'origem arbitrária aceita do cliente');
+  });
+  test('D2. desfazer remoção da lista: reativa sem duplicar', function () {
+    var item = saveListItem({produto_id: cafe.produto_id, quantidade: 2});
+    removeFromList(item.lista_id);
+    var restored = restoreListItem(item.lista_id);
+    assert_(restored.lista_id === item.lista_id && upper_(findRecord_(TABLES.LIST, 'lista_id', item.lista_id).status) === LIST_STATUS.PENDING, 'não reativou');
+    var again = restoreListItem(item.lista_id);
+    assert_(readTable_(TABLES.LIST).filter(function (i) { return i.produto_id === cafe.produto_id && upper_(i.status) === LIST_STATUS.PENDING; }).length === 1 && again.lista_id === item.lista_id, 'duplicou');
+  });
+  test('D3. alias por mercado (CNPJ) + resumo da importação no histórico e nos detalhes', function () {
+    var draft = saveImportDraft({tipo: 'NFCE', itens_detectados: 2, texto_raw: 'CAF PIL TRAD 500G'});
+    var result = confirmImportedPurchase({importacao_id: draft.importacao_id, tipo: 'NFCE', cnpj: '23.960.651/0001-29', estabelecimento: 'Bahamas', items: [{description: 'CAF PIL TRAD 500G', produto_id: cafe.produto_id, quantity: 1, unit_price: 19.9, total_price: 19.9, barcode: '7896089012345'}, {description: 'SACOLA', ignorar: true, quantity: 1, total_price: 0.1}]});
+    var scoped = readTable_(TABLES.ALIASES).filter(function (a) { return a.texto_normalizado === normalizeProductText_('CAF PIL TRAD 500G'); });
+    assert_(scoped.length === 2 && scoped.some(function (a) { return a.mercado_key === 'CNPJ:23960651000129'; }) && scoped.some(function (a) { return !a.mercado_key; }), 'aliases: ' + JSON.stringify(scoped.map(function (a) { return a.mercado_key; })));
+    assert_(getImportReferenceData().aliases.some(function (a) { return a.mercado_key === 'CNPJ:23960651000129'; }), 'referência sem mercado_key');
+    var history = getImportHistory(10), row = history.filter(function (h) { return h.importacao_id === draft.importacao_id; })[0];
+    assert_(row && row.status === 'IMPORTADO' && row.itens_detectados === 2 && row.aliases === 1 && row.ignorados === 1, 'histórico: ' + JSON.stringify(row));
+    var details = getImportDetails(draft.importacao_id);
+    assert_(details.itens.length === 1 && details.itens[0].produto === 'Café' && details.aliases_criados[0] === 'CAF PIL TRAD 500G' && details.compra && details.compra.valor_total === 19.9 && /CAF PIL/.test(details.texto_original), 'detalhes: ' + JSON.stringify(details.itens));
+    assert_(importSummaryJson_({itens: new Array(400).join('x').split('x').map(function () { return {d: new Array(150).join('a')}; }), aliases: [], barcodes: []}).length <= 40000, 'resumo não limitado');
+  });
+}
+
+function syncSuite_(test) {
+  var c = saveProduct({produto: 'Sabão', categoria_id: 'CAT008', estoque_atual: 5, estoque_minimo: 0, estoque_ideal: 6}).product;
+  var a = saveProduct({produto: 'Arroz', categoria_id: 'CAT005', estoque_atual: 2, estoque_minimo: 0, estoque_ideal: 3}).product;
+  var b = saveProduct({produto: 'Feijão', categoria_id: 'CAT005', estoque_atual: 2, estoque_minimo: 0, estoque_ideal: 3}).product;
+  test('Y1. getChangesSince: só produtos alterados + arquivados; resto completo; versão diferente → completo', function () {
+    var boot = getAppData();
+    Utilities.sleep(5); var since = new Date(now_().getTime() + SYNC_MARGIN_MS_ + 1000);
+    var future = changesSince_({since: isoDateTime_(since), version: APP.VERSION, schema_version: APP.SCHEMA_VERSION});
+    assert_(future.mode === 'delta' && future.products.length === 0 && future.summary.produtos_ativos === boot.summary.produtos_ativos && future.list.length === boot.list.length, 'nada mudou: ' + future.products.length);
+    var delta = changesSince_({since: boot.generated_at, version: APP.VERSION, schema_version: APP.SCHEMA_VERSION});
+    assert_(delta.mode === 'delta' && delta.products.length >= 1, 'delta recente deveria trazer produtos');
+    setProductArchived(b.produto_id, true);
+    var archived = changesSince_({since: isoDateTime_(new Date(now_().getTime() - 1000)), version: APP.VERSION, schema_version: APP.SCHEMA_VERSION});
+    assert_(archived.removed_product_ids.indexOf(b.produto_id) >= 0, 'arquivado não informado');
+    var other = changesSince_({since: boot.generated_at, version: '0.0.1', schema_version: APP.SCHEMA_VERSION});
+    var old = changesSince_({since: '2020-01-01T00:00:00', version: APP.VERSION, schema_version: APP.SCHEMA_VERSION});
+    assert_(other.mode === 'full' && other.reason === 'versao' && old.mode === 'full' && old.reason === 'antigo', 'modos completos');
+    var endpoint = getChangesSince({since: boot.generated_at, version: APP.VERSION, schema_version: APP.SCHEMA_VERSION});
+    assert_(endpoint.mode === 'delta' && endpoint.features && endpoint.perf, 'endpoint');
+  });
+  test('Y2. concorrência: versão só muda em escrita absoluta; conflito detectado; force sobrescreve; estoque não enviado é preservado', function () {
+    var v1 = integer_(getProduct(c.produto_id).versao, 0);
+    adjustStock(c.produto_id, -2, false);
+    assert_(integer_(getProduct(c.produto_id).versao, 0) === v1, 'delta de estoque mudou a versão');
+    var edited = saveProduct({produto_id: c.produto_id, produto: 'Sabão em pó', categoria_id: 'CAT008', estoque_minimo: 0, estoque_ideal: 6, expected_version: v1}).product;
+    assert_(edited.versao === v1 + 1 && edited.estoque_atual === 3, 'edição sem estoque deveria preservar o delta: ' + edited.estoque_atual);
+    var failed = false; try { saveProduct({produto_id: c.produto_id, produto: 'Sabão líquido', categoria_id: 'CAT008', estoque_minimo: 0, estoque_ideal: 6, expected_version: v1}); } catch (error) { failed = /CONFLITO_VERSAO/.test(error.message); }
+    assert_(failed && getProduct(c.produto_id).produto === 'Sabão em pó', 'conflito não detectado');
+    var forced = saveProduct({produto_id: c.produto_id, produto: 'Sabão líquido', categoria_id: 'CAT008', estoque_minimo: 0, estoque_ideal: 6, expected_version: v1, force: true}).product;
+    assert_(forced.produto === 'Sabão líquido' && forced.versao === v1 + 2, 'force');
+    setProductArchived(c.produto_id, true); setProductArchived(c.produto_id, false);
+    assert_(integer_(getProduct(c.produto_id).versao, 0) === v1 + 4, 'arquivar/restaurar deveria versionar');
+  });
+  test('Y3. idempotência: o mesmo operation_id nunca aplica duas vezes (cache e, sem cache, pela movimentação)', function () {
+    var before = productStock_(c.produto_id), op = 'op_test_' + Date.now();
+    var first = adjustStock(c.produto_id, 3, false, {operation_id: op}), second = adjustStock(c.produto_id, 3, false, {operation_id: op});
+    assert_(first.estoque_atual === before + 3 && second.duplicate && productStock_(c.produto_id) === before + 3, 'cache: ' + productStock_(c.produto_id));
+    CacheService.getScriptCache().remove('OP_' + op);
+    var third = adjustStock(c.produto_id, 3, false, {operation_id: op});
+    assert_(third.duplicate && productStock_(c.produto_id) === before + 3, 'durável: ' + productStock_(c.produto_id));
+    assert_(readTable_(TABLES.MOVEMENTS).filter(function (m) { return m.referencia_id === op; }).length === 1, 'movimentação duplicada');
+    var invalid = false; try { adjustStock(c.produto_id, 1, false, {operation_id: 'x'}); } catch (error) { invalid = /operation_id/.test(error.message); } assert_(invalid, 'operation_id inválido aceito');
   });
 }

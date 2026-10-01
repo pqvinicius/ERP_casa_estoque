@@ -73,7 +73,8 @@ function matchProduct(item,refs){
   const code=normalizeBarcode(item.barcode||'');
   if(code){const hit=(refs.barcodes||[]).find(entry=>normalizeBarcode(entry.barcode)===code);if(hit&&byId(hit.produto_id))return result(hit.produto_id,1,'código de barras');}
   const normalized=normalizeProductText(item.description);if(!normalized)return result('',0,'descrição vazia');
-  const alias=(refs.aliases||[]).find(entry=>entry.texto_normalizado===normalized&&byId(entry.produto_id));if(alias)return result(alias.produto_id,0.99,'alias aprendido');
+  const marketAlias=refs.marketKey?(refs.aliases||[]).find(entry=>entry.mercado_key===refs.marketKey&&entry.texto_normalizado===normalized&&byId(entry.produto_id)):null;if(marketAlias)return result(marketAlias.produto_id,1,'aprendido neste mercado');
+  const alias=(refs.aliases||[]).find(entry=>!entry.mercado_key&&entry.texto_normalizado===normalized&&byId(entry.produto_id))||(refs.aliases||[]).find(entry=>entry.texto_normalizado===normalized&&byId(entry.produto_id));if(alias)return result(alias.produto_id,0.99,'alias aprendido');
   const exact=products.find(product=>normalizeProductText(product.produto)===normalized);if(exact)return result(exact.produto_id,0.97,'nome exato');
   const branded=products.find(product=>product.marca&&[`${product.marca} ${product.produto}`,`${product.produto} ${product.marca}`].some(text=>normalizeProductText(text)===normalized));if(branded)return result(branded.produto_id,0.95,'marca + nome');
   const scored=products.map(product=>{
@@ -87,6 +88,16 @@ function matchProduct(item,refs){
   output.candidates=scored.slice(0,3).map(entry=>({product_id:entry.product_id,confidence:Math.round(entry.confidence*1000)/1000}));
   if(!output.product_id){output.suggested_id=best.product_id;}
   return output;
+}
+
+/** Chave do mercado para aliases por mercado (mesma regra de importMarketKey_ no backend). */
+function marketKeyOf(draft){const cnpj=String(draft?.cnpj||'').replace(/\D/g,'');return cnpj.length===14?`CNPJ:${cnpj}`:draft?.mercado_id?`MKT:${draft.mercado_id}`:'';}
+
+/** Resumo da revisão: alta confiança (associado forte), revisar (associado sem ser forte) e não identificado. */
+function reviewSummary(items){
+  const active=(items||[]).filter(item=>!item.ignorar);
+  const strong=active.filter(item=>item.produto_id&&item.match?.level==='strong').length,unmatched=active.filter(item=>!item.produto_id).length;
+  return {total:active.length,alta_confianca:strong,revisar:active.length-strong-unmatched,nao_identificado:unmatched,ignorados:(items||[]).length-active.length};
 }
 
 function matchMarket(establishment,markets){
@@ -219,5 +230,5 @@ function scoreSessionMatch(draft,session){
   const score=overlap*0.6+(days<=1?0.25:days<=3?0.1:0)+(sameMarket?0.1:0)+(diff<=0.02?0.15:diff<=0.1?0.05:0);
   return {score:Math.round(score*100)/100,common,overlap,days,suggested:score>=0.55&&overlap>=0.4};
 }
-if(typeof module!=='undefined')module.exports={MATCH_THRESHOLDS,parseBrNumber,normalizeProductText,normalizeBarcode,isValidGs1,inferBarcodeFormat,jaroWinkler,levenshteinSimilarity,tokenSimilarity,similarityScore,matchProduct,matchMarket,parseReceiptText,fromNfceStructured,parseNfceQr,parsePackageSize,parsePackageInput,formatPackage,packageFormValues,unitPriceOf,formatUnitPrice,toBaseUnit,nfceKeyIsValid,extractNfceKey,allocateAgainstSession,scoreSessionMatch};
+if(typeof module!=='undefined')module.exports={MATCH_THRESHOLDS,parseBrNumber,normalizeProductText,normalizeBarcode,isValidGs1,inferBarcodeFormat,jaroWinkler,levenshteinSimilarity,tokenSimilarity,similarityScore,matchProduct,matchMarket,parseReceiptText,fromNfceStructured,parseNfceQr,parsePackageSize,parsePackageInput,formatPackage,packageFormValues,unitPriceOf,formatUnitPrice,toBaseUnit,marketKeyOf,reviewSummary,nfceKeyIsValid,extractNfceKey,allocateAgainstSession,scoreSessionMatch};
 </script>

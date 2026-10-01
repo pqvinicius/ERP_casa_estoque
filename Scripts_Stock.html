@@ -30,13 +30,20 @@ const StockSync={
     queue.pending=0;queue.zero=false;queue.inFlight=true;this.paint(id);
     const started=performance.now();
     try{
-      const result=await server('adjustStock',id,setToZero?0:delta,setToZero,opts({timeout:30000}));
+      const operationId=newOperationId();queue.lastOp={operation_id:operationId,produto_id:id,delta,zero:setToZero};
+      const base=queue.confirmed,result=await server('adjustStock',id,setToZero?0:delta,setToZero,{operation_id:operationId},opts({timeout:30000}));
       queue.confirmed=number(result.estoque_atual);
+      const applied=queue.confirmed-(result.estoque_anterior??base);if(applied)undoToast(`${product.produto}: ${setToZero?'zerado':`${applied>0?'+':''}${applied}`} (estoque ${queue.confirmed})`,()=>this.undo(id,applied));
       product.estoque_atual=Math.max(0,queue.confirmed+queue.pending);product.stock_status=stockStatus(product);
       Store.applyListDelta(result.lista_delta);
       Perf.record('adjustStock',performance.now()-started,result.perf);
-      if(setToZero)toast('Estoque zerado');
+
     }catch(error){
+      if(feature('OUTBOX')&&typeof Outbox!=='undefined'&&isNetworkError(error,navigator.onLine)&&queue.lastOp){
+        await Outbox.enqueue({...queue.lastOp,created_at:Date.now()});
+        toast('Sem conexão: ajuste guardado neste aparelho e será enviado quando a conexão voltar.');
+        return;
+      }
       queue.pending=0;product.estoque_atual=queue.confirmed;product.stock_status=stockStatus(product);
       toast(`Estoque restaurado para ${queue.confirmed}: ${error.message}`,'error');
       this.reconcile(id);
@@ -45,6 +52,12 @@ const StockSync={
       if(queue.pending||queue.zero){clearTimeout(queue.timer);queue.timer=setTimeout(()=>this.flush(id),60);}
     }
   },
+  /** Desfazer = enviar o delta inverso (registrado como CORRECAO). Antes, envia o que estiver pendente. */
+  async undo(id,applied){
+    const queue=this.queue(id);clearTimeout(queue.timer);if(queue.pending||queue.zero)await this.flush(id);
+    const result=await server('adjustStock',id,-applied,false,{origin:'DESFAZER'},opts({timeout:30000}));
+    applyStockResult(result);toast('Ajuste desfeito');
+  },
   /** Após falha/timeout o servidor pode ter aplicado a alteração: lê o valor confirmado. */
   async reconcile(id){
     try{
@@ -52,7 +65,7 @@ const StockSync={
       if(!product||queue.inFlight||queue.pending)return;
       queue.confirmed=number(snapshot.estoque_atual);product.estoque_atual=queue.confirmed;product.stock_status=snapshot.stock_status;
       const existing=State.data.list.find(item=>String(item.produto_id)===String(id));
-      if(snapshot.list_item)Store.upsertListItem(snapshot.list_item);else if(existing&&existing.origem==='ESTOQUE_BAIXO')Store.removeListIds([existing.lista_id]);
+      if(snapshot.list_item)Store.upsertListItem(snapshot.list_item);else if(existing)Store.removeListIds([existing.lista_id]);
       this.paint(id);Store.refreshViews('home','list');
     }catch(error){console.warn('Reconciliação do estoque falhou',error);}
   },

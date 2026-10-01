@@ -174,7 +174,7 @@ function applyValidations_() {
   var lists = {
     LISTA_COMPRAS: {origem: Object.keys(LIST_ORIGIN).map(function (key) { return LIST_ORIGIN[key]; }), status: Object.keys(LIST_STATUS).map(function (key) { return LIST_STATUS[key]; }), prioridade: ['BAIXA','NORMAL','ALTA']},
     SESSOES_COMPRA: {status: Object.keys(SESSION_STATUS).map(function (key) { return SESSION_STATUS[key]; })},
-    MOVIMENTACOES: {tipo: ['ENTRADA','SAIDA','AJUSTE']},
+    MOVIMENTACOES: {tipo: ['ENTRADA','SAIDA','AJUSTE'], natureza: MOVEMENT_NATURES.slice()},
     IMPORTACOES: {tipo: IMPORT_TYPES.slice(), status: IMPORT_STATUS.slice()}
   };
   Object.keys(lists).forEach(function (tableName) {

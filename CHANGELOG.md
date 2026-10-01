@@ -7,6 +7,15 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 4.3.0 | 15 | 2026-10-01 | Automática no 1º acesso | Sim | Concorrência otimista + fila offline idempotente |
+| 4.0.0 | 14 | 2026-10-01 | Não | Sim | Local-first: IndexedDB + sync incremental |
+| 3.10.0 | 14 | 2026-10-01 | Automática no 1º acesso | Sim | Desfazer, histórico de importações, só pendências, alias por mercado |
+| 3.9.0 | 13 | 2026-10-01 | Automática no 1º acesso | Sim | Consumo/descarte com natureza, desperdício, local do produto, cestas |
+| 3.6.0 | 12 | 2026-10-01 | Automática no 1º acesso | Sim | Consumo e cobertura, Lista 2.0 (vários motivos), Home inteligente |
+| 3.5.0 | 11 | 2026-10-01 | Automática no 1º acesso | Sim | Comparador de cesta entre mercados |
+| 3.4.0 | 10 | 2026-10-01 | Automática no 1º acesso (ou `migrateToLatestVersion()`) | Sim | Price Intelligence, orçamento por categoria, projeção do mês, compra fora do padrão |
+| 3.3.0 | 9 | 2026-10-01 | Automática no 1º acesso (ou `migrateToLatestVersion()`) | Sim | Analytics materializado (`*_STATS`) |
+| 3.2.10 | 8 | 2026-10-01 | Não | Sim | Governança: docs×versão×testes, feature flags, DEV/PROD, desfecho das chamadas |
 | 3.2.9 | 8 | 2026-10-01 | Não | Sim | Mínimo = ideal: estoque no mínimo é OK (não vai para a lista nem alerta) |
 | 3.2.8 | 8 | 2026-10-01 | Automática no 1º acesso (ou `migrateToLatestVersion()`) | Sim | Associar cupom/QR a compra já registrada (anti-duplicação de estoque) |
 | 3.2.7 | 7 | 2026-09-30 | Não (autorizar Drive API) | Sim | Fallbacks gratuitos: colar NFC-e, Cosmos/UPCitemdb, GTIN aprendido, OCR do Drive, IA opcional |
@@ -21,6 +30,235 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [4.3.0] — 2026-10-01 · schema 15
+
+Os itens 4.2 (concorrência) e 4.3 (fila offline) foram entregues juntos.
+
+### Adicionado
+- **Concorrência otimista** em escritas absolutas do produto:
+  - `PRODUTOS.versao` sobe em `saveProduct`, arquivar e restaurar; deltas de estoque não mexem nela;
+  - o formulário envia `expected_version`; se divergir, a resposta é `CONFLITO_VERSAO` e nada é gravado;
+  - no app, a pessoa escolhe *manter as minhas* (`force`) ou *carregar a versão atual* (`getProduct`).
+- **Estoque não alterado no formulário não é enviado**: editar outros campos preserva ajustes feitos em outro aparelho.
+- **Fila offline** (`Outbox`, store `outbox` no IndexedDB, flag `FF_OUTBOX`):
+  - uma falha de **rede** num `+`/`−`/*Zerou* mantém o valor otimista, guarda o ajuste e mostra um aviso;
+  - o reenvio acontece em ordem no evento `online`, a cada 30 s e no boot;
+  - a sincronização reaplica os ajustes pendentes sobre os dados do servidor (`applyOutboxToProducts`);
+  - erros de **regra** descartam o ajuste com aviso.
+- **Idempotência no servidor:** `adjustStock(…, {operation_id})` consulta o `CacheService` (6 h) e, de forma durável, `MOVIMENTACOES.referencia_id` via TextFinder. Um `operation_id` repetido devolve `duplicate: true` sem aplicar de novo.
+- **E2E:** o simulador ganhou "rede caída" (`__networkDown`).
+
+### Implantação
+- **Atualizar:** `Config.gs`, `Products.gs`, `StockFast.gs`, `code.gs`, `Tests.gs`, `App.html`, `Scripts_SyncCore`, `Scripts_LocalStore`, `Scripts_Stock`, `Scripts_Init`, `Scripts_Actions`.
+- **Migração:** a coluna `versao` é criada no primeiro acesso; produtos antigos começam na versão 0.
+- **Implantação:** criar nova versão.
+
+### Fora do escopo (com motivo)
+- **Service Worker / PWA completa (item 26):** o HTML Service roda num iframe sandbox em `*.googleusercontent.com`, onde não é possível registrar Service Worker. IndexedDB e a fila offline entregam o ganho equivalente dentro do Apps Script.
+- **Fila offline para lista e compras:** exige ids temporários e deduplicação. Está fora desta versão.
+
+## [4.0.0] — 2026-10-01 · schema 14
+
+Os itens 4.0 (IndexedDB) e 4.1 (sync incremental) foram entregues juntos, porque o primeiro não faz sentido sem o segundo.
+
+### Adicionado
+- **IndexedDB** (`Scripts_LocalStore.html`):
+  - o snapshot do estado é salvo com debounce após cada atualização de tela e ao ocultar a página;
+  - no boot, um snapshot válido (mesma versão e schema, `FF_LOCAL_CACHE` ligado) pinta a tela imediatamente com o aviso "Dados salvos há … · atualizando…";
+  - a versão é injetada no `Index.html` (`window.__APP`) para invalidar snapshots antigos;
+  - o tempo até a primeira tela vai para o gate (`boot_cached`, meta P95 < 800 ms).
+- **Sync incremental** (`Sync.gs`, `getChangesSince`):
+  - **o que volta:** os mesmos passos do boot, mas com **produtos alterados** desde o `generated_at` anterior (com margem de 2 min) mais os ids arquivados; as tabelas pequenas vêm completas;
+  - **quando volta tudo:** com outra versão ou schema, ou com snapshot de mais de 7 dias, a resposta é completa (`mode: full`);
+  - **no frontend:** `mergeSyncPayload` mescla o resultado, e `preserveLocalStock` mantém os ajustes de estoque ainda não confirmados.
+- **Sem conexão no boot:** com snapshot, o app continua utilizável e mostra um aviso.
+- **Sem snapshot:** o boot segue com uma única chamada `getAppData()`.
+
+### Alterado
+- `buildAppData_(options)` aceita `productsSince`. Resumo, favoritos e contagens usam sempre todos os produtos.
+- *Redefinir tudo* apaga o snapshot local.
+- A checagem estática passou a aceitar scriptlets (`<?!= … ?>`) dentro de `<script>`.
+
+### Implantação
+- **Criar:** `Sync.gs`, `Scripts_SyncCore.html`, `Scripts_LocalStore.html`.
+- **Atualizar:** `Config.gs`, `Analytics.gs`, `code.gs`, `Tests.gs`, `Index.html`, `App.html`, `Styles.html`, `Scripts_Core`, `Scripts_Init`, `Scripts_Perf`, `Scripts_System`.
+- **Implantação:** criar nova versão.
+
+### Limitações
+- Alterações feitas em outro aparelho em campos que **não** atualizam `atualizado_em` (categorias, mercados, configurações) chegam porque essas tabelas vêm sempre completas.
+- Edições diretas na planilha que não mexam em `atualizado_em` só aparecem num boot completo, quando o snapshot tiver mais de 7 dias ou a versão mudar.
+
+## [3.10.0] — 2026-10-01 · schema 14
+
+### Adicionado
+- **Desfazer** (`undoToast`, flag `FF_UNDO`): toast com DESFAZER por cerca de 6 s após `+`/`−`/*Zerou* (StockSync), *Consumir/Acabou* e remoção da lista.
+  - **Estoque:** o desfazer envia o delta inverso, `adjustStock(id, −aplicado, false, {origin:'DESFAZER'})`, registrado com natureza `CORRECAO`. O servidor aceita só essa origem vinda do cliente.
+  - **Lista:** `restoreListItem` reativa o item sem duplicar.
+  - O delta aplicado vem do servidor (`estoque_anterior` na resposta), não do estado local.
+  - Com desfazer ligado, remover da lista não pede mais confirmação.
+- **Histórico de importações** (`getImportHistory` e `getImportDetails`, Histórico › *Importações*):
+  - `IMPORTACOES.resumo_json`, gravado na confirmação, guarda os itens com produto, quantidade, valor e ação, os aliases e códigos aprendidos e os itens já registrados;
+  - o resumo é limitado a 40 mil caracteres e continua sendo JSON válido.
+- **Revisar apenas pendências**: resumo "alta confiança / revisar / não identificado" (`reviewSummary`) e botão para esconder os itens de alta confiança.
+- **Aprendizado por mercado**:
+  - `ALIASES_PRODUTOS.mercado_key` guarda `CNPJ:` ou `MKT:` (`importMarketKey_`/`marketKeyOf`);
+  - a confirmação grava o alias geral e o do mercado;
+  - o matching prioriza o alias do mesmo mercado (confiança 1,0) antes do geral (0,99).
+
+### Implantação
+- **Atualizar:** `Config.gs`, `Imports.gs`, `ShoppingList.gs`, `StockFast.gs`, `Products.gs`, `code.gs`, `Tests.gs`, `App.html`, `Camera.html`, `Styles.html`, `Scripts_Core`, `Scripts_Stock`, `Scripts_Actions`, `Scripts_Household`, `Scripts_Render`, `Scripts_Review`, `Scripts_ImportCore`.
+- **Migração:** as colunas novas são criadas no primeiro acesso.
+- **Implantação:** criar nova versão.
+
+## [3.9.0] — 2026-10-01 · schema 13
+
+Os números 3.7 e 3.8 foram absorvidos pela 3.6.0. A 3.9 foi dividida em duas: esta versão e a 3.10 (desfazer e importações).
+
+### Adicionado
+- **Natureza das movimentações** (`MOVIMENTACOES.natureza`, `movementNature_`): COMPRA, CONSUMO, PERDA, AJUSTE e CORRECAO, derivadas da origem em um único lugar.
+  - O `−` e o *Zerou* contam como CONSUMO.
+  - O `+` conta como AJUSTE.
+  - A edição de estoque no cadastro conta como CORRECAO.
+  - Compras e importações contam como COMPRA.
+- **Consumir 1 / Acabou** (`consumeStock`) e **Descartar** (`discardStock`, `Waste.gs`). O descarte grava PERDA e uma linha em `DESCARTES` (log pequeno; o analytics não lê `MOVIMENTACOES`).
+  - O valor estimado é a quantidade × o último preço pago.
+  - Descartar sem estoque é recusado.
+- **Desperdício**:
+  - `getWasteSummary`: mês corrente, mais descartados em 90 dias e totais por motivo.
+  - `MONTHLY_STATS` passa a ter `waste_value` e `waste_count`.
+  - Card no Histórico e aviso na Home a partir de R$ 20 no mês.
+- **Local do produto** (`PRODUTOS.local_estoque`): locais sugeridos ou texto livre, exibidos no estoque e com filtro por local.
+- **Cestas** (`CESTAS`, `Baskets.gs`, Lista › *Cestas*):
+  - cada cesta tem produtos, quantidade e indicação de obrigatório ou opcional;
+  - *Adicionar à lista* desconta o estoque e pode pular os opcionais;
+  - os itens entram com o motivo `CESTA`, protegido como `MANUAL` (nunca sai sozinho nem tem a quantidade reduzida);
+  - os itens ficam em `itens_json`, então salvar é atômico.
+
+### Implantação
+- **Criar:** `Waste.gs`, `Baskets.gs`, `Scripts_Household.html`.
+- **Atualizar:** `Config.gs`, `Repository.gs`, `Products.gs`, `StockFast.gs`, `ShoppingList.gs`, `Stats.gs`, `Analytics.gs`, `Reset.gs`, `Setup.gs`, `code.gs`, `Tests.gs`, `Index.html`, `App.html`, `Styles.html`, `Scripts_Init`, `Scripts_Actions`, `Scripts_Render`, `Scripts_Planning`, `Scripts_Insights`.
+- **Migração:** abas e colunas são criadas no primeiro acesso.
+- **Implantação:** criar nova versão.
+
+### Limitações
+- Movimentações anteriores ficam com `natureza` vazia (legado), sem preenchimento retroativo: isso evitaria reescrever a maior aba da planilha.
+
+## [3.6.0] — 2026-10-01 · schema 12
+
+Entrega conjunta dos itens 3.6, 3.7 e 3.8 do roadmap, porque eles dependem do mesmo cálculo de consumo.
+
+### Adicionado
+- **Consumo aparente e cobertura** (`consumptionPlan_`/`consumptionPlan`, mesma regra no back e no front):
+  - consumo por dia (de `PRODUCT_STATS`), cobertura em dias e data provável de falta;
+  - risco de faltar até a próxima compra e sugestão `⌈consumo × horizonte − estoque⌉`;
+  - horizonte (`planningHorizon_`): `PROXIMA_COMPRA`, senão a cadência da casa (mediana entre compras em 120 dias), senão 7 dias;
+  - aparece nos detalhes do produto (card "Consumo") e no estoque ("~N dias").
+- **Lista inteligente 2.0**: coluna `LISTA_COMPRAS.motivos` com vários motivos por item; quantidade = máximo das necessidades e da quantidade manual.
+  - O `+`/`−` continua incremental e mexe só em `ESTOQUE_BAIXO`.
+  - A sincronização diária usa `PRODUCT_STATS`: não lê mais `COMPRAS` e roda depois da reconstrução das estatísticas.
+  - Item manual nunca sai sozinho e nunca tem a quantidade reduzida.
+  - A lista mostra os motivos como etiquetas.
+- **Home inteligente** ("Precisa de atenção", `homeInsights`): no máximo 5 avisos, um por produto, ordenados por urgência.
+  - Tipos de aviso: cobertura de 3 dias ou menos, risco antes da próxima compra, no mínimo fora da lista, perto do mínimo, orçamento ou projeção, categoria a partir de 90%, preço da última compra vs. mediana recente.
+  - Flag `FF_HOME_INSIGHTS` (desligada volta aos alertas antigos).
+- **E2E (T99):** falha se ocorrer qualquer erro de JavaScript na página durante a suíte.
+
+### Alterado
+- `calculateForecast_` e `smartSuggestion_` foram substituídos por `listNeeds_` e `consumptionPlan_`.
+- A previsão continua condicionada a *Previsões* (`PREVISAO_ATIVA`).
+- `getStockSnapshot` devolve o item da lista já decorado, com motivos.
+- A reconciliação remove o item local quando o servidor não tem pendência.
+
+### Implantação
+- **Criar:** `Scripts_Planning.html`.
+- **Atualizar:** `Config.gs`, `ShoppingList.gs`, `StockFast.gs`, `Products.gs`, `Analytics.gs`, `Insights.gs`, `code.gs`, `Tests.gs`, `Index.html`, `Styles.html`, `Scripts_Init`, `Scripts_Render`, `Scripts_Actions`, `Scripts_Insights`, `Scripts_Stock`.
+- **Migração:** a coluna é criada no primeiro acesso. Itens antigos são lidos pela origem até ganharem motivos.
+- **Implantação:** criar nova versão.
+
+## [3.5.0] — 2026-10-01 · schema 11
+
+### Adicionado
+- **Comparador de cesta**: botão *Comparar mercados para esta lista* na aba Lista (`compareBasket`, flag `FF_BASKET_COMPARE`).
+  - **Estimativa por mercado:** quantidade × mediana do **preço pago** nos últimos 6 meses (nova coluna `MARKET_STATS.median_paid_6m`), com cobertura ("baseada em N de M produtos"), número de preços e produtos sem histórico.
+  - **Ranking:** usa somente a **cesta comum**, isto é, os produtos com preço em todos os mercados comparados (até os 4 de maior cobertura, mínimo de 3 produtos). Mostra a diferença entre o mais barato e o mais caro.
+  - **Sem cesta comum suficiente:** o app não afirma qual mercado é mais barato.
+  - **Preços antigos:** preços com mais de 6 meses não entram.
+- O preço por mercado nos detalhes do produto, com amostra, já tinha saído na 3.4.
+
+### Implantação
+- **Atualizar:** `Config.gs`, `Stats.gs`, `Insights.gs`, `code.gs`, `Tests.gs`, `App.html`, `Styles.html`, `Scripts_Insights`, `Scripts_Render`.
+- **Migração:** a coluna é criada no primeiro acesso, e as estatísticas são reconstruídas pela mudança de versão.
+- **Implantação:** criar nova versão.
+
+## [3.4.0] — 2026-10-01 · schema 10
+
+### Adicionado
+- **Price Intelligence** (`Insights.gs`, `Scripts_Insights.html`): card nos detalhes do produto com:
+  - último preço pago e preço normalizado (R$/kg, R$/L ou R$/un);
+  - medianas de 3, 6 e 12 meses e mínimo dos últimos 3 meses;
+  - faixa histórica (P25/P75 em 6 meses, com pelo menos 4 preços);
+  - variação vs. compra anterior e vs. mediana;
+  - número de observações.
+- **Preço por mercado** (a partir de `MARKET_STATS`): mediana de 6 meses, último preço e amostra. O app só aponta o mercado de menor mediana quando há amostra suficiente; o item 4 do plano foi antecipado.
+- **Orçamento por categoria**: coluna `CATEGORIAS.orcamento_mensal` (uma linha por categoria, por isso não virou tabela própria), seção nas Configurações (`saveCategoryBudgets`) e barras na Home, destacadas a partir de 80% e de 100%.
+- **Projeção do mês** pelo ritmo histórico (mediana da fatia já gasta até o mesmo dia nos últimos meses, mínimo de 2). Sem histórico, usa extrapolação linear com rótulo. Mostra "no dia N você normalmente já gastou X% do mês".
+- **Compra fora do padrão**: o resumo de `finalizePurchase` e da importação traz o ticket comparado à mediana de 12 meses e as categorias pelo menos 50% acima da mediana por compra (exige 3 compras anteriores). Falhas nesse contexto nunca derrubam a compra.
+- **Boot**: passa a incluir `projection`, `category_budgets` e `product_intel` (índice compacto, cacheado junto com as estatísticas).
+
+### Implantação
+- **Criar:** `Insights.gs` e `Scripts_Insights.html`.
+- **Atualizar:** `Config.gs`, `Stats.gs`, `Analytics.gs`, `Purchases.gs`, `Imports.gs`, `code.gs`, `Tests.gs`, `Index.html`, `App.html`, `Styles.html`, `Scripts_Init`, `Scripts_Render`, `Scripts_Actions`, `Scripts_Review`.
+- **Migração:** a coluna nova é criada no primeiro acesso.
+- **Implantação:** criar nova versão.
+
+### Limitações
+- O gasto por categoria da Home é atualizado na próxima abertura do app após uma compra, quando as estatísticas são reconstruídas.
+- A faixa compara o **último preço pago** com o histórico. Ela não diz se o preço de hoje na gôndola está bom.
+
+## [3.3.0] — 2026-10-01 · schema 9
+
+### Adicionado
+- **Analytics materializado** (`Stats.gs`), com quatro abas derivadas:
+  - `PRODUCT_STATS`: preço de referência por kg/L/un (mediana em 3, 6 e 12 meses, P25/P75 em 6 meses, mínimo em 3 meses, faixa com n ≥ 4), preço pago, variação, intervalos, quantidade mediana e consumo diário aparente;
+  - `MONTHLY_STATS`: inclui o gasto acumulado por dia do mês, para a projeção do mês;
+  - `CATEGORY_STATS`: inclui a mediana do gasto por compra em 12 meses;
+  - `MARKET_STATS`: mediana do preço por mercado e produto em 6 meses, com amostra.
+- **Reconstrução** completa e idempotente (`rebuildStats()`), disparada:
+  - na próxima leitura depois de compra, importação, edição de produto ou reset (`markStatsDirty_`);
+  - ao virar o dia (as janelas são móveis);
+  - ao mudar a versão.
+- **Lock curto**: se estiver ocupado, segue com as estatísticas atuais. Nunca roda no `+`/`−`.
+- **Consumo aparente**: quantidade comprada em 12 meses, exceto a última compra (ainda não consumida), dividida pelos dias entre a primeira e a última compra. Exige 2 compras ou mais e pelo menos 7 dias de histórico. Compras do mesmo dia contam como um evento só.
+
+### Alterado
+- O boot não lê mais `COMPRAS`. Gasto do mês, mês anterior, ticket, série mensal e gasto por categoria (12 meses) vêm das abas `*_STATS`, com cache de leitura atrelado ao carimbo da última reconstrução.
+- **Custo medido no mock (chamadas ao Sheets / células):**
+  - boot comum: 8 / 1.799, igual à versão anterior;
+  - boot que reconstrói: 44 / 9.345, uma vez por dia ou por compra.
+  - O custo do boot agora cresce com o número de **meses**, não de compras.
+- Removidos `cachedAnalytics_`, `invalidateAnalyticsCache_`, `monthlySpending_` e `spendingByCategory_` (substituídos).
+- Corrigida a chave da sincronização diária na limpeza de caches do reset (inclui a versão desde a 3.2.9).
+
+### Implantação
+- **Criar:** `Stats.gs`.
+- **Atualizar:** `Config.gs`, `Analytics.gs`, `code.gs`, `Imports.gs`, `Repository.gs`, `Reset.gs`, `Tests.gs`.
+- **Migração:** as abas novas são criadas automaticamente no primeiro acesso (ou por `migrateToLatestVersion()`). Depois, criar uma nova versão da implantação.
+
+## [3.2.10] — 2026-10-01 · schema 8
+
+### Adicionado
+- **Governança da documentação automatizada**: `dev/static-check.js` lê `APP.VERSION` e conta os testes reais (backend, frontend, E2E) e falha se README, CHANGELOG, ROADMAP ou `TEST_CHECKLIST.md` divergirem. Fonte única: o código.
+- **Feature flags** (`FEATURE_FLAGS` em Config.gs → chaves `FF_*` em CONFIG, seção *Configurações › Recursos*): OCR do Drive, IA, inteligência de preço, orçamento por categoria, comparar mercados, consumo, Home inteligente, desfazer, dados locais, fila offline. Backend recusa recursos desligados (`featureEnabled_`). *Redefinir predefinições* restaura os defaults.
+- **Ambientes DEV/PROD** (`Environment.gs`): `APP_ENV` em Script Properties, `setEnvironment('DEV'|'PROD')`, selo **DEV** no topo, ambiente no diagnóstico e no relatório; `dev/clasp-env.sh dev|prod [deploy]` publica o mesmo código em cada projeto após os testes.
+- **Observabilidade**: desfecho de cada chamada ao servidor (sucesso, timeout, erro, rollback) com taxa de falha por endpoint; tempos de confirmação de importação, consulta de código, NFC-e, OCR local e OCR do Drive no painel e no relatório.
+
+### Alterado
+- `ROADMAP.md` reescrito com a sequência 3.2.10 → 4.3 (sem receitas e validade) e as ressalvas técnicas (Service Worker inviável no HTML Service).
+- `TEST_CHECKLIST.md` e README alinhados.
+
+### Implantação
+- Criar `Environment.gs`. Atualizar `Config.gs`, `code.gs`, `DriveOcr.gs`, `AiExtract.gs`, `Tests.gs`, `App.html`, `Styles.html`, `Scripts_Core`, `Scripts_Perf`, `Scripts_Diagnostics`, `Scripts_Actions`, `Scripts_Render`, `Scripts_Scanner`, `Scripts_Ocr`, `Scripts_Review`, `Scripts_Init`. Flags novas entram em CONFIG automaticamente no primeiro acesso. Rodar `setEnvironment('PROD')` no projeto real. Nova versão da implantação.
 
 ## [3.2.9] — 2026-10-01 · schema 8
 

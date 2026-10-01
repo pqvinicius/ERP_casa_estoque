@@ -29,7 +29,7 @@ $('#ocrPrepareDialog').addEventListener('cancel',event=>{event.preventDefault();
 async function prepareReceiptImage(file){
   try{Ocr.bitmap?.close?.();Ocr.bitmap=await createImageBitmap(file);}catch(error){toast('Não foi possível abrir a imagem selecionada.','error');return;}
   Ocr.file={name:file.name||'foto',size:file.size};Ocr.rotation=0;$('#ocrMode').value='enhanced';$('#ocrCrop').checked=true;
-  const aiEnabled=Boolean(State.data?.integrations?.gemini?.enabled);$('#ocrRunAiButton').classList.toggle('hidden',!aiEnabled);$('#ocrAiNote').classList.toggle('hidden',!aiEnabled);
+  const aiEnabled=Boolean(State.data?.integrations?.gemini?.enabled)&&feature('AI_OCR');$('[data-action=ocr-run-drive]').classList.toggle('hidden',!feature('DRIVE_OCR'));$('#ocrRunAiButton').classList.toggle('hidden',!aiEnabled);$('#ocrAiNote').classList.toggle('hidden',!aiEnabled);
   openDialog('ocrPrepareDialog');drawOcrPreview();
 }
 
@@ -66,7 +66,7 @@ function preprocessReceipt(bitmap,options){
 
 async function runReceiptOcr(){
   const runId=++Ocr.runId,isCancelled=()=>Ocr.cancelled||runId!==Ocr.runId;Ocr.cancelled=false;
-  openDialog('ocrProgressDialog');updateOcrProgress('Preparando imagem',0.02);
+  openDialog('ocrProgressDialog');updateOcrProgress('Preparando imagem',0.02);const ocrStarted=performance.now();
   try{
     const canvas=preprocessReceipt(Ocr.bitmap,{rotation:Ocr.rotation,mode:$('#ocrMode').value,crop:$('#ocrCrop').checked,max:2000});if(isCancelled())return;
     updateOcrProgress('Carregando OCR',0.06);await loadScriptOnce(TESSERACT_URL,'Tesseract');if(isCancelled())return;
@@ -77,7 +77,7 @@ async function runReceiptOcr(){
     }
     updateOcrProgress('Lendo cupom',0.2);
     const result=await Ocr.worker.recognize(canvas,{rotateAuto:true});if(isCancelled())return;
-    Ocr.lastText=result.data.text||'';
+    Ocr.lastText=result.data.text||'';Perf.record('ocr_local',performance.now()-ocrStarted);
     updateOcrProgress('Interpretando',0.88);const parsed=parseReceiptText(Ocr.lastText,{source:'OCR'});
     updateOcrProgress('Associando produtos',0.94);
     closeDialog('ocrProgressDialog');

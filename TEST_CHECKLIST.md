@@ -1,4 +1,4 @@
-# Checklist pós-deploy (v3.2.8)
+# Checklist pós-deploy (v4.3.0)
 
 Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) e no dispositivo indicado.
 
@@ -6,7 +6,11 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 
 1. `migrateToLatestVersion()` → `ok: true`, `avisos: []`.
 2. `healthCheck()` → `ok: true`, `contagens.orfaos = 0`.
-3. `runRegressionTests()` → `failed: 0` (62 casos, planilhas temporárias; tokens e cotas reais são preservados).
+3. `runRegressionTests()` → `failed: 0` (87 casos, planilhas temporárias; tokens e cotas reais são preservados).
+
+4. No projeto DEV: `setEnvironment('DEV')` → o selo **DEV** aparece no topo. No real: `setEnvironment('PROD')` → sem selo.
+6. Depois da migração, as abas `PRODUCT_STATS`, `MONTHLY_STATS`, `CATEGORY_STATS` e `MARKET_STATS` existem; após abrir o app, têm linhas (se houver compras). *Diagnóstico* mostra "estatísticas: atualizadas hoje".
+5. *Configurações › Recursos*: desligar "OCR do Google Drive" → o botão some da foto do cupom; religar.
 
 ## 2. Estoque e desempenho percebido (celular)
 
@@ -60,3 +64,43 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 
 - Faça uma compra pelo modo mercado (ex.: 2 itens) e, depois, leia o QR/cupom dessa compra (com 1 item a mais). A revisão deve sugerir a compra (*Sim: data · mercado …*), os 2 itens como *Já registrado — não somar* e o item novo como *Somar tudo*. Ao confirmar, só o item novo entra no estoque, e o histórico mostra a mesma compra com 3 itens.
 - Leia a mesma NFC-e de novo: aviso "Esta NFC-e já foi importada…" e nada é somado. Escolher *Não — compra nova* pede confirmação antes de duplicar.
+
+## 10. Inteligência de preço e orçamento
+
+- Produto com ≥ 4 compras nos últimos 6 meses: *Detalhes de preço* mostra o card com mediana 6 m e faixa (BAIXO/NORMAL/ALTO); com menos, "Histórico insuficiente".
+- Preço por mercado mostra o número de observações; com amostra pequena, o app não aponta "mais barato".
+- *Configurações › Orçamento por categoria*: definir um valor → a Home mostra a barra; ≥ 80% amarela, ≥ 100% vermelha.
+- Hero da Home mostra "Projeção do mês"; com menos de 2 meses de histórico, aparece "projeção simples".
+- Compra muito acima do habitual: o resumo mostra o ticket mediano e a variação, sem bloquear nada.
+- Lista › *Comparar mercados para esta lista*: cada mercado mostra "baseada em N de M produtos"; o ranking só aparece com ≥ 3 produtos com preço em todos os mercados.
+
+## 11. Consumo, lista 2.0 e Home inteligente
+
+- Produto com 2+ compras espaçadas: detalhes mostram consumo/dia, cobertura, próxima compra e, se houver risco, "Comprar N". O estoque mostra "~N dias".
+- Item manual que fica com estoque baixo: na lista aparecem os dois motivos ("Adicionado por você" + "Estoque baixo"); a quantidade nunca diminui.
+- Com *Previsões* ligado e data da próxima compra definida, produtos que vão faltar antes entram com o motivo "Pode acabar antes da próxima compra".
+- Home › *Precisa de atenção*: no máximo 5 avisos; sem nada urgente, aparece "Nada urgente hoje".
+
+## 12. Casa: consumo, descarte, local e cestas
+
+- Abrir um produto: *Consumir 1* e *Acabou* baixam o estoque; em `MOVIMENTACOES`, `natureza = CONSUMO`.
+- *Descartar* 2 com motivo "Estragou": estoque cai 2; `DESCARTES` ganha a linha com valor estimado; Histórico mostra "Desperdício".
+- Definir *Local* = Freezer em alguns produtos → no Estoque › filtros, "Freezer" lista só eles.
+- Lista › *Cestas* › *Nova cesta* (ex.: Churrasco) → *Adicionar à lista*: itens que você já tem em quantidade suficiente são pulados; os demais aparecem com a etiqueta "Da cesta".
+
+## 13. Desfazer, importações e aprendizado
+
+- Tocar `+` num produto → toast "DESFAZER" → tocar: o estoque volta e a movimentação aparece como CORRECAO.
+- Remover item da lista → "DESFAZER" → o item volta (sem duplicar).
+- Importar o mesmo cupom do mesmo mercado duas vezes: na 2ª, os itens associados vêm como "aprendido neste mercado" (100%).
+- Cupom grande: "Revisar apenas pendências" esconde os itens de alta confiança.
+- Histórico › Importações: abrir uma importação mostra itens, ações, associações e o texto original.
+
+## 14. Local-first
+
+- Abrir o app, fechar e abrir de novo: a tela aparece na hora com "Dados salvos há … · atualizando…" e o aviso some após sincronizar.
+- Alterar um estoque em outro aparelho e reabrir neste: o valor atualizado aparece após a sincronização.
+- Modo avião e abrir o app: aparece "Sem conexão com o servidor: mostrando os dados salvos neste aparelho".
+- *Diagnóstico*: "Abrir com dados locais (IndexedDB)" com P95 < 800 ms.
+- Modo avião → tocar `+` em um produto: aparece "Sem conexão: ajuste guardado…" e a faixa "1 ajuste(s) aguardando conexão". Voltar a conexão: a faixa some e o valor na planilha aumenta **uma** vez.
+- Dois aparelhos: abrir o mesmo produto nos dois, salvar no primeiro e depois no segundo → o segundo pergunta "Alterado em outro aparelho".

@@ -1,12 +1,19 @@
 # Roadmap
 
-Ordem acordada. Nenhuma fase começa antes do gate da fase anterior. **Não otimizar sem dados de P50/P95.**
+Versão atual: `4.3.0` · schema 15. Sequência acordada (itens do plano de evolução, exceto **13 — receitas** e **14 — validade/lotes**, descartados pelo dono do produto).
 
-## Gate v3.2 — produção (em andamento)
+> Regra: cada versão só é considerada entregue com testes automatizados verdes, documentação alinhada (`node dev/static-check.js`) e entrada no `CHANGELOG.md`.
 
-`migrateToLatestVersion()` → `healthCheck()` → `runRegressionTests()` ✅ 44/44 (2026-09-29) → nova implantação → uso real → **baseline P50/P95**.
+## Gate de produção da fase 3.2 (ação do usuário)
 
-Coleta: **Configurações › Diagnóstico › Baseline de performance** (amostras persistidas no aparelho; status só aparece com ≥ 20 amostras por operação; botão *Copiar relatório*). Complemento servidor: `runPerformanceBenchmark()` no editor.
+Automático (feito a cada versão): `node dev/static-check.js`, `node dev/run-gas-tests.js`, `node dev/run-frontend-tests.js`, E2E.
+
+No projeto real, uma vez por versão publicada:
+1. `migrateToLatestVersion()` → `ok: true`, `avisos: []`;
+2. `healthCheck()` → `ok: true`;
+3. `runRegressionTests()` → `failed: 0` (contagem atual no README);
+4. nova versão da implantação;
+5. uso real por alguns dias → *Configurações › Diagnóstico › Copiar relatório* (P50/P95 e taxa de falha).
 
 | Métrica | Meta | Medido em |
 |---|---|---|
@@ -14,40 +21,38 @@ Coleta: **Configurações › Diagnóstico › Baseline de performance** (amostr
 | adjustStock | P50 < 1 s · P95 < 2,5 s | cliente (inclui transporte) |
 | saveMarket / saveSettings / finalizePurchase | P95 < 2,5 s | cliente |
 | Boot (abrir → tela pronta) | P50 < 2 s · P95 < 4 s | cliente |
+| Taxa de falha por endpoint | < 2% | cliente |
 
-Leitura do resultado: se o total do cliente estiver alto mas o servidor baixo, o gargalo é o **transporte** (`google.script.run`), que não se resolve otimizando `.gs` — só reduzindo o número de chamadas (já agrupadas) ou com cache local (v4). Se o servidor estiver alto, a quebra por etapa (`lockWait`, `readProducts`, `writeStock`, `syncSmartList`, `writeMovement`, `unlockFlush`) indica onde atacar. `adjustStock` com 3–4 s de backend e UI instantânea é utilizável, **desde que** o app não seja fechado com ajustes pendentes (o envio ao ocultar a página é best-effort).
+**Ainda pendente do gate:** relatório real de P50/P95 (só pode ser coletado no app publicado). Otimizações de tempo continuam bloqueadas até esses dados.
 
-## v3.3 — Analytics materializado
-Tabelas `PRODUCT_STATS` (incluir `last_unit_price`, `median_unit_price`, `p25/p75_unit_price`, `comparison_unit`), `MONTHLY_STATS`, `CATEGORY_STATS`, `MARKET_STATS` (campos definidos no PR de planejamento). Home e detalhes leem poucas linhas em vez de `COMPRAS` inteira.
-Pontos de projeto a decidir antes de codar:
-- **Atualização**: incremental na confirmação de compra (só produtos/mês tocados) + reconstrução completa idempotente (`rebuildStats()`) para correção. Mediana/percentis exigem o histórico do produto — ler `COMPRAS` filtrado custa uma leitura da aba; aceitável na finalização, não no `+`/`−`.
-- **Staleness**: estatísticas fora do caminho de estoque; nunca bloquear `adjustStock`.
-- `MARKET_STATS` mede **gasto**, não preço.
+## Sequência
 
-## ✅ v3.2.2 — Preço por kg / L / unidade (entregue)
-Base para v3.3–v3.5: estatísticas e comparações devem usar `preco_por_unidade` quando o produto tiver `unidade_comparacao`.
+| Versão | Escopo | Status |
+|---|---|---|
+| 3.2.10 | Governança: docs×versão×testes automatizado, feature flags, DEV/PROD, desfecho das chamadas | ✅ |
+| 3.3 | Analytics materializado: `PRODUCT_STATS`, `MONTHLY_STATS`, `CATEGORY_STATS`, `MARKET_STATS` | ✅ |
+| 3.4 | Price Intelligence (janelas 3/6/12 m, mediana, faixa), orçamento por categoria, projeção do mês, compras fora do padrão | ✅ |
+| 3.5 | Preço por mercado com amostra + comparador de cesta (cobertura "N de M produtos") | ✅ |
+| 3.6 | Consumo aparente, cobertura, data provável de falta | ✅ (entregue junto na 3.6.0) |
+| 3.7 | Lista inteligente 2.0: múltiplos motivos, quantidade = máximo das necessidades | ✅ (entregue junto na 3.6.0) |
+| 3.8 | Home inteligente: até 5 avisos | ✅ (entregue junto na 3.6.0) |
+| 3.9 | Cestas, consumo/descarte semânticos, desperdício, local do produto | ✅ |
+| 3.10 | Desfazer, histórico de importações, revisar só pendências, aprendizado OCR por mercado | ✅ |
+| 4.0 | IndexedDB: abrir com dados locais e sincronizar | ✅ |
+| 4.1 | Sync incremental (`getChangesSince`) | ✅ (entregue junto na 4.0.0) |
+| 4.2 | Concorrência: `expected_version` → `CONFLICT` em escritas absolutas (deltas de estoque continuam comutativos) | ✅ (entregue na 4.3.0) |
+| 4.3 | Outbox offline com `operation_id` idempotente | ✅ |
 
-## v3.4 — Price Intelligence
-Faixa por produto (≤ P25 baixo, P25–P75 normal, ≥ P75 alto) somente com `n ≥ 4` (idealmente mais). Tela do produto com último preço, variação vs. compra anterior, faixa e últimas compras por mercado. Ressalva: sem ajuste de inflação, históricos longos tendem a classificar preços recentes como "altos"; considerar janela móvel (ex.: 12 meses).
+## Decisões e ressalvas
 
-## v3.5 — Comparação correta entre mercados
-Cesta comparável: somente produtos comprados em ambos os mercados, preço = mediana recente por mercado **na mesma janela de tempo**; exibir "baseada em N produtos comuns" e não comparar com N pequeno.
+- **Janelas de preço** (3/6/12 meses) em vez do histórico inteiro: sem ajuste de inflação, o histórico longo faria todo preço novo parecer alto.
+- **Amostra sempre visível**: nenhuma afirmação do tipo "mercado X é mais barato" com 1 observação; faixas de preço exigem n ≥ 4.
+- **Consumo aparente ≠ consumo**: baseado em compras registradas; sempre exibido com esse aviso.
+- **Service Worker / PWA completa (item 26): fora do escopo.** O HTML Service serve o app num iframe sandbox em `*.googleusercontent.com`; não é possível registrar Service Worker nesse contexto. O ganho equivalente vem de IndexedDB (4.0) + outbox (4.3). Só faria sentido migrando o frontend para hospedagem própria.
+- **Arquitetura (item 27)**: `Repository.gs` já isola o Sheets; manter domínio → serviços → repositório. Migração de banco não está planejada.
 
-## v3.6 — Consumo aparente e cobertura
-Consumo aparente = quantidade comprada / período observado (compra ≠ consumo). Cobertura = estoque / consumo; déficit até a próxima compra → quantidade sugerida.
+## Próximos passos possíveis (não planejados)
 
-## v3.7 — Lista inteligente 2.0
-Um item por produto com `reasons = [ESTOQUE_BAIXO, RECORRENCIA, PREVISAO, MANUAL]` e quantidade = máximo das sugestões; sem duplicar item.
-
-## v3.8 — Home inteligente
-No máximo 5 insights (pode acabar, preço abaixo do histórico, orçamento, faltará antes da próxima compra).
-
-## v4 — Local-first
-- **v4.0** IndexedDB: render instantâneo do cache local, sync em seguida.
-- **v4.1** Sync incremental por `updated_at`/`version` (`last_sync_at` → somente alterados).
-- **v4.2** Concorrência: `expected_version` → `CONFLICT` para **escritas absolutas** (editar produto, zerar, configurações). Ajustes de estoque por **delta** comutam e não devem gerar conflito — manter a semântica atual de delta.
-- **v4.3** Outbox local com `operation_id` idempotente (o servidor precisa deduplicar por `operation_id` antes de habilitar reenvio automático).
-- **v4.4** Cestas (compra mensal, rápida, churrasco, limpeza, pet) → "Adicionar cesta à lista".
-
-## Arquitetura futura (sem pressa)
-`Repository.gs` já isola o Sheets. Se o Sheets virar gargalo: `Service → Repository → {GoogleSheetsRepository, FirestoreRepository}` sem reescrever regras de negócio.
+- Fila offline para itens de lista (exige ids temporários e reconciliação de duplicados).
+- Concorrência otimista também para configurações, categorias e mercados (hoje: último a salvar vence; risco baixo em uso doméstico).
+- Coletar o baseline real de P50/P95 da fase 4 (*Diagnóstico › Copiar relatório*) antes de qualquer otimização adicional.

@@ -7,6 +7,7 @@ function upsertProduct_(payload) {
   var categoryId = assertId_(payload.categoria_id, 'Categoria');
   var category = readTable_(TABLES.CATEGORIES, {skipIncomplete: true}).filter(function (item) { return String(item.categoria_id) === categoryId; })[0];
   assert_(category && truthy_(category.ativo), 'Selecione uma categoria ativa.');
+  var stockProvided = payload.estoque_atual !== undefined && payload.estoque_atual !== null && payload.estoque_atual !== '';
   var stock = Math.max(0, integer_(payload.estoque_atual, 0));
   var minimum = Math.max(0, integer_(payload.estoque_minimo, 0));
   var ideal = Math.max(0, integer_(payload.estoque_ideal, 0));
@@ -26,19 +27,22 @@ function upsertProduct_(payload) {
     unidade_padrao: text_(payload.unidade_padrao) || 'unidade', observacao: text_(payload.observacao),
     recorrente: truthy_(payload.recorrente), intervalo_dias: truthy_(payload.recorrente) ? Math.max(1, integer_(payload.intervalo_dias, 30)) : '',
     marca: text_(payload.marca), descricao_embalagem: text_(payload.descricao_embalagem),
-    unidade_comparacao: packageUnit.unit, conteudo_padrao: packageUnit.amount, atualizado_em: now_()
+    unidade_comparacao: packageUnit.unit, conteudo_padrao: packageUnit.amount, local_estoque: text_(payload.local_estoque).slice(0, 40), atualizado_em: now_()
   };
   var product, previousStock;
   if (id) {
     product = products.filter(function (item) { return String(item.produto_id) === id; })[0];
     assert_(product, 'Produto não encontrado.');
+    assertProductVersion_(product, payload);
     previousStock = integer_(product.estoque_atual, 0);
+    if (!stockProvided) { stock = previousStock; changes.estoque_atual = previousStock; }
+    changes.versao = integer_(product.versao, 0) + 1;
     Object.keys(changes).forEach(function (key) { product[key] = changes[key]; });
     writeRecords_(TABLES.PRODUCTS, [product]);
     if (previousStock !== stock) appendLog_(TABLES.MOVEMENTS, [movementRecord_(id, stock > previousStock ? 'ENTRADA' : 'SAIDA', Math.abs(stock - previousStock), previousStock, stock, 'EDICAO_PRODUTO', '', text_(payload.observacao))]);
   } else {
     id = uid_('PRD'); previousStock = 0;
-    product = changes; product.produto_id = id; product.criado_em = now_();
+    product = changes; product.produto_id = id; product.criado_em = now_(); product.versao = 1;
     product.ultima_compra = ''; product.ultimo_preco = ''; product.preco_medio = ''; product.ultimo_preco_unidade = '';
     appendObjects_(TABLES.PRODUCTS, [product]);
     if (stock) appendLog_(TABLES.MOVEMENTS, [movementRecord_(id, 'ENTRADA', stock, 0, stock, 'CADASTRO', '', 'Estoque inicial')]);
@@ -48,8 +52,34 @@ function upsertProduct_(payload) {
   return {product: decorateProduct_(product, categoryMap_()), lista_delta: publicListDelta_(listMutation, product), barcodes: barcodesForProduct_(id)};
 }
 
+/**
+ * Concorrência otimista (v4.2) para ESCRITAS ABSOLUTAS do produto (editar/arquivar).
+ * `versao` só muda nessas escritas — ajustes de estoque por delta são comutativos e não geram conflito.
+ * Cliente envia expected_version; divergência → erro com prefixo CONFLITO_VERSAO (sem gravar). force=true sobrescreve.
+ */
+function assertProductVersion_(product, payload) {
+  if (payload.expected_version === undefined || payload.expected_version === null || payload.expected_version === '' || truthy_(payload.force)) return;
+  var current = integer_(product.versao, 0), expected = integer_(payload.expected_version, -1);
+  if (current !== expected) throw new Error('CONFLITO_VERSAO: ' + product.produto + ' foi alterado em outro aparelho (versão ' + current + ', você editou a ' + expected + ').');
+}
+
+function getProduct_(productId) {
+  var product = findRecord_(TABLES.PRODUCTS, 'produto_id', assertId_(productId, 'Produto')); assert_(product, 'Produto não encontrado.');
+  return decorateProduct_(product, categoryMap_());
+}
+
+/** Natureza a partir da origem: compra/importação → COMPRA; edição → CORRECAO; − e Zerou → CONSUMO; descarte → PERDA; resto → AJUSTE. */
+function movementNature_(origin, type) {
+  origin = upper_(origin);
+  if (origin === 'COMPRA' || origin === 'COMPRA_RAPIDA' || origin.indexOf('IMPORT_') === 0) return 'COMPRA';
+  if (origin === 'EDICAO_PRODUTO' || origin === 'DESFAZER') return 'CORRECAO';
+  if (origin === 'DESCARTE') return 'PERDA';
+  if (origin === 'ZEROU' || origin === 'CONSUMO' || (origin === 'AJUSTE_APP' && upper_(type) === 'SAIDA')) return 'CONSUMO';
+  return 'AJUSTE';
+}
+
 function movementRecord_(productId, type, quantity, before, after, origin, referenceId, note) {
-  return {movimentacao_id: uid_('MOV'), data_hora: now_(), produto_id: productId, tipo: type, quantidade: quantity, estoque_antes: before, estoque_depois: after, origem: origin, referencia_id: referenceId || '', observacao: note || ''};
+  return {movimentacao_id: uid_('MOV'), data_hora: now_(), produto_id: productId, tipo: type, quantidade: quantity, estoque_antes: before, estoque_depois: after, origem: origin, referencia_id: referenceId || '', observacao: note || '', natureza: movementNature_(origin, type)};
 }
 
 function appendMovement_(productId, type, quantity, before, after, origin, referenceId, note) {
@@ -64,7 +94,7 @@ function setProductArchived_(productId, archived) {
   if (!archived) assert_(!products.some(function (item) {
     return String(item.produto_id) !== productId && truthy_(item.ativo) && normalizeName_(item.produto) === normalizeName_(product.produto);
   }), 'Já existe um produto ativo com esse nome.');
-  product.ativo = !archived; product.atualizado_em = now_();
+  product.ativo = !archived; product.atualizado_em = now_(); product.versao = integer_(product.versao, 0) + 1;
   writeRecords_(TABLES.PRODUCTS, [product]);
   var removed = archived ? removePendingForProduct_(productId) : [];
   var listMutation = archived ? {action: 'NONE', item: null} : syncSmartListForProduct_(product, null, true);
@@ -79,6 +109,7 @@ function decorateProduct_(product, categories) {
   copy.ultimo_preco = number_(product.ultimo_preco); copy.preco_medio = number_(product.preco_medio);
   copy.favorito = truthy_(product.favorito); copy.lista_auto = truthy_(product.lista_auto); copy.recorrente = truthy_(product.recorrente); copy.ativo = truthy_(product.ativo);
   copy.stock_status = stockStatus_(copy.estoque_atual, copy.estoque_minimo, copy.estoque_ideal);
+  copy.local_estoque = text_(product.local_estoque); copy.versao = integer_(product.versao, 0);
   copy.unidade_comparacao = text_(product.unidade_comparacao); copy.conteudo_padrao = number_(product.conteudo_padrao, 0) || '';
   copy.ultimo_preco_unidade = number_(product.ultimo_preco_unidade, 0) || '';
   return copy;
@@ -90,6 +121,7 @@ function decorateListItem_(item, product, categories) {
   copy.categoria_id = product ? product.categoria_id : ''; copy.ultimo_preco = product ? number_(product.ultimo_preco) : 0;
   copy.quantidade = integer_(item.quantidade, 1);
   copy.valor_estimado = roundMoney_(copy.quantidade * copy.ultimo_preco);
+  copy.motivos = listReasons_(item);
   return copy;
 }
 

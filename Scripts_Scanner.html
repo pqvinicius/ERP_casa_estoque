@@ -116,7 +116,8 @@ function showUnknownBarcode(value){
   $('#barcodeResultContent').innerHTML=`<div class="chart-card"><p class="meta">Código lido</p><h3>${esc(value)}</h3><p id="barcodeLookupStatus"><span class="spinner"></span> Buscando dados do produto nas fontes gratuitas…</p><div id="barcodeLookupResult"></div></div>${actions}`;
   openDialog('barcodeResultDialog');
   if(!/^\d{8,14}$/.test(value)){$('#barcodeLookupStatus').textContent='Nenhum produto usa este código.';return;}
-  server('lookupBarcodeInfo',value,opts({timeout:25000})).then(info=>{
+  const lookupStarted=performance.now();
+  server('lookupBarcodeInfo',value,opts({timeout:25000})).then(info=>{Perf.record('lookupBarcodeInfo',performance.now()-lookupStarted);
     if(State.pendingBarcode?.value!==value)return;State.pendingBarcode.info=info;
     const status=$('#barcodeLookupStatus');if(!status)return;
     const notes=(info.notes||[]).length?` (${info.notes.join(' ')})`:'';
@@ -138,7 +139,8 @@ async function handleNfceQr(raw){
   $('#nfceContent').innerHTML=`<div class="chart-card"><p class="meta">${info.chave?`Chave: ${esc(info.chave.replace(/(\d{4})(?=\d)/g,'$1 '))}`:'Chave não encontrada no QR'}</p><p class="meta">${[info.uf&&`UF ${esc(info.uf)}`,info.cnpj&&`CNPJ ${esc(info.cnpj)}`,info.ano_mes&&`Emissão ${esc(info.ano_mes)}`].filter(Boolean).join(' · ')}</p><p id="nfceStatus"><span class="spinner"></span> ${info.url?'Consultando o portal público gratuito…':'O QR não contém URL de consulta.'}</p></div><div id="nfceActions"></div>`;
   openDialog('nfceDialog');
   let outcome={status:'NO_URL',message:'O QR não contém endereço de consulta.'};
-  if(info.url)try{outcome=await server('fetchNfcePublic',info.url,opts({timeout:40000}));}catch(error){outcome={status:'UNAVAILABLE',message:error.message};}
+  const fetchStarted=performance.now();
+  if(info.url)try{outcome=await server('fetchNfcePublic',info.url,opts({timeout:40000}));Perf.record('fetchNfcePublic',performance.now()-fetchStarted);}catch(error){outcome={status:'UNAVAILABLE',message:error.message};}
   if(outcome.status==='OK'||outcome.status==='TEXT'){
     const parsed=outcome.status==='OK'?fromNfceStructured(outcome.purchase):parseReceiptText(outcome.text,{source:'NFCE'});
     parsed.cnpj=parsed.cnpj||info.cnpj||'';

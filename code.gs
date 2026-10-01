@@ -26,25 +26,57 @@ function mutation_(operation, callback, timeoutMs) {
 
 /* ------------------------------ Boot ------------------------------ */
 
+/** Sincronização após abrir com dados locais (v4): mesmos passos do boot, produtos só alterados. */
+function getChangesSince(payload) {
+  var perf = perf_('getChangesSince');
+  ensureAppReady_(); perf.mark('ensureReady');
+  ensureStatsFresh_(); perf.mark('stats');
+  syncSmartListDaily_(); perf.mark('dailySync');
+  resetRepositoryMemo_();
+  var data = changesSince_(payload); perf.mark('build');
+  data.integrations = integrationStatus_(); data.env = appEnvironment_(); data.features = publicFeatureFlags_();
+  data.perf = perf.done();
+  return data;
+}
+
 function getAppData() {
   var perf = perf_('getAppData');
   ensureAppReady_(); perf.mark('ensureReady');
+  ensureStatsFresh_(); perf.mark('stats');
   syncSmartListDaily_(); perf.mark('dailySync');
   resetRepositoryMemo_();
   var data = buildAppData_(); perf.mark('build');
   data.integrations = integrationStatus_();
+  data.env = appEnvironment_(); data.features = publicFeatureFlags_();
   data.perf = perf.done();
   return data;
 }
 
 /* ------------------------------ Estoque ------------------------------ */
 
-function adjustStock(productId, delta, setToZero) { return adjustStockFast_(productId, delta, setToZero); }
+/** options.origin aceita somente 'DESFAZER' (desfazer = delta inverso, registrado como CORRECAO). */
+function adjustStock(productId, delta, setToZero, options) {
+  options = options || {};
+  var safe = {operation_id: text_(options.operation_id)};
+  if (upper_(options.origin) === 'DESFAZER') { safe.origin = 'DESFAZER'; safe.note = 'Desfeito pelo usuário'; }
+  return adjustStockFast_(productId, delta, setToZero, safe);
+}
+function getProduct(productId) { return getProduct_(productId); }
 function getStockSnapshot(productId) { return stockSnapshot_(productId); }
+function consumeStock(productId, quantity, finished) { return consumeStock_(productId, quantity, finished); }
+function discardStock(payload) { return discardStock_(payload); }
+function getWasteSummary() { return wasteSummary_(); }
+
+/* ------------------------------ Cestas ------------------------------ */
+
+function getBaskets() { return listBaskets_(); }
+function saveBasket(payload) { return mutation_('saveBasket', function () { return saveBasket_(payload); }); }
+function archiveBasket(basketId) { return mutation_('archiveBasket', function () { return archiveBasket_(basketId); }); }
+function addBasketToList(basketId, options) { return mutation_('addBasketToList', function () { return addBasketToList_(basketId, options); }); }
 
 /* ------------------------------ Produtos ------------------------------ */
 
-function saveProduct(payload) { return mutation_('saveProduct', function () { return upsertProduct_(payload); }); }
+function saveProduct(payload) { var result = mutation_('saveProduct', function () { return upsertProduct_(payload); }); markStatsDirty_(); return result; }
 function setProductArchived(productId, archived) { return mutation_('setProductArchived', function () { return setProductArchived_(productId, archived); }); }
 function addProduct(payload) { return saveProduct(payload); }
 function archiveProduct(productId) { return setProductArchived(productId, true); }
@@ -52,6 +84,7 @@ function archiveProduct(productId) { return setProductArchived(productId, true);
 /* ------------------------------ Lista ------------------------------ */
 
 function saveListItem(payload) { return mutation_('saveListItem', function () { return upsertListItem_(payload); }); }
+function restoreListItem(listId) { return mutation_('restoreListItem', function () { return restoreListItem_(listId); }); }
 function removeFromList(listId) { return mutation_('removeFromList', function () { return setListStatus_(listId, LIST_STATUS.REMOVED); }); }
 
 /* ------------------------------ Categorias e mercados ------------------------------ */
@@ -59,6 +92,7 @@ function removeFromList(listId) { return mutation_('removeFromList', function ()
 function saveCategory(payload) { return mutation_('saveCategory', function () { return upsertCategory_(payload); }); }
 function reorderCategories(categoryIds) { return mutation_('reorderCategories', function () { return {categories: reorderCategories_(categoryIds)}; }); }
 function setCategoryArchived(categoryId, archived) { return mutation_('setCategoryArchived', function () { return setCategoryArchived_(categoryId, archived); }); }
+function saveCategoryBudgets(payload) { return mutation_('saveCategoryBudgets', function () { return saveCategoryBudgets_(payload); }); }
 function saveMarket(payload) { return mutation_('saveMarket', function () { return upsertMarket_(payload); }); }
 function setMarketArchived(marketId, archived) { return mutation_('setMarketArchived', function () { return setMarketArchived_(marketId, archived); }); }
 
@@ -90,19 +124,20 @@ function cancelPurchaseSession(sessionId) {
 
 function finalizePurchase(payload) {
   var result = mutation_('finalizePurchase', function () { return finalizePurchase_(payload); }, 30000);
-  invalidateAnalyticsCache_();
+  markStatsDirty_();
   return result;
 }
 
 function recordQuickPurchase(payload) {
   var result = mutation_('recordQuickPurchase', function () { return recordQuickPurchase_(payload); }, 30000);
-  invalidateAnalyticsCache_();
+  markStatsDirty_();
   return result;
 }
 
 /* ------------------------------ Consultas ------------------------------ */
 
 function getProductDetails(productId) { return buildProductDetails_(productId); }
+function compareBasket(payload) { assert_(featureEnabled_('BASKET_COMPARE'), 'A comparação de mercados está desligada em Configurações › Recursos.'); return compareBasket_(payload); }
 function getPurchaseDetails(sessionId) { return buildPurchaseDetails_(sessionId); }
 function getArchivedRecords() { return buildArchivedRecords_(); }
 
@@ -123,6 +158,8 @@ function setBarcodeActive(barcodeId, active) { return mutation_('setBarcodeActiv
 function recordBarcodeScan(payload) { return mutation_('recordBarcodeScan', function () { return recordBarcodeScan_(payload); }); }
 function completeBarcodeImport(importId, productId) { return mutation_('completeBarcodeImport', function () { return completeBarcodeImport_(importId, productId); }); }
 function getImportReferenceData() { return importReferenceData_(); }
+function getImportHistory(limit) { return importHistory_(limit); }
+function getImportDetails(importId) { return importDetails_(importId); }
 function getImportMatchContext(payload) { return importMatchContext_(payload); }
 function saveImportDraft(payload) { return mutation_('saveImportDraft', function () { return saveImportDraft_(payload); }); }
 function cancelImport(importId) { return mutation_('cancelImport', function () { return cancelImport_(importId); }); }
@@ -141,29 +178,33 @@ function saveIntegrationSettings(payload) { return saveIntegrationSettings_(payl
 
 /* ------------------------------ Diagnóstico ------------------------------ */
 
+function rebuildStatsNow() { return rebuildStats(); }
+
 function getDiagnostics() {
-  var cache = CacheService.getScriptCache(), keys = {categorias: referenceCacheKey_(TABLES.CATEGORIES), mercados: referenceCacheKey_(TABLES.MARKETS), config: referenceCacheKey_(TABLES.CONFIG), analytics: 'ANALYTICS_' + spreadsheetKey_()}, status = {};
+  var cache = CacheService.getScriptCache(), keys = {categorias: referenceCacheKey_(TABLES.CATEGORIES), mercados: referenceCacheKey_(TABLES.MARKETS), config: referenceCacheKey_(TABLES.CONFIG)}, status = {};
   var found = {}; try { found = cache.getAll(Object.keys(keys).map(function (key) { return keys[key]; })); } catch (error) {}
   Object.keys(keys).forEach(function (key) { status[key] = found[keys[key]] ? 'em cache' : 'vazio'; });
+  status.estatisticas = statsAreFresh_() ? 'atualizadas hoje' : 'pendentes (recalculam na próxima leitura)';
   var config = configMap_();
-  return {app_version: APP.VERSION, schema_version: APP.SCHEMA_VERSION, config_app_version: serializeValue_(config.APP_VERSION), config_schema_version: serializeValue_(config.SCHEMA_VERSION), cache: status, performance: performanceStats_(), time_zone: APP.TIME_ZONE};
+  return {env: appEnvironment_(), app_version: APP.VERSION, schema_version: APP.SCHEMA_VERSION, config_app_version: serializeValue_(config.APP_VERSION), config_schema_version: serializeValue_(config.SCHEMA_VERSION), cache: status, performance: performanceStats_(), time_zone: APP.TIME_ZONE};
 }
 
 /** Mapa explícito usado pelo healthCheck para garantir que todo endpoint chamado pelo frontend existe. */
 function publicEndpointMap_() {
   return {
-    getAppData: typeof getAppData === 'function', adjustStock: typeof adjustStock === 'function', getStockSnapshot: typeof getStockSnapshot === 'function',
-    saveProduct: typeof saveProduct === 'function', setProductArchived: typeof setProductArchived === 'function',
+    getAppData: typeof getAppData === 'function', getChangesSince: typeof getChangesSince === 'function', adjustStock: typeof adjustStock === 'function', getStockSnapshot: typeof getStockSnapshot === 'function', consumeStock: typeof consumeStock === 'function', discardStock: typeof discardStock === 'function', getWasteSummary: typeof getWasteSummary === 'function',
+    getBaskets: typeof getBaskets === 'function', saveBasket: typeof saveBasket === 'function', archiveBasket: typeof archiveBasket === 'function', addBasketToList: typeof addBasketToList === 'function',
+    saveProduct: typeof saveProduct === 'function', getProduct: typeof getProduct === 'function', setProductArchived: typeof setProductArchived === 'function',
     saveListItem: typeof saveListItem === 'function', removeFromList: typeof removeFromList === 'function',
     saveCategory: typeof saveCategory === 'function', reorderCategories: typeof reorderCategories === 'function', setCategoryArchived: typeof setCategoryArchived === 'function',
-    saveMarket: typeof saveMarket === 'function', setMarketArchived: typeof setMarketArchived === 'function', saveSettings: typeof saveSettings === 'function',
+    saveMarket: typeof saveMarket === 'function', saveCategoryBudgets: typeof saveCategoryBudgets === 'function', setMarketArchived: typeof setMarketArchived === 'function', saveSettings: typeof saveSettings === 'function',
     resetPreferencesToDefaults: typeof resetPreferencesToDefaults === 'function', resetAllDataPreserveCategories: typeof resetAllDataPreserveCategories === 'function',
     startPurchaseSession: typeof startPurchaseSession === 'function', cancelPurchaseSession: typeof cancelPurchaseSession === 'function',
     finalizePurchase: typeof finalizePurchase === 'function', recordQuickPurchase: typeof recordQuickPurchase === 'function',
-    getProductDetails: typeof getProductDetails === 'function', getPurchaseDetails: typeof getPurchaseDetails === 'function', getArchivedRecords: typeof getArchivedRecords === 'function',
+    getProductDetails: typeof getProductDetails === 'function', compareBasket: typeof compareBasket === 'function', getPurchaseDetails: typeof getPurchaseDetails === 'function', getArchivedRecords: typeof getArchivedRecords === 'function',
     findProductByBarcode: typeof findProductByBarcode === 'function', lookupBarcodeInfo: typeof lookupBarcodeInfo === 'function', saveProductBarcode: typeof saveProductBarcode === 'function', setBarcodeActive: typeof setBarcodeActive === 'function',
     recordBarcodeScan: typeof recordBarcodeScan === 'function', completeBarcodeImport: typeof completeBarcodeImport === 'function',
-    getImportReferenceData: typeof getImportReferenceData === 'function', getImportMatchContext: typeof getImportMatchContext === 'function', saveImportDraft: typeof saveImportDraft === 'function', cancelImport: typeof cancelImport === 'function',
+    getImportReferenceData: typeof getImportReferenceData === 'function', getImportHistory: typeof getImportHistory === 'function', getImportDetails: typeof getImportDetails === 'function', restoreListItem: typeof restoreListItem === 'function', getImportMatchContext: typeof getImportMatchContext === 'function', saveImportDraft: typeof saveImportDraft === 'function', cancelImport: typeof cancelImport === 'function',
     confirmImportedPurchase: typeof confirmImportedPurchase === 'function', parseNfceQr: typeof parseNfceQr === 'function', fetchNfcePublic: typeof fetchNfcePublic === 'function', parseNfceText: typeof parseNfceText === 'function',
     ocrImageWithDrive: typeof ocrImageWithDrive === 'function', extractReceiptWithAi: typeof extractReceiptWithAi === 'function', getIntegrationStatus: typeof getIntegrationStatus === 'function', saveIntegrationSettings: typeof saveIntegrationSettings === 'function',
     getDiagnostics: typeof getDiagnostics === 'function', createBackup: typeof createBackup === 'function', createWeeklyBackupTrigger: typeof createWeeklyBackupTrigger === 'function',

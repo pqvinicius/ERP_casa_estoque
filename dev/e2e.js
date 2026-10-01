@@ -7,7 +7,7 @@ const path = require('path'), fs = require('fs');
 const {chromium} = require('playwright');
 const {createApp} = require('./e2e-server');
 const shots = process.env.E2E_SHOTS || path.join(__dirname, 'screenshots');
-const results = [];
+const results = [], pageErrors = [];
 let currentPage = null;
 async function test(name, fn) {
   const started = Date.now();
@@ -15,7 +15,7 @@ async function test(name, fn) {
   catch (error) {
     let context = '';
     try { context = await currentPage.evaluate(() => ' | diálogos=' + [...document.querySelectorAll('dialog[open]')].map(d => d.id).join(',') + ' toasts=' + [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' / ') + ' erros=' + [...document.querySelectorAll('.form-error:not(.hidden)')].map(e => e.id + ':' + e.textContent).join(' / ')); } catch (e) {}
-    results.push(['FALHOU', name, error.message.split('\n')[0] + context, Date.now() - started]);
+    results.push(['FALHOU', name, (process.env.E2E_STACK ? error.stack : error.message.split('\n')[0]) + context, Date.now() - started]);
   }
   try { await currentPage.evaluate(() => document.querySelectorAll('dialog[open]').forEach(d => d.close())); } catch (e) {}
 }
@@ -62,7 +62,7 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
 
   const page = await openPage();
   currentPage = page;
-  page.on('pageerror', error => console.log('pageerror:', error.message));
+  page.on('pageerror', error => { pageErrors.push(error.message); console.log('pageerror:', error.message); });
   await test('T1. startup não carrega ZXing/Tesseract nem aciona câmera', async () => {
     assert(!external.some(u => /zxing|tesseract/i.test(u)), 'Biblioteca pesada no startup: ' + external.filter(u => /zxing|tesseract/i.test(u)));
     assert(await page.evaluate(() => window.__gum) === 0, 'getUserMedia chamado no startup');
@@ -346,14 +346,15 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     await page.evaluate(pid => { State.data.list = State.data.list.filter(i => i.produto_id !== pid); renderMarket(); }, ovos);
     backend.resetRepositoryMemo_(); backend.readTable_('LISTA_COMPRAS').filter(i => i.produto_id === ovos && i.status === 'PENDENTE').forEach(i => backend.updateRecord_('LISTA_COMPRAS', 'lista_id', i.lista_id, {status: 'REMOVIDO'}));
     const ovosBefore = stockOf('Ovos');
-    await page.click('[data-action=market-add-product]'); await page.type('#marketAddSearch', 'ovo');
+    await page.click('[data-action=market-add-product]'); await page.waitForFunction(() => document.activeElement && document.activeElement.id === 'marketAddSearch', null, {timeout: 3000}); await page.type('#marketAddSearch', 'ovo');
     await page.waitForSelector('#marketAddResults [data-action=market-add-pick]', {timeout: 3000});
     await page.click(`#marketAddResults [data-id="${ovos}"]`);
     await page.fill('#marketAddForm [name=quantidade]', '2'); await page.fill('#marketAddForm [name=preco_unitario]', '15.5');
     await page.click('#marketAddButton'); await page.waitForFunction(() => !document.querySelector('#marketAddDialog').open, null, {timeout: 5000});
     const added = await page.evaluate(pid => { const item = State.data.list.find(i => i.produto_id === pid); const draft = item && State.market.items[item.lista_id]; return item && draft && {selected: draft.selected, q: draft.quantity, p: draft.price}; }, ovos);
     assert(added && added.selected && added.q === 2 && added.p === 15.5, 'item não entrou marcado no carrinho: ' + JSON.stringify(added));
-    await page.click('[data-action=market-add-product]'); await page.type('#marketAddSearch', 'Guardanapo'); await page.fill('#marketAddForm [name=preco_unitario]', '3.99');
+    await page.click('[data-action=market-add-product]'); await page.waitForFunction(() => document.activeElement && document.activeElement.id === 'marketAddSearch', null, {timeout: 3000});
+    await page.fill('#marketAddSearch', 'Guardanapo'); await page.fill('#marketAddForm [name=preco_unitario]', '3.99');
     await page.click('#marketAddDialog .dialog-actions [data-action=market-add-new-product]');
     await page.waitForSelector('#productDialog[open]'); const carried = await page.inputValue('#productNameInput'); assert(carried === 'Guardanapo', 'nome não levado ao cadastro: ' + JSON.stringify(carried));
     await page.selectOption('#productForm [name=categoria_id]', 'CAT012'); await page.click('#productForm [type=submit]');
@@ -476,6 +477,127 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     const out = await page.evaluate(() => ({eq: stockStatus({estoque_atual: 2, estoque_minimo: 2, estoque_ideal: 2}), below: stockStatus({estoque_atual: 1, estoque_minimo: 2, estoque_ideal: 2}), atIdeal: stockStatus({estoque_atual: 3, estoque_minimo: 2, estoque_ideal: 3}), near: stockStatus({estoque_atual: 3, estoque_minimo: 2, estoque_ideal: 6})}));
     assert(out.eq === 'healthy' && out.below === 'low' && out.atIdeal === 'healthy' && out.near === 'warning', JSON.stringify(out));
   });
+  await test('T41. governança: Recursos liga/desliga (OCR do Drive), selo de ambiente e desfecho das chamadas', async () => {
+    assert(await page.evaluate(() => document.querySelector('#envBadge').classList.contains('hidden') && State.data.env === 'PROD'), 'selo DEV visível em PROD');
+    await page.click('[data-action=open-settings]'); await page.waitForSelector('#settingsDialog[open]');
+    await page.evaluate(() => { document.querySelector('.feature-flags').open = true; });
+    await page.uncheck('#featureFlags [name=FF_DRIVE_OCR]', {force: true});
+    await page.click('#saveSettingsButton'); await page.waitForFunction(() => State.data.config.FF_DRIVE_OCR === false, null, {timeout: 6000});
+    await page.click('#settingsDialog [data-close-dialog=settingsDialog]');
+    await page.evaluate(async () => { const c = document.createElement('canvas'); c.width = 50; c.height = 50; const blob = await new Promise(r => c.toBlob(r, 'image/png')); await prepareReceiptImage(new File([blob], 'x.png', {type: 'image/png'})); });
+    assert(!(await page.isVisible('[data-action=ocr-run-drive]')), 'botão do Drive visível com a flag desligada');
+    await page.click('#ocrPrepareDialog [data-action=cancel-ocr]');
+    const outcomes = await page.evaluate(() => Perf.outcomes());
+    assert(outcomes.some(o => o.method === 'saveSettings' && o.success >= 1), 'desfecho não registrado: ' + JSON.stringify(outcomes.slice(0, 3)));
+    await page.evaluate(() => server('saveSettings', {FF_DRIVE_OCR: true}).then(r => { State.data.config = {...State.data.config, ...r.config}; }));
+  });
+  await test('T42. Price Intelligence nos detalhes, orçamento por categoria na Home e contexto da compra', async () => {
+    const name = await page.evaluate(() => State.data.products[0].produto), id = productId(name), day = d => new Date(Date.now() - d * 86400000).toISOString().slice(0, 10);
+    [[100, 10], [70, 11], [40, 12], [10, 13], [1, 9]].forEach(([d, price]) => backend.confirmImportedPurchase({tipo: 'MANUAL', data: day(d), estabelecimento: 'Bahamas', items: [{description: name, produto_id: id, quantity: 1, unit_price: price, total_price: price}]}));
+    await page.evaluate(i => showProductDetails(i), id); await page.waitForSelector('#detailsDialog[open] .price-intel', {timeout: 8000});
+    const card = await page.$eval('#detailsContent .price-intel', el => el.innerText);
+    assert(/Mediana 6 meses/.test(card) && /Faixa histórica: (BAIXO|NORMAL|ALTO)/.test(card) && /\d+ preço\(s\) em 6 meses/.test(card) && /vs compra anterior/.test(card), card);
+    assert(/Amostra ainda pequena|menor mediana/.test(await page.textContent('#detailsContent')), 'preço por mercado sem amostra');
+    await page.click('#detailsDialog [data-close-dialog=detailsDialog]');
+    const category = await page.evaluate(i => productById(i).categoria_id, id);
+    await page.click('[data-action=open-settings]'); await page.waitForSelector('#settingsDialog[open]');
+    await page.fill(`#categoryBudgetFields [name="${category}"]`, '50');
+    await page.click('#saveCategoryBudgetsButton'); await page.waitForFunction(() => (State.data.category_budgets || []).length >= 1, null, {timeout: 6000});
+    await page.click('#settingsDialog [data-close-dialog=settingsDialog]'); await page.click('[data-nav=home]');
+    const budgets = await page.textContent('#categoryBudgets');
+    assert(/Orçamento por categoria/.test(budgets) && /R\$\s?50,00/.test(budgets), budgets);
+    const projected = await page.evaluate(() => Number(State.data.projection && State.data.projection.valor) > 0);
+    assert(/Projeção do mês/.test(await page.textContent('#heroSummary')) === projected, 'projeção: exibida só com gasto no mês');
+  });
+  await test('T43. comparar mercados para a lista: cobertura por mercado e aviso', async () => {
+    await page.click('[data-nav=list]'); await page.waitForSelector('#compareBasketButton:not(.hidden)', {timeout: 5000});
+    await page.click('#compareBasketButton'); await page.waitForSelector('#detailsDialog[open]', {timeout: 8000});
+    const text = await page.textContent('#detailsContent');
+    assert(/baseada em \d+ de \d+ produtos|Sem histórico suficiente/.test(text) && /(mediana do preço pago|Ainda não há preços)/.test(text), text.slice(0, 300));
+    await page.click('#detailsDialog [data-close-dialog=detailsDialog]');
+  });
+  await test('T44. Home "Precisa de atenção" (≤ 5) e motivos na lista', async () => {
+    await page.click('[data-nav=home]');
+    const insights = await page.$$eval('#alerts .insight', els => els.length);
+    const heading = await page.textContent('#alerts');
+    assert(/Precisa de atenção/.test(heading) && insights <= 5 && (insights > 0 || /Nada urgente/.test(heading)), heading.slice(0, 200));
+    await page.click('[data-nav=list]');
+    const chips = await page.$$eval('#shoppingList .reason-chip', els => els.map(e => e.textContent));
+    assert(chips.length > 0 && chips.every(t => /Estoque baixo|Adicionado por você|Pode acabar|recorrente/i.test(t)), 'motivos: ' + chips.slice(0, 5).join(' | '));
+  });
+  await test('T45. casa: Consumir 1 e Descartar no produto; cesta criada e adicionada à lista', async () => {
+    const product = await page.evaluate(() => { const p = State.data.products.find(x => x.estoque_atual >= 3); return {id: p.produto_id, name: p.produto}; });
+    product.stock = stockOf(product.name);
+    await page.evaluate(id => openProduct(productById(id)), product.id); await page.waitForSelector('#productQuickActions:not(.hidden)');
+    await page.click('[data-action=consume-one]');
+    await page.waitForFunction(([id, s]) => productById(id).estoque_atual === s - 1, [product.id, product.stock], {timeout: 8000}).catch(async () => { throw new Error('consumo: ' + JSON.stringify(await page.evaluate(([id]) => ({stock: productById(id).estoque_atual, queue: StockSync.queues[id], toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent), log: window.__rpcLog.slice(-4).map(e => e.method)}), [product.id])) + ' esperado ' + (product.stock - 1)); });
+    await page.click('[data-action=open-discard]'); await page.waitForSelector('#discardDialog[open]');
+    await page.fill('#discardForm [name=quantidade]', '1'); await page.click('#discardButton');
+    await page.waitForFunction(([id, s]) => productById(id).estoque_atual === s - 2, [product.id, product.stock], {timeout: 8000});
+    backend.resetRepositoryMemo_();
+    const natures = backend.readTable_('MOVIMENTACOES').filter(m => m.produto_id === product.id).slice(-2).map(m => m.natureza);
+    assert(natures.join() === 'CONSUMO,PERDA' && stockOf(product.name) === product.stock - 2, 'naturezas: ' + natures.join());
+    await page.click('#productDialog [data-close-dialog=productDialog]');
+    await page.click('[data-nav=list]'); await page.click('[data-action=open-baskets]'); await page.waitForSelector('#basketsDialog[open]');
+    await page.click('[data-action=new-basket]'); await page.waitForSelector('#basketEditorDialog[open]');
+    await page.fill('#basketForm [name=nome]', 'Café da manhã');
+    const target = await page.evaluate(() => State.data.products.find(p => !State.data.list.some(i => i.produto_id === p.produto_id)).produto_id);
+    await page.selectOption('#basketItems [data-basket-field=produto_id]', target); await page.fill('#basketItems [data-basket-field=quantidade]', '50');
+    await page.click('#saveBasketButton'); await page.waitForSelector('#basketsList [data-action=add-basket]', {timeout: 8000});
+    await page.click('#basketsList [data-action=add-basket]');
+    await page.waitForFunction(id => State.data.list.some(i => i.produto_id === id && listReasonsOf(i).includes('CESTA')), target, {timeout: 8000});
+    await page.click('#basketsDialog [data-close-dialog=basketsDialog]');
+    await noAppDataSinceBoot(page);
+  });
+  await test('T46. desfazer: ajuste de estoque e remoção da lista voltam com um toque; histórico de importações', async () => {
+    await page.click('[data-nav=stock]');
+    const id = await page.evaluate(() => document.querySelector('[data-product-card] [data-action=stock][data-delta="1"]').dataset.id);
+    const name = await page.evaluate(i => productById(i).produto, id), before = stockOf(name);
+    await page.evaluate(() => document.querySelectorAll('.undo-toast').forEach(t => t.remove()));
+    await page.click(`[data-product-card="${id}"] [data-action=stock][data-delta="1"]`);
+    await page.waitForFunction(n => [...document.querySelectorAll('.undo-toast')].some(t => t.textContent.includes(n)), name, {timeout: 6000});
+    assert(stockOf(name) === before + 1, 'ajuste não persistiu');
+    await page.click('.undo-toast button'); await page.waitForFunction(i => [...document.querySelectorAll('.toast')].some(t => /desfeito/.test(t.textContent)), id, {timeout: 6000});
+    assert(stockOf(name) === before, 'desfazer não voltou o estoque: ' + stockOf(name));
+    await page.click('[data-nav=list]'); const listId = await page.evaluate(() => State.data.list[0].lista_id);
+    await page.evaluate(() => document.querySelectorAll('.undo-toast').forEach(t => t.remove()));
+    await page.click(`[data-action=remove-list][data-id="${listId}"]`);
+    await page.waitForFunction(() => [...document.querySelectorAll('.undo-toast')].some(t => /removido da lista/.test(t.textContent)), null, {timeout: 6000}); assert(!(await page.evaluate(i => !!listById(i), listId)), 'item não saiu');
+    await page.click('.undo-toast button'); await page.waitForFunction(i => !!listById(i), listId, {timeout: 6000});
+    await page.click('[data-nav=history]'); await page.click('[data-history-tab=imports]');
+    await page.waitForSelector('#importHistory [data-action=import-details]', {timeout: 8000});
+    await page.click('#importHistory [data-action=import-details]'); await page.waitForSelector('#detailsDialog[open]', {timeout: 8000});
+    await page.click('#detailsDialog [data-close-dialog=detailsDialog]');
+    await noAppDataSinceBoot(page);
+  });
+  await test('T48. offline: ajuste guardado na fila, enviado ao voltar a conexão, sem duplicar', async () => {
+    await page.click('[data-nav=stock]');
+    const id = await page.evaluate(() => document.querySelector('[data-product-card] [data-action=stock][data-delta="1"]').dataset.id);
+    const name = await page.evaluate(i => productById(i).produto, id), before = stockOf(name);
+    await page.evaluate(() => { window.__networkDown = true; });
+    await page.click(`[data-product-card="${id}"] [data-action=stock][data-delta="1"]`);
+    await page.waitForFunction(() => Outbox.ops.length === 1 && !document.querySelector('#outboxBadge').classList.contains('hidden'), null, {timeout: 8000});
+    assert(stockOf(name) === before && await page.evaluate(i => productById(i).estoque_atual, id) === before + 1, 'valor otimista/servidor');
+    const stored = await page.evaluate(async () => (await LocalStore.all('outbox')).length);
+    assert(stored === 1, 'não persistiu no IndexedDB');
+    await page.evaluate(() => { window.__networkDown = false; return Outbox.flush(); });
+    await page.waitForFunction(() => Outbox.ops.length === 0, null, {timeout: 8000});
+    assert(stockOf(name) === before + 1, 'não aplicado: ' + stockOf(name));
+    await page.evaluate(() => Outbox.flush());
+    assert(stockOf(name) === before + 1 && await page.evaluate(() => document.querySelector('#outboxBadge').classList.contains('hidden')), 'duplicou ou badge ficou');
+  });
+  await test('T49. conflito: produto editado em outro aparelho → escolher manter as minhas alterações', async () => {
+    const p = await page.evaluate(() => { const x = State.data.products[0]; openProduct(x); return {id: x.produto_id, name: x.produto, cat: x.categoria_id, min: x.estoque_minimo, ideal: x.estoque_ideal}; });
+    backend.saveProduct({produto_id: p.id, produto: p.name + ' (outro aparelho)', categoria_id: p.cat, estoque_minimo: p.min, estoque_ideal: p.ideal});
+    await page.fill('#productNameInput', p.name + ' (meu)');
+    await page.click('#productForm [type=submit]');
+    await page.waitForFunction(() => document.querySelector('#confirmDialog').open && /outro aparelho/.test(document.querySelector('#confirmTitle').textContent), null, {timeout: 8000});
+    await page.click('#confirmButton');
+    await page.waitForFunction(() => !document.querySelector('#productDialog').open, null, {timeout: 8000});
+    backend.resetRepositoryMemo_();
+    const saved = backend.readTable_('PRODUTOS').find(x => x.produto_id === p.id);
+    assert(saved.produto === p.name + ' (meu)' && Number(saved.versao) >= 2, 'sobrescrita: ' + saved.produto + ' v' + saved.versao);
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);
@@ -507,6 +629,19 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert(/\| adjustStock \|/.test(report) && /\| readProducts \|/.test(report) && /INSUFICIENTE|OK|ACIMA/.test(report), report.slice(0, 300));
     await page.click('#settingsDialog [data-close-dialog=settingsDialog]');
   });
+  await test('T47. local-first: reabrir pinta do IndexedDB e sincroniza só o que mudou (getChangesSince)', async () => {
+    await page.evaluate(() => server('saveProduct', {produto: 'Produto offline', categoria_id: State.data.categories[0].categoria_id, estoque_atual: 1, estoque_minimo: 0, estoque_ideal: 2}).then(r => { Store.upsertProduct(r.product); Store.refreshViews(); }));
+    await page.evaluate(() => LocalStore.saveNow());
+    const saved = await page.evaluate(async () => { const s = await LocalStore.get('snapshot', 'appData'); return s ? {v: s.version, n: s.products.length} : null; });
+    assert(saved && saved.n > 0, 'snapshot não gravado: ' + JSON.stringify(saved));
+    const name = await page.evaluate(() => State.data.products[0].produto);
+    backend.adjustStock(productId(name), 2, false);
+    await page.reload(); await page.waitForSelector('#appShell:not(.is-loading)', {timeout: 15000});
+    await page.waitForFunction(() => window.__rpcLog.some(e => e.method === 'getChangesSince'), null, {timeout: 10000});
+    await page.waitForFunction(() => document.querySelector('#syncBanner').classList.contains('hidden'), null, {timeout: 10000});
+    const state = await page.evaluate(n => ({methods: window.__rpcLog.map(e => e.method), stock: State.data.products.find(p => p.produto === n).estoque_atual, cached: Perf.stats('boot_cached').n}), name);
+    assert(!state.methods.includes('getAppData') && state.cached >= 1 && state.stock === stockOf(name), 'estado: ' + JSON.stringify(state) + ' esperado ' + stockOf(name));
+  });
   await test('T26. layouts mobile e desktop sem rolagem horizontal', async () => {
     const problems = [];
     for (const viewport of [{width: 360, height: 780}, {width: 1280, height: 800}]) {
@@ -525,6 +660,7 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     }
     assert(!problems.length, problems.join(', '));
   });
+  results.push([pageErrors.length ? 'FALHOU' : 'PASSOU', 'T99. nenhum erro de JavaScript na página durante a suíte', pageErrors.slice(0, 3).join(' | '), 0]);
   results.forEach(([s, n, e, ms]) => console.log(`${s}  ${n} (${ms} ms)${e ? '  → ' + e : ''}`));
   const failed = results.filter(r => r[0] === 'FALHOU').length;
   console.log(`\nTotal: ${results.length - failed} passaram, ${failed} falharam`);

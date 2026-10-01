@@ -2,6 +2,8 @@
 'use strict';
 const {loadHtmlScript} = require('./load-html-script');
 const core = loadHtmlScript('Scripts_ImportCore.html');
+const planning = loadHtmlScript('Scripts_Planning.html');
+const sync = loadHtmlScript('Scripts_SyncCore.html');
 const results = [];
 function test(name, fn) { try { fn(); results.push(['PASSOU', name, '']); } catch (error) { results.push(['FALHOU', name, error.message]); } }
 function assert(condition, message) { if (!condition) throw new Error(message); }
@@ -96,6 +98,67 @@ test('sugestão de compra: mesmos produtos no mesmo dia vence compra antiga', ()
   const same = core.scoreSessionMatch(draft, {data: '2026-09-20T18:00:00', valor_total: 45, items: [{produto_id: 'A'}, {produto_id: 'B'}]});
   const old = core.scoreSessionMatch(draft, {data: '2026-09-01T10:00:00', valor_total: 60, items: [{produto_id: 'A'}]});
   assert(same.suggested && same.common === 2 && !old.suggested && same.score > old.score, JSON.stringify({same, old}));
+});
+
+test('consumo: mesma regra do backend (estoque 4, 0,45/dia, 12 dias → cobertura 8,9, comprar 2)', () => {
+  const plan = planning.consumptionPlan(4, 0.45, 12);
+  assert(plan.disponivel && plan.cobertura_dias === 8.9 && plan.risco && plan.necessidade === 2, JSON.stringify(plan));
+  assert(!planning.consumptionPlan(4, 0, 12).disponivel, 'sem consumo deveria ficar indisponível');
+});
+test('Home inteligente: no máximo 5 avisos, 1 por produto, mais urgentes primeiro', () => {
+  const now = new Date('2026-10-10T12:00:00');
+  const products = [
+    {produto_id: 'R', produto: 'Ração', estoque_atual: 1, stock_status: 'healthy'},
+    {produto_id: 'L', produto: 'Leite', estoque_atual: 4, stock_status: 'healthy'},
+    {produto_id: 'D', produto: 'Detergente', estoque_atual: 3, stock_status: 'warning'},
+    {produto_id: 'C', produto: 'Café', estoque_atual: 9, stock_status: 'healthy'},
+    {produto_id: 'S', produto: 'Sal', estoque_atual: 1, stock_status: 'low'},
+    {produto_id: 'A', produto: 'Arroz', estoque_atual: 1, stock_status: 'warning'}
+  ];
+  const intel = [
+    {produto_id: 'R', consumo_diario: 0.5}, {produto_id: 'L', consumo_diario: 0.45},
+    {produto_id: 'C', consumo_diario: 0.01, obs_6m: 6, mediana_6m: 45, referencia: 39.6, ultima_compra: '2026-10-08T10:00:00'}
+  ];
+  const out = planning.homeInsights({products, product_intel: intel, list: [], summary: {orcamento_mensal: 1500, orcamento_percentual: 76}, projection: {valor: 1400}, category_budgets: [], horizon: {dias: 12}}, now);
+  assert(out.length === 5, 'máximo 5: ' + out.length);
+  assert(out[0].title === 'Ração' && /~2 dias/.test(out[0].text), 'mais urgente primeiro: ' + JSON.stringify(out[0]));
+  assert(out.some(i => i.title === 'Leite' && /comprar 2/.test(i.text)) && out.some(i => i.title === 'Orçamento' && /76%/.test(i.text)), JSON.stringify(out.map(i => i.title + ': ' + i.text)));
+  assert(new Set(out.map(i => i.title)).size === out.length, 'duplicado por produto');
+  const quiet = planning.homeInsights({products: [{produto_id: 'X', produto: 'X', estoque_atual: 9, stock_status: 'healthy'}], product_intel: [], list: [], summary: {}, category_budgets: []}, now);
+  assert(quiet.length === 0, 'sem avisos quando está tudo em ordem');
+});
+
+test('alias por mercado tem prioridade (100%) sobre o alias geral; resumo da revisão', () => {
+  const refs = {products: [{produto_id: 'A', produto: 'Café Pilão'}, {produto_id: 'B', produto: 'Café Melitta'}], barcodes: [], aliases: [
+    {texto_normalizado: core.normalizeProductText('CAF TRAD 500G'), produto_id: 'B', mercado_key: ''},
+    {texto_normalizado: core.normalizeProductText('CAF TRAD 500G'), produto_id: 'A', mercado_key: 'CNPJ:23960651000129'}]};
+  const inMarket = core.matchProduct({description: 'CAF TRAD 500G'}, {...refs, marketKey: core.marketKeyOf({cnpj: '23.960.651/0001-29'})});
+  const elsewhere = core.matchProduct({description: 'CAF TRAD 500G'}, {...refs, marketKey: 'CNPJ:11111111000111'});
+  assert(inMarket.product_id === 'A' && inMarket.confidence === 1 && /neste mercado/.test(inMarket.reason) && elsewhere.product_id === 'B' && elsewhere.confidence === 0.99, JSON.stringify({inMarket, elsewhere}));
+  assert(core.marketKeyOf({mercado_id: 'MRC_1'}) === 'MKT:MRC_1' && core.marketKeyOf({}) === '', 'chave do mercado');
+  const summary = core.reviewSummary([{produto_id: 'A', match: {level: 'strong'}}, {produto_id: 'B', match: {level: 'suggestion'}}, {produto_id: ''}, {produto_id: 'A', ignorar: true, match: {level: 'strong'}}]);
+  assert(summary.total === 3 && summary.alta_confianca === 1 && summary.revisar === 1 && summary.nao_identificado === 1 && summary.ignorados === 1, JSON.stringify(summary));
+});
+
+test('sync local-first: mescla delta, remove arquivados, preserva estoque otimista e valida snapshot', () => {
+  const current = {products: [{produto_id: 'A', produto: 'Arroz', categoria: 'M', estoque_atual: 1}, {produto_id: 'B', produto: 'Feijão', categoria: 'M', estoque_atual: 2}, {produto_id: 'C', produto: 'Sal', categoria: 'M', estoque_atual: 3}]};
+  const merged = sync.mergeSyncPayload(current, {mode: 'delta', products: [{produto_id: 'A', produto: 'Arroz', categoria: 'M', estoque_atual: 5}, {produto_id: 'D', produto: 'Óleo', categoria: 'M', estoque_atual: 1}], removed_product_ids: ['B'], list: []});
+  assert(merged.products.map(p => p.produto_id + ':' + p.estoque_atual).join() === 'A:5,D:1,C:3' && merged.mode === 'merged', JSON.stringify(merged.products));
+  const full = {mode: 'full', products: [{produto_id: 'Z'}]};
+  assert(sync.mergeSyncPayload(current, full) === full, 'completo substitui');
+  const products = [{produto_id: 'A', estoque_atual: 5}];
+  sync.preserveLocalStock(products, {A: 7}, ['A']);
+  assert(products[0].estoque_atual === 7, 'ajuste pendente perdido');
+  const snap = {version: '4.0.0', schema_version: '14', generated_at: 'x', config: {FF_LOCAL_CACHE: true}};
+  assert(sync.snapshotIsUsable(snap, {version: '4.0.0', schema: '14'}) && !sync.snapshotIsUsable(snap, {version: '4.0.1', schema: '14'}) && !sync.snapshotIsUsable({...snap, config: {FF_LOCAL_CACHE: false}}, {version: '4.0.0', schema: '14'}) && !sync.snapshotIsUsable(null, {}), 'validação do snapshot');
+});
+
+test('fila offline: erro de rede × regra; ajustes pendentes aplicados em ordem sobre o servidor', () => {
+  assert(sync.isNetworkError({timeout: true}) && sync.isNetworkError(new Error('NetworkError when attempting to fetch')) && sync.isNetworkError(new Error('qualquer'), false) && !sync.isNetworkError(new Error('Produto arquivado não pode ter estoque alterado.')), 'classificação');
+  const products = [{produto_id: 'A', estoque_atual: 4}, {produto_id: 'B', estoque_atual: 2}];
+  sync.applyOutboxToProducts(products, [{produto_id: 'A', delta: -1, created_at: 2}, {produto_id: 'A', zero: true, created_at: 1}, {produto_id: 'B', delta: 3, created_at: 1}]);
+  assert(products[0].estoque_atual === 0 && products[1].estoque_atual === 5, JSON.stringify(products));
+  assert(/^op_/.test(sync.newOperationId()) && sync.newOperationId() !== sync.newOperationId(), 'operation_id');
 });
 
 results.forEach(([status, name, error]) => console.log(`${status}  ${name}${error ? '  → ' + error : ''}`));

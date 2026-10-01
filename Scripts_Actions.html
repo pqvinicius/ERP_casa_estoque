@@ -155,7 +155,7 @@ function updateQuickUnitPrice(){
  * genérico (ex.: #confirmDialog): isso impede o diálogo de fechar e a confirmação nunca resolve
  * (causa raiz do "Cancelar compra trava").
  */
-const APP_FORMS=['productForm','listForm','quickPurchaseForm','settingsForm','marketForm','promptForm','sessionForm','marketAddForm','integrationsForm'];
+const APP_FORMS=['productForm','listForm','quickPurchaseForm','settingsForm','marketForm','promptForm','sessionForm','marketAddForm','integrationsForm','categoryBudgetForm','discardForm','basketForm'];
 document.addEventListener('submit',async event=>{
   if(!APP_FORMS.includes(event.target.id))return;
   event.preventDefault();
@@ -169,6 +169,9 @@ document.addEventListener('submit',async event=>{
     if(event.target.id==='sessionForm')await submitSession(event.target);
     if(event.target.id==='marketAddForm')await submitMarketAdd(event.target);
     if(event.target.id==='integrationsForm')await submitIntegrations(event.target);
+    if(event.target.id==='categoryBudgetForm')await submitCategoryBudgets(event.target);
+    if(event.target.id==='discardForm')await submitDiscard(event.target);
+    if(event.target.id==='basketForm')await submitBasket(event.target);
   }catch(error){console.error(error);}
 });
 
@@ -177,10 +180,22 @@ function openProduct(product){
   const form=$('#productForm');form.reset();
   const values=product||{estoque_atual:0,estoque_minimo:1,estoque_ideal:2,unidade_padrao:'unidade',lista_auto:true};
   const pack=packageFormValues(values.conteudo_padrao,values.unidade_comparacao);
-  setFormValues(form,{...values,barcode:'',barcode_type:'',embalagem_qtd:pack.amount,embalagem_unidade:pack.unit});form.dataset.packageTouched=product?.unidade_comparacao?'1':'';$('#productDialogTitle').textContent=product?'Editar produto':'Novo produto';
-  $('#archiveProductButton').classList.toggle('hidden',!product);$('#productDetailsButton').classList.toggle('hidden',!product);
+  setFormValues(form,{...values,barcode:'',barcode_type:'',embalagem_qtd:pack.amount,embalagem_unidade:pack.unit});form.dataset.version=product?String(product.versao??0):'';form.dataset.originalStock=product?String(product.estoque_atual):'';form.dataset.packageTouched=product?.unidade_comparacao?'1':'';$('#productDialogTitle').textContent=product?'Editar produto':'Novo produto';
+  $('#archiveProductButton').classList.toggle('hidden',!product);$('#productDetailsButton').classList.toggle('hidden',!product);$('#productQuickActions').classList.toggle('hidden',!product);renderStorageOptions();
   $('.recurrence-field').classList.toggle('hidden',!bool(values.recorrente));renderProductBarcodes(product?.produto_id);
   showFormError('productDuplicate','');$('[type=submit]',form).disabled=false;hideProductSuggestions();syncPackageRequired(form);openDialog('productDialog');
+}
+
+/**
+ * Concorrência (v4.2): o produto foi alterado em outro aparelho desde que este formulário abriu.
+ * O usuário escolhe: usar a versão do servidor (recarrega o formulário) ou manter a sua (sobrescreve com force).
+ */
+async function resolveProductConflict(form,payload){
+  const server_=await server('getProduct',payload.produto_id,opts({timeout:20000}));
+  Store.upsertProduct(server_);Store.refreshViews('stock','home');
+  const keepMine=await confirmAction('Alterado em outro aparelho',`${server_.produto} foi editado em outro aparelho depois que você abriu este formulário. Manter as SUAS alterações (sobrescreve as do outro aparelho) ou carregar a versão atual?`,'Manter as minhas');
+  if(!keepMine){openProduct(server_);toast('Carregada a versão mais recente. Revise e salve de novo, se precisar.');return null;}
+  return runMutation(form.querySelector('[type=submit]'),'saveProduct',[{...payload,force:true}]);
 }
 
 async function submitProduct(form){
@@ -191,7 +206,13 @@ async function submitProduct(form){
   payload.unidade_comparacao=pack?pack.unit:'';payload.conteudo_padrao=pack?pack.amount:'';delete payload.embalagem_qtd;delete payload.embalagem_unidade;
   if(payload.barcode){const code=normalizeBarcode(payload.barcode);if(isGs1Format(payload.barcode_type,code)&&!isValidGs1(code)){toast('Código de barras inválido (dígito verificador).','error');return;}payload.barcode=code;}
   const queue=StockSync.queues[payload.produto_id];if(queue&&(queue.inFlight||queue.pending)){toast('Aguarde o ajuste de estoque em andamento terminar.','error');return;}
-  const result=await runMutation(form.querySelector('[type=submit]'),'saveProduct',[payload]);
+  if(payload.produto_id){
+    payload.expected_version=form.dataset.version||'0';
+    if(String(payload.estoque_atual)===String(form.dataset.originalStock))delete payload.estoque_atual;
+  }
+  let result;
+  try{result=await runMutation(form.querySelector('[type=submit]'),'saveProduct',[payload]);}
+  catch(error){if(!/CONFLITO_VERSAO/.test(error.message))throw error;result=await resolveProductConflict(form,payload);if(!result)return;}
   const marketAdd=State.pendingMarketAdd;State.pendingMarketAdd=null;
   Store.upsertProduct(result.product);Store.applyListDelta(result.lista_delta);Store.setProductBarcodes(result.product.produto_id,result.barcodes);
   delete StockSync.queues[result.product.produto_id];
@@ -234,8 +255,10 @@ async function addSuggestionToList(button,id,quantity){
 }
 
 async function removeListItem(button,id){
-  const ok=await confirmAction('Remover da lista?','Itens automáticos poderão reaparecer enquanto a regra continuar válida.','Remover');if(!ok)return;
-  await runMutation(button,'removeFromList',[id]);Store.removeListIds([id]);Store.refreshViews('home','list','market');toast('Item removido');
+  if(!feature('UNDO')){const ok=await confirmAction('Remover da lista?','Itens automáticos poderão reaparecer enquanto a regra continuar válida.','Remover');if(!ok)return;}
+  const name=listById(id)?.produto||'Item';
+  await runMutation(button,'removeFromList',[id]);Store.removeListIds([id]);Store.refreshViews('home','list','market');
+  undoToast(`${name} removido da lista`,async()=>{const item=await server('restoreListItem',id,opts({timeout:20000}));Store.upsertListItem(item);Store.refreshViews('home','list','market');toast('Item restaurado na lista');});
 }
 
 /* ------------------------------ Compra rápida ------------------------------ */
@@ -263,6 +286,7 @@ async function submitQuickPurchase(form){
 /* ------------------------------ Configurações e mercados ------------------------------ */
 async function submitSettings(form){
   const payload=formObject(form);payload.LISTA_AUTOMATICA=form.elements.LISTA_AUTOMATICA.checked;payload.MOSTRAR_PRECOS=form.elements.MOSTRAR_PRECOS.checked;payload.PREVISAO_ATIVA=form.elements.PREVISAO_ATIVA.checked;
+  $$('[data-feature-flag]',form).forEach(input=>{payload[input.name]=input.checked;});
   const result=await runMutation($('#saveSettingsButton'),'saveSettings',[payload],{errorBox:'settingsError'});
   State.data.config={...State.data.config,...result.config};Store.refreshViews('home','market','stock');renderSettings();toast('Configurações salvas');
 }
@@ -426,7 +450,7 @@ async function finishPurchase(button){
 
 function showPurchaseSummary(result){
   $('#detailsTitle').textContent='Compra registrada';
-  $('#detailsContent').innerHTML=`<div class="hero"><small>${esc(result.mercado)}</small><div class="hero-value">${money(result.valor_total)}</div><div class="hero-row"><span>${result.total_itens} itens</span>${result.orcamento?`<span>${result.saldo>=0?'Saldo':'Excedente'}: ${money(Math.abs(result.saldo))}</span>`:''}</div></div>${result.maiores_itens?.length?`<div class="section-heading"><h3>Maiores valores</h3></div>${result.maiores_itens.map(i=>`<div class="manage-row"><span>${esc(i.produto)}</span><b>${money(i.valor)}</b></div>`).join('')}`:''}${result.variacoes?.length?`<div class="section-heading"><h3>Variações de preço</h3></div>${result.variacoes.map(i=>`<div class="manage-row"><span>${esc(i.produto)}</span><b>${number(i.variacao)>0?'+':''}${number(i.variacao).toFixed(1)}%</b></div>`).join('')}`:''}`;
+  $('#detailsContent').innerHTML=`<div class="hero"><small>${esc(result.mercado)}</small><div class="hero-value">${money(result.valor_total)}</div><div class="hero-row"><span>${result.total_itens} itens</span>${result.orcamento?`<span>${result.saldo>=0?'Saldo':'Excedente'}: ${money(Math.abs(result.saldo))}</span>`:''}</div></div>${result.maiores_itens?.length?`<div class="section-heading"><h3>Maiores valores</h3></div>${result.maiores_itens.map(i=>`<div class="manage-row"><span>${esc(i.produto)}</span><b>${money(i.valor)}</b></div>`).join('')}`:''}${result.variacoes?.length?`<div class="section-heading"><h3>Variações de preço</h3></div>${result.variacoes.map(i=>`<div class="manage-row"><span>${esc(i.produto)}</span><b>${number(i.variacao)>0?'+':''}${number(i.variacao).toFixed(1)}%</b></div>`).join('')}`:''}${purchaseContextHtml(result.contexto)}`;
   openDialog('detailsDialog');
 }
 
@@ -440,13 +464,14 @@ async function showProductDetails(id){
     const variation=s.variacao===''?'':`<div class="alert"><span class="material-symbols-rounded">${number(s.variacao)>0?'trending_up':'trending_down'}</span>${number(s.variacao)>0?'↑':'↓'} ${Math.abs(number(s.variacao)).toFixed(1)}% vs compra anterior${unit?' (por '+esc(unit)+')':''}</div>`;
     const recent=data.history.slice().reverse().slice(0,8).map(i=>`<div class="manage-row"><span>${esc(i.mercado_nome||'Sem mercado')}<br><small class="muted">${formatDate(i.data_compra)} · ${number(i.quantidade)} × ${money(i.preco_unitario)}${i.conteudo_embalagem?` · emb. ${esc(formatPackage(i.conteudo_embalagem,i.unidade_comparacao))}`:''}</small></span><b>${unit&&i.preco_por_unidade?`${esc(formatUnitPrice(i.preco_por_unidade,unit))}${i.preco_unidade_estimado?'*':''}`:money(i.preco_unitario)}</b></div>`).join('');
     $('#detailsTitle').textContent=data.product.produto;
-    $('#detailsContent').innerHTML=`${unit?`<p class="meta">Comparação por <b>${esc(unit)}</b>${cmp.conteudo_padrao?` · embalagem padrão ${esc(formatPackage(cmp.conteudo_padrao,unit))}`:''}${cmp.estimados?` · * ${cmp.estimados} compra(s) antiga(s) estimada(s) pela embalagem padrão`:''}</p>`:'<p class="meta">Defina a embalagem padrão no cadastro para comparar por kg, L ou unidade.</p>'}
+    const intelCard=priceIntelHtml(data.intel,data.product.produto);
+    $('#detailsContent').innerHTML=`${intelCard}${unit?`<p class="meta">Comparação por <b>${esc(unit)}</b>${cmp.conteudo_padrao?` · embalagem padrão ${esc(formatPackage(cmp.conteudo_padrao,unit))}`:''}${cmp.estimados?` · * ${cmp.estimados} compra(s) antiga(s) estimada(s) pela embalagem padrão`:''}</p>`:'<p class="meta">Defina a embalagem padrão no cadastro para comparar por kg, L ou unidade.</p>'}
       <div class="kpi-grid"><div class="kpi"><small>Último</small><b>${fmt(s.ultimo)}</b></div><div class="kpi"><small>Mediana</small><b>${fmt(s.mediana)}</b></div><div class="kpi"><small>P25</small><b>${fmt(s.p25)}</b></div><div class="kpi"><small>P75</small><b>${fmt(s.p75)}</b></div><div class="kpi"><small>Mínimo</small><b>${fmt(s.minimo)}</b></div><div class="kpi"><small>Máximo</small><b>${fmt(s.maximo)}</b></div></div>
       <div class="alert" style="margin-top:10px"><span class="material-symbols-rounded">sell</span>${esc(s.classificacao)} · ${s.observacoes} observações</div>${variation}
       ${chartCard(unit?`Evolução do preço por ${unit}`:'Evolução do preço',data.history.filter(i=>unit?number(i.preco_por_unidade)>0:number(i.preco_unitario)>0).map(i=>({label:formatDate(i.data_compra),value:unit?i.preco_por_unidade:i.preco_unitario})))}
-      ${data.markets.length?`<div class="section-heading"><h3>Por mercado${suffix}</h3></div>${data.markets.map(m=>`<div class="manage-row"><span>${esc(m.market)} <small class="muted">(${m.samples} obs. · melhor ${fmt(m.best)})</small></span><b>${fmt(m.last)}</b></div>`).join('')}<p class="meta">Último preço observado em cada mercado; não é uma comparação de cesta.</p>`:''}
+      ${data.market_prices?.length&&feature('PRICE_INTEL')?marketPricesHtml(data.market_prices,unit):data.markets.length?`<div class="section-heading"><h3>Por mercado${suffix}</h3></div>${data.markets.map(m=>`<div class="manage-row"><span>${esc(m.market)} <small class="muted">(${m.samples} obs. · melhor ${fmt(m.best)})</small></span><b>${fmt(m.last)}</b></div>`).join('')}<p class="meta">Último preço observado em cada mercado; não é uma comparação de cesta.</p>`:''}
       ${recent?`<div class="section-heading"><h3>Últimas compras</h3></div>${recent}`:''}
-      ${data.forecast.eligible?`<div class="chart-card"><h3>Indicadores aproximados de consumo</h3><p class="meta">${esc(data.forecast.warning)} Intervalo mediano: ${data.forecast.median_interval} dias · Cobertura aproximada: ${data.forecast.approximate_coverage_days} dias · Sugestão atual: ${data.forecast.suggested}</p></div>`:''}`;
+      ${consumptionHtml(data.consumo,data.product)}`;
     closeDialog('productDialog');openDialog('detailsDialog');
   }catch(error){toast(error.message,'error');}finally{setBusy(false);}
 }

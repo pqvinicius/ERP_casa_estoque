@@ -22,7 +22,7 @@ function createApp(options = {}) {
 window.__rpcLog=[];window.__rpcDelay=${options.delay || 700};window.__failNext=null;window.__delayFor={};
 (function(){function runner(){let ok=()=>{},fail=()=>{};const proxy=new Proxy({},{get(_,prop){
   if(prop==='withSuccessHandler')return fn=>{ok=fn;return proxy;};if(prop==='withFailureHandler')return fn=>{fail=fn;return proxy;};
-  return (...args)=>{const shouldFail=window.__failNext===prop;if(shouldFail)window.__failNext=null;window.__rpcLog.push({method:prop,args,at:performance.now()});
+  return (...args)=>{if(window.__networkDown){window.__rpcLog.push({method:prop,args,at:performance.now(),offline:true});setTimeout(()=>fail({message:'NetworkError: falha de conexão (simulada)'}),50);return;}const shouldFail=window.__failNext===prop;if(shouldFail)window.__failNext=null;window.__rpcLog.push({method:prop,args,at:performance.now()});
     const delay=window.__delayFor[prop]??window.__rpcDelay;
     fetch('/rpc/'+prop,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({args,fail:shouldFail})}).then(r=>r.json()).then(res=>setTimeout(()=>res.error?fail({message:res.error}):ok(res.value),delay));};
 }});return proxy;}
@@ -35,6 +35,7 @@ window.google={script:{get run(){return runner();}}};})();
       if ((options.missingFiles || []).includes(name)) return `<script>(window.__missingPartials=window.__missingPartials||[]).push(${JSON.stringify(name)});</script>`;
       return fs.readFileSync(path.join(root, name + '.html'), 'utf8');
     });
+    htmlText = htmlText.replace(/<\?!= JSON\.stringify\(\{version: APP\.VERSION, schema: APP\.SCHEMA_VERSION\}\) \?>/, JSON.stringify({version: context.APP.VERSION, schema: context.APP.SCHEMA_VERSION}));
     return htmlText.replace('<head>', '<head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' + shim);
   }
   function hasDate(value) { if (value instanceof Date) return true; if (value && typeof value === 'object') return Object.values(value).some(hasDate); return false; }

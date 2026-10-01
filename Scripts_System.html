@@ -39,7 +39,7 @@ async function executeFullReset(button,withBackup){
 
 async function clearClientPersistence(){
   if(typeof cancelOcr==='function')try{await cancelOcr();}catch(error){}if(typeof stopScanner==='function')stopScanner();
-  let perfSamples=null;try{perfSamples=localStorage.getItem(Perf.KEY);localStorage.clear();if(perfSamples)localStorage.setItem(Perf.KEY,perfSamples);}catch(error){}try{sessionStorage.clear();}catch(error){}
+  let perfSamples=null;try{perfSamples=localStorage.getItem(Perf.KEY);localStorage.clear();if(perfSamples)localStorage.setItem(Perf.KEY,perfSamples);}catch(error){}try{sessionStorage.clear();}catch(error){}if(typeof LocalStore!=='undefined')LocalStore.clear();
   if(window.caches)try{const keys=await caches.keys();await Promise.all(keys.map(key=>caches.delete(key)));}catch(error){}
   if(window.indexedDB?.databases)try{const databases=await indexedDB.databases();await Promise.all(databases.filter(item=>item.name).map(item=>new Promise(resolve=>{const request=indexedDB.deleteDatabase(item.name);request.onsuccess=request.onerror=request.onblocked=()=>resolve();})));}catch(error){}
 }

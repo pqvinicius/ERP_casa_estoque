@@ -62,7 +62,7 @@ function publicConfigMap_() {
 }
 
 function resettableSheetNames_() {
-  var names = [TABLES.PRODUCTS, TABLES.MARKETS, TABLES.LIST, TABLES.PURCHASES, TABLES.SESSIONS, TABLES.MOVEMENTS, TABLES.ALIASES, TABLES.IMPORTS, TABLES.BARCODES, TABLES.CONFIG];
+  var names = [TABLES.PRODUCTS, TABLES.MARKETS, TABLES.LIST, TABLES.PURCHASES, TABLES.SESSIONS, TABLES.MOVEMENTS, TABLES.ALIASES, TABLES.IMPORTS, TABLES.BARCODES, TABLES.WASTE, TABLES.BASKETS, TABLES.CONFIG];
   AGGREGATE_SHEETS.forEach(function (name) { if (name !== 'APP_LOGS' && spreadsheet_().getSheetByName(name)) names.push(name); });
   return names;
 }
@@ -71,7 +71,8 @@ function invalidateAllCaches_() {
   invalidateReferenceCache_();
   try {
     var cache = CacheService.getScriptCache(), key = spreadsheetKey_();
-    cache.removeAll(['SMART_SYNC_' + key + '_' + isoDate_(now_()), 'ANALYTICS_' + key]);
+    cache.removeAll(['SMART_SYNC_' + APP.VERSION + '_' + key + '_' + isoDate_(now_())]);
+    markStatsDirty_();
   } catch (error) { console.warn('Cache não invalidado: ' + error.message); }
 }
 
