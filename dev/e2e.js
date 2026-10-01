@@ -443,6 +443,35 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert(!(await page.isVisible('#reviewDriveOcrButton')), 'botão repetido');
     await page.click('#ocrReviewDialog [data-action=cancel-import]');
   });
+  await test('T38. cupom lido depois da compra: sugere a compra registrada e não duplica o estoque', async () => {
+    const names = await page.evaluate(() => State.data.products.slice(0, 3).map(p => p.produto));
+    const [a, b, c] = names, today = new Date().toISOString().slice(0, 10);
+    const first = backend.confirmImportedPurchase({tipo: 'MANUAL', data: today, items: [{description: a, produto_id: productId(a), quantity: 1, unit_price: 10, total_price: 10}, {description: b, produto_id: productId(b), quantity: 1, unit_price: 5, total_price: 5}]});
+    const before = [a, b, c].map(stockOf);
+    const key = '31260923960651000129650010025860731988250993';
+    await page.evaluate(({a, b, c, today, key}) => ImportPipeline.start({source: 'NFCE', establishment: 'MERCADO', date: today, total: 21, items: [{description: a, quantity: 1, unit_price: 10, total_price: 10}, {description: b, quantity: 2, unit_price: 5, total_price: 10}, {description: c, quantity: 1, unit_price: 1, total_price: 1}]}, {tipo: 'NFCE', texto_raw: 'x', origem: 'teste', chave: key}), {a, b, c, today, key});
+    await page.waitForSelector('#ocrReviewDialog[open]');
+    assert(await page.inputValue('#ocrSession') === first.sessao_compra_id, 'compra registrada não sugerida: ' + await page.evaluate(() => JSON.stringify({ctx: State.importDraft.match_context && State.importDraft.match_context.sessions.slice(0, 2), items: State.importDraft.items.map(i => [i.description, i.produto_id, i.match && i.match.level]), date: State.importDraft.date})));
+    const actions = await page.$$eval('[data-review-field=acao]', els => els.map(e => e.value));
+    assert(actions.join(',') === 'SKIP,DIFF,ALL', 'ações sugeridas: ' + actions.join(','));
+    assert(/Entram no estoque: 2 item\(ns\) · já registrados \(não somam\): 1/.test(await page.textContent('#ocrReconcileInfo')), await page.textContent('#ocrReconcileInfo'));
+    await page.click('#confirmImportButton');
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /já registrado/.test(t.textContent)), null, {timeout: 8000});
+    const after = [a, b, c].map(stockOf);
+    assert(after[0] === before[0] && after[1] === before[1] + 1 && after[2] === before[2] + 1, `estoque ${before} → ${after}`);
+    backend.resetRepositoryMemo_();
+    assert(backend.readTable_('SESSOES_COMPRA').filter(s => s.sessao_compra_id === first.sessao_compra_id).length === 1 && Number(backend.findRecord_('SESSOES_COMPRA', 'sessao_compra_id', first.sessao_compra_id).total_itens) === 4, 'compra não recebeu os itens novos');
+    await noAppDataSinceBoot(page);
+  });
+  await test('T39. mesma NFC-e de novo: aviso de nota já importada e nada é somado', async () => {
+    const names = await page.evaluate(() => State.data.products.slice(0, 3).map(p => p.produto)), before = names.map(stockOf), today = new Date().toISOString().slice(0, 10);
+    await page.evaluate(({names, today}) => ImportPipeline.start({source: 'NFCE', establishment: 'MERCADO', date: today, total: 21, items: [{description: names[0], quantity: 1, unit_price: 10, total_price: 10}, {description: names[1], quantity: 2, unit_price: 5, total_price: 10}, {description: names[2], quantity: 1, unit_price: 1, total_price: 1}]}, {tipo: 'NFCE', texto_raw: 'x', origem: 'teste', chave: '31260923960651000129650010025860731988250993'}), {names, today});
+    await page.waitForSelector('#ocrReviewDialog[open]');
+    assert(await page.$eval('#ocrReconcile', el => el.classList.contains('warn')) && /já foi importada/.test(await page.textContent('#ocrReconcileInfo')), 'aviso de duplicada ausente: ' + await page.evaluate(() => JSON.stringify({dup: State.importDraft.match_context && State.importDraft.match_context.duplicate, chave: State.importDraft.chave})) + JSON.stringify(backend.readTable_('IMPORTACOES').slice(-3).map(r => [r.status, r.chave_acesso, r.sessao_compra_id])));
+    assert((await page.$$eval('[data-review-field=acao]', els => els.map(e => e.value))).every(v => v === 'SKIP'), 'itens já registrados não vieram como SKIP');
+    await page.click('#confirmImportButton'); await page.waitForFunction(() => !document.querySelector('#ocrReviewDialog').open && !State.importDraft, null, {timeout: 8000});
+    assert(JSON.stringify(names.map(stockOf)) === JSON.stringify(before), 'estoque mudou ao reimportar a mesma nota');
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);

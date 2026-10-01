@@ -80,6 +80,24 @@ test('preço por unidade: 12 rolos R$ 22,90 → R$ 1,91/un; 5 kg R$ 24,90 → R$
   assert(core.formatPackage(0.5, 'kg') === '500 g' && core.formatPackage(12, 'un') === '12 un' && core.packageFormValues(0.35, 'L').unit === 'ml', 'formatação');
   assert(core.parsePackageInput('12', 'un').amount === 12 && core.parsePackageInput('500g', 'kg').amount === 0.5, 'entrada digitada');
 });
+test('chave NFC-e: DV módulo 11 e extração de texto com grupos de 4', () => {
+  const key = '31260923960651000129650010025860731988250691';
+  assert(core.nfceKeyIsValid(key) && !core.nfceKeyIsValid(key.slice(0, 43) + '2'), 'DV');
+  assert(core.extractNfceKey('Consulte pela Chave de Acesso\n3126 0923 9606 5100 0129 6500 1002 5860 7319 8825 0691\nProtocolo 1') === key, 'extração com espaços');
+  assert(core.extractNfceKey('TOTAL 12345678901234567890123456789012345678901234') === '', 'número aleatório aceito');
+});
+test('reconciliação: já registrado não soma, diferença soma, saldo consumido na ordem', () => {
+  const items = [{produto_id: 'A', quantity: 1}, {produto_id: 'B', quantity: 3}, {produto_id: 'B', quantity: 1}, {produto_id: 'C', quantity: 2}, {produto_id: 'A', quantity: 1, ignorar: true}];
+  const out = core.allocateAgainstSession(items, [{produto_id: 'A', quantidade: 1}, {produto_id: 'B', quantidade: 2}]);
+  assert(out.map(o => o.action).join(',') === 'SKIP,DIFF,ALL,ALL,ALL' && out[1].already === 2, JSON.stringify(out));
+});
+test('sugestão de compra: mesmos produtos no mesmo dia vence compra antiga', () => {
+  const draft = {date: '2026-09-20', total: 60, items: [{produto_id: 'A'}, {produto_id: 'B'}, {produto_id: 'C'}]};
+  const same = core.scoreSessionMatch(draft, {data: '2026-09-20T18:00:00', valor_total: 45, items: [{produto_id: 'A'}, {produto_id: 'B'}]});
+  const old = core.scoreSessionMatch(draft, {data: '2026-09-01T10:00:00', valor_total: 60, items: [{produto_id: 'A'}]});
+  assert(same.suggested && same.common === 2 && !old.suggested && same.score > old.score, JSON.stringify({same, old}));
+});
+
 results.forEach(([status, name, error]) => console.log(`${status}  ${name}${error ? '  → ' + error : ''}`));
 const failed = results.filter(r => r[0] === 'FALHOU').length;
 console.log(`\nTotal: ${results.length - failed} passaram, ${failed} falharam`);

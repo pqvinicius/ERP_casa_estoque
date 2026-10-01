@@ -32,7 +32,7 @@ function recordBarcodeScan_(payload) {
 function saveImportDraft_(payload) {
   payload = payload || {};
   var type = normalizeImportType_(payload.tipo), status = IMPORT_STATUS.indexOf(upper_(payload.status)) >= 0 ? upper_(payload.status) : 'REVISAO';
-  var record = {importacao_id: uid_('IMP'), tipo: type, status: status, data_inicio: now_(), data_fim: ['ERRO','CANCELADO'].indexOf(status) >= 0 ? now_() : '', estabelecimento: text_(payload.estabelecimento).slice(0, 200), cnpj: text_(payload.cnpj).slice(0, 20), texto_raw: text_(payload.texto_raw).slice(0, 45000), itens_detectados: Math.max(0, integer_(payload.itens_detectados, 0)), itens_associados: 0, sessao_compra_id: '', erro: text_(payload.erro).slice(0, 1000), criado_em: now_(), origem: text_(payload.origem).slice(0, 500)};
+  var record = {importacao_id: uid_('IMP'), tipo: type, status: status, data_inicio: now_(), data_fim: ['ERRO','CANCELADO'].indexOf(status) >= 0 ? now_() : '', estabelecimento: text_(payload.estabelecimento).slice(0, 200), cnpj: text_(payload.cnpj).slice(0, 20), texto_raw: text_(payload.texto_raw).slice(0, 45000), itens_detectados: Math.max(0, integer_(payload.itens_detectados, 0)), itens_associados: 0, sessao_compra_id: '', erro: text_(payload.erro).slice(0, 1000), criado_em: now_(), origem: text_(payload.origem).slice(0, 500), chave_acesso: normalizeNfceKey_(payload.chave)};
   appendLog_(TABLES.IMPORTS, [record]);
   return publicObject_(record);
 }
@@ -79,13 +79,13 @@ function validateImportedPurchase_(payload) {
     var quantity = number_(item.quantity != null ? item.quantity : item.quantidade, 1), unit = number_(item.unit_price != null ? item.unit_price : item.preco_unitario, 0), total = number_(item.total_price != null ? item.total_price : item.valor_total, 0);
     assert_(quantity > 0 && quantity < 10000, 'Quantidade inválida em "' + text_(item.description) + '".');
     assert_(unit >= 0 && total >= 0, 'Preço inválido em "' + text_(item.description) + '".');
-    return {produto_id: text_(item.produto_id || item.product_id), quantidade: quantity, preco_unitario: unit, valor_total: total, description: text_(item.description || item.raw_text).slice(0, 300), conteudo_embalagem: number_(item.conteudo_embalagem, 0) || '', unidade_comparacao: text_(item.unidade_comparacao), barcode: normalizeBarcode_(item.barcode), remember_alias: item.remember_alias !== false, confidence: Math.max(0, Math.min(1, number_(item.confidence_match != null ? item.confidence_match : item.confidence, 1))), observacao: 'Importado'};
+    return {produto_id: text_(item.produto_id || item.product_id), quantidade: quantity, preco_unitario: unit, valor_total: total, description: text_(item.description || item.raw_text).slice(0, 300), conteudo_embalagem: number_(item.conteudo_embalagem, 0) || '', unidade_comparacao: text_(item.unidade_comparacao), barcode: normalizeBarcode_(item.barcode), acao: IMPORT_ITEM_ACTIONS_.indexOf(upper_(item.acao)) >= 0 ? upper_(item.acao) : 'ALL', remember_alias: item.remember_alias !== false, confidence: Math.max(0, Math.min(1, number_(item.confidence_match != null ? item.confidence_match : item.confidence, 1))), observacao: 'Importado'};
   });
   assert_(items.length, 'Nenhum item selecionado para importar.');
   items.forEach(function (item) { assert_(item.produto_id, 'Associe um produto a "' + item.description + '" ou marque como ignorado.'); });
   var date = text_(payload.data) ? inputDate_(payload.data) : now_();
   assert_(date, 'Data da compra inválida.');
-  return {importId: text_(payload.importacao_id), type: normalizeImportType_(payload.tipo || 'MANUAL'), items: items, date: date, marketId: text_(payload.mercado_id), establishment: text_(payload.estabelecimento).slice(0, 200), cnpj: text_(payload.cnpj).slice(0, 20), total: number_(payload.total, 0), rawText: text_(payload.texto_raw).slice(0, 45000)};
+  return {importId: text_(payload.importacao_id), type: normalizeImportType_(payload.tipo || 'MANUAL'), items: items, date: date, marketId: text_(payload.mercado_id), establishment: text_(payload.estabelecimento).slice(0, 200), cnpj: text_(payload.cnpj).slice(0, 20), total: number_(payload.total, 0), rawText: text_(payload.texto_raw).slice(0, 45000), sessionId: text_(payload.sessao_compra_id), chave: normalizeNfceKey_(payload.chave), allowDuplicate: truthy_(payload.permitir_duplicada)};
 }
 
 /** Upsert de alias em memória: texto normalizado é único; a confirmação do usuário prevalece. */
@@ -106,6 +106,8 @@ function upsertAliasInMemory_(aliases, uow, productId, original, origin, confide
 /**
  * Confirmação após revisão obrigatória: estoque, compras, movimentações, aliases, sessão e importação
  * gravados em batch dentro de UM lock curto. Códigos GTIN dos itens associados são aprendidos (PRODUTO_BARCODES).
+ * Com sessao_compra_id, a importação é ASSOCIADA a uma compra já finalizada: só entra no estoque o que ainda não
+ * estava registrado nela (ações por item ALL/DIFF/SKIP, ver ImportReconcile.gs) e os itens novos passam a compor essa compra.
  * Retorna somente deltas.
  */
 function confirmImportedPurchase_(payload) {
@@ -116,35 +118,57 @@ function confirmImportedPurchase_(payload) {
       assert_(importRecord, 'Importação não encontrada.');
       assert_(['REVISAO','PROCESSANDO'].indexOf(upper_(importRecord.status)) >= 0, 'Importação não está disponível para confirmação (status ' + importRecord.status + ').');
     }
-    var products = readTable_(TABLES.PRODUCTS, {skipIncomplete: true}), aliases = readTable_(TABLES.ALIASES, {skipIncomplete: true}), barcodeRecords = readTable_(TABLES.BARCODES, {skipIncomplete: true});
-    var marketName = input.establishment || 'Importação de cupom';
-    if (input.marketId) { var market = cachedReferenceTable_(TABLES.MARKETS).filter(function (m) { return String(m.mercado_id) === input.marketId; })[0]; assert_(market && truthy_(market.ativo), 'Mercado associado não está ativo.'); marketName = market.mercado; }
+    var existing = input.sessionId ? findRowById_(TABLES.SESSIONS, 'sessao_compra_id', input.sessionId) : null;
+    if (input.sessionId) assert_(existing && upper_(existing.status) === SESSION_STATUS.FINISHED, 'A compra selecionada para associação não está finalizada.');
+    if (input.chave && !existing && !input.allowDuplicate) {
+      var previous = importedRecordForKey_(input.chave);
+      assert_(!previous, 'NFCE_DUPLICADA: esta nota já foi importada em ' + isoDate_(previous && (previous.data_fim || previous.data_inicio)) + '. Associe à compra existente para não duplicar o estoque.');
+    }
+    var products = readTable_(TABLES.PRODUCTS, {skipIncomplete: true}), aliases = readTable_(TABLES.ALIASES, {skipIncomplete: true}), barcodeRecords = readTable_(TABLES.BARCODES, {skipIncomplete: true}), purchases = readTable_(TABLES.PURCHASES, {skipIncomplete: true});
+    var marketId = input.marketId, marketName = input.establishment || 'Importação de cupom';
+    if (existing) { marketId = text_(existing.mercado_id); marketName = text_(existing.mercado_nome) || marketName; }
+    else if (input.marketId) { var market = cachedReferenceTable_(TABLES.MARKETS).filter(function (m) { return String(m.mercado_id) === input.marketId; })[0]; assert_(market && truthy_(market.ativo), 'Mercado associado não está ativo.'); marketName = market.mercado; }
     perf.mark('read');
-    var sessionId = uid_('SES'), prepared = preparePurchaseItems_(input.items, {products: products, prices: priceHistoryIndex_(readTable_(TABLES.PURCHASES, {skipIncomplete: true})), sessionId: sessionId, marketId: input.marketId, marketName: marketName, origin: 'IMPORT_' + input.type, date: input.date});
+    var reconciled = existing ? reconcileImportItems_(input.items, alreadyRegisteredByProduct_(purchases, existing.sessao_compra_id)) : {toStock: input.items, skipped: 0};
+    var sessionId = existing ? String(existing.sessao_compra_id) : uid_('SES'), date = existing ? (safeDate_(existing.data_inicio) || input.date) : input.date;
+    var prepared = preparePurchaseItems_(reconciled.toStock, {products: products, prices: priceHistoryIndex_(purchases), sessionId: sessionId, marketId: marketId, marketName: marketName, origin: 'IMPORT_' + input.type, date: date});
     var uow = createUnitOfWork_(), learned = 0;
     prepared.touched.forEach(function (entry) { uow.update(TABLES.PRODUCTS, entry.product); });
     uow.append(TABLES.PURCHASES, prepared.purchases); uow.append(TABLES.MOVEMENTS, prepared.movements);
     input.items.forEach(function (item) { if (item.remember_alias && item.description && upsertAliasInMemory_(aliases, uow, item.produto_id, item.description, input.type, item.confidence)) learned++; });
     var learnedCodes = learnImportBarcodes_(input.items, barcodeRecords, uow);
-    var total = roundMoney_(input.total > 0 ? input.total : prepared.total);
-    var session = {sessao_compra_id: sessionId, data_inicio: input.date, data_fim: now_(), mercado_id: input.marketId, mercado_nome: marketName, orcamento: 0, valor_total: total, total_itens: prepared.purchases.length, status: SESSION_STATUS.FINISHED};
-    uow.append(TABLES.SESSIONS, [session]);
+    var session, originalSession = existing ? Object.assign({}, existing) : null, spendingAdded;
+    if (existing) {
+      session = existing; spendingAdded = prepared.total;
+      if (prepared.purchases.length) { session.valor_total = roundMoney_(number_(session.valor_total, 0) + prepared.total); session.total_itens = integer_(session.total_itens, 0) + prepared.purchases.length; }
+    } else {
+      spendingAdded = roundMoney_(input.total > 0 ? input.total : prepared.total);
+      session = {sessao_compra_id: sessionId, data_inicio: input.date, data_fim: now_(), mercado_id: marketId, mercado_nome: marketName, orcamento: 0, valor_total: spendingAdded, total_itens: prepared.purchases.length, status: SESSION_STATUS.FINISHED};
+      uow.append(TABLES.SESSIONS, [session]);
+    }
     var newImport = null, originalImport = importRecord ? Object.assign({}, importRecord) : null;
-    if (importRecord) Object.assign(importRecord, {status: 'IMPORTADO', data_fim: now_(), sessao_compra_id: sessionId, itens_associados: prepared.purchases.length, estabelecimento: input.establishment || importRecord.estabelecimento, cnpj: input.cnpj || importRecord.cnpj, erro: ''});
-    else { newImport = {importacao_id: uid_('IMP'), tipo: input.type, status: 'IMPORTADO', data_inicio: now_(), data_fim: now_(), estabelecimento: input.establishment, cnpj: input.cnpj, texto_raw: input.rawText, itens_detectados: payload.items.length, itens_associados: prepared.purchases.length, sessao_compra_id: sessionId, erro: '', criado_em: now_(), origem: 'REVISAO_MANUAL'}; uow.append(TABLES.IMPORTS, [newImport]); }
+    var importFields = {status: 'IMPORTADO', data_fim: now_(), sessao_compra_id: sessionId, itens_associados: prepared.purchases.length, erro: '', chave_acesso: input.chave};
+    if (importRecord) Object.assign(importRecord, importFields, {estabelecimento: input.establishment || importRecord.estabelecimento, cnpj: input.cnpj || importRecord.cnpj, chave_acesso: input.chave || text_(importRecord.chave_acesso)});
+    else { newImport = Object.assign({importacao_id: uid_('IMP'), tipo: input.type, data_inicio: now_(), estabelecimento: input.establishment, cnpj: input.cnpj, texto_raw: input.rawText, itens_detectados: payload.items.length, criado_em: now_(), origem: existing ? 'ASSOCIADA_A_COMPRA' : 'REVISAO_MANUAL'}, importFields); uow.append(TABLES.IMPORTS, [newImport]); }
     perf.mark('prepare');
-    try { uow.commit(); if (importRecord) writeSingleRecord_(TABLES.IMPORTS, importRecord); }
-    catch (error) {
+    try {
+      uow.commit();
+      if (importRecord) writeSingleRecord_(TABLES.IMPORTS, importRecord);
+      if (existing && prepared.purchases.length) writeSingleRecord_(TABLES.SESSIONS, session);
+    } catch (error) {
       if (importRecord) try { writeSingleRecord_(TABLES.IMPORTS, Object.assign(importRecord, originalImport)); } catch (rollbackError) { console.error(rollbackError.message); }
+      if (existing) try { writeSingleRecord_(TABLES.SESSIONS, Object.assign(existing, originalSession)); } catch (rollbackError) { console.error(rollbackError.message); }
       throw new Error('A importação foi revertida. ' + error.message);
     }
     perf.mark('write');
     var listDeltas = prepared.touched.map(function (entry) { return publicListDelta_(syncSmartListForProduct_(entry.product, entry.before, true), entry.product); });
     perf.mark('syncSmartList');
-    var categories = categoryMap_();
+    var categories = categoryMap_(), publicSession = publicObject_(session); delete publicSession._headers;
     return {
-      importacao_id: importRecord ? String(importRecord.importacao_id) : String(newImport.importacao_id), sessao_compra_id: sessionId, valor_total: total, total_itens: prepared.purchases.length, mercado: marketName, aliases_salvos: learned, barcodes_aprendidos: learnedCodes.barcodes.length, barcodes_conflito: learnedCodes.conflicts,
-      delta: {barcodes: learnedCodes.barcodes, products: prepared.touched.map(function (entry) { return decorateProduct_(entry.product, categories); }), list: listDeltas, session: publicObject_(session), aliases: aliases.filter(function (alias) { return alias.produto_id; }).map(function (alias) { return {alias_id: String(alias.alias_id), produto_id: String(alias.produto_id), texto_normalizado: text_(alias.texto_normalizado), vezes_utilizado: integer_(alias.vezes_utilizado, 0)}; })}
+      importacao_id: importRecord ? String(importRecord.importacao_id) : String(newImport.importacao_id), sessao_compra_id: sessionId, compra_existente: !!existing,
+      valor_total: roundMoney_(session.valor_total), valor_adicionado: roundMoney_(spendingAdded), total_itens: prepared.purchases.length, itens_ja_registrados: reconciled.skipped,
+      mercado: marketName, aliases_salvos: learned, barcodes_aprendidos: learnedCodes.barcodes.length, barcodes_conflito: learnedCodes.conflicts,
+      delta: {barcodes: learnedCodes.barcodes, products: prepared.touched.map(function (entry) { return decorateProduct_(entry.product, categories); }), list: listDeltas, session: publicSession, spending_added: roundMoney_(spendingAdded), aliases: aliases.filter(function (alias) { return alias.produto_id; }).map(function (alias) { return {alias_id: String(alias.alias_id), produto_id: String(alias.produto_id), texto_normalizado: text_(alias.texto_normalizado), vezes_utilizado: integer_(alias.vezes_utilizado, 0)}; })}
     };
   }, 30000, perf);
   invalidateAnalyticsCache_();

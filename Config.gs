@@ -1,7 +1,7 @@
 var APP = Object.freeze({
   NAME: 'Casa — Estoque e Compras',
-  VERSION: '3.2.7',
-  SCHEMA_VERSION: '7',
+  VERSION: '3.2.8',
+  SCHEMA_VERSION: '8',
   LOCK_TIMEOUT_MS: 20000,
   FAST_LOCK_TIMEOUT_MS: 10000,
   TIME_ZONE: 'America/Sao_Paulo'
@@ -26,7 +26,7 @@ var SCHEMAS = Object.freeze({
   MERCADOS: ['mercado_id','mercado','ativo','favorito','observacao','criado_em','atualizado_em'],
   CONFIG: ['chave','valor','descricao'],
   ALIASES_PRODUTOS: ['alias_id','produto_id','texto_original','texto_normalizado','origem','confidence','vezes_utilizado','criado_em','atualizado_em'],
-  IMPORTACOES: ['importacao_id','tipo','status','data_inicio','data_fim','estabelecimento','cnpj','texto_raw','itens_detectados','itens_associados','sessao_compra_id','erro','criado_em','origem'],
+  IMPORTACOES: ['importacao_id','tipo','status','data_inicio','data_fim','estabelecimento','cnpj','texto_raw','itens_detectados','itens_associados','sessao_compra_id','erro','criado_em','origem','chave_acesso'],
   PRODUTO_BARCODES: ['barcode_id','produto_id','barcode','barcode_type','ativo','criado_em','atualizado_em']
 });
 

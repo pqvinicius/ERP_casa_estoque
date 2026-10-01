@@ -9,6 +9,7 @@ function runRegressionTests() {
   report.suites.push(runTestSuite_('PARTE A/B/V — linhas residuais, reset e migração', residueSuite_));
   report.suites.push(runTestSuite_('PARTE X — V2.2 backend', importSuite_));
   report.suites.push(runTestSuite_('PARTE F — fallbacks gratuitos', fallbackSuite_));
+  report.suites.push(runTestSuite_('PARTE R — associar cupom a compra existente', reconcileSuite_));
   report.results = []; report.suites.forEach(function (suite) { report.results = report.results.concat(suite.results); });
   report.passed = report.results.filter(function (r) { return r.status === 'PASSOU'; }).length;
   report.failed = report.results.filter(function (r) { return r.status === 'FALHOU'; }).length;
@@ -387,5 +388,54 @@ function fallbackSuite_(test) {
       UrlFetchApp.fetch = function () { return fakeResponse_(429, {error: {message: 'quota'}}); };
       failed = false; try { extractReceiptWithAi({text: 'ARROZ 24,90'}); } catch (error) { failed = /esgotada/.test(error.message); } assert_(failed, '429 sem mensagem clara');
     });
+  });
+}
+
+function reconcileSuite_(test) {
+  var arroz = saveProduct({produto: 'Arroz', categoria_id: 'CAT005', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 5}).product;
+  var cafe = saveProduct({produto: 'Café', categoria_id: 'CAT005', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 5}).product;
+  var leite = saveProduct({produto: 'Leite', categoria_id: 'CAT003', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 5}).product;
+  var key = '31260923960651000129650010025860731988250691', sessionId = '';
+  test('R1. compra registrada aparece no contexto com itens agregados', function () {
+    var first = confirmImportedPurchase({tipo: 'MANUAL', estabelecimento: 'Mercado BH', total: 44.9, items: [
+      {description: 'Arroz', produto_id: arroz.produto_id, quantity: 1, unit_price: 24.9, total_price: 24.9},
+      {description: 'Café', produto_id: cafe.produto_id, quantity: 2, unit_price: 10, total_price: 20}]});
+    sessionId = first.sessao_compra_id;
+    var context = getImportMatchContext({chave: key});
+    var session = context.sessions.filter(function (s) { return s.sessao_compra_id === sessionId; })[0];
+    assert_(!context.duplicate && session && session.items.length === 2 && session.valor_total === 44.9 && typeof session.data === 'string', JSON.stringify(context));
+    assert_(stockOf_(arroz.produto_id) === 1 && stockOf_(cafe.produto_id) === 2, 'estoque inicial');
+  });
+  test('R2. cupom associado à compra: já registrado não soma, diferença soma, item novo entra e compõe a compra', function () {
+    var draft = saveImportDraft({tipo: 'NFCE', chave: key, itens_detectados: 3});
+    var result = confirmImportedPurchase({importacao_id: draft.importacao_id, tipo: 'NFCE', chave: key, sessao_compra_id: sessionId, items: [
+      {description: 'ARROZ 5KG', produto_id: arroz.produto_id, quantity: 1, unit_price: 24.9, total_price: 24.9, acao: 'SKIP'},
+      {description: 'CAFE 500G', produto_id: cafe.produto_id, quantity: 3, unit_price: 10, total_price: 30, acao: 'DIFF'},
+      {description: 'LEITE 1L', produto_id: leite.produto_id, quantity: 1, unit_price: 4.5, total_price: 4.5, acao: 'DIFF'}]});
+    assert_(result.compra_existente && result.sessao_compra_id === sessionId && result.total_itens === 2 && result.itens_ja_registrados === 1 && result.valor_adicionado === 14.5, JSON.stringify(result));
+    assert_(stockOf_(arroz.produto_id) === 1 && stockOf_(cafe.produto_id) === 3 && stockOf_(leite.produto_id) === 1, 'estoque: ' + [stockOf_(arroz.produto_id), stockOf_(cafe.produto_id), stockOf_(leite.produto_id)].join(','));
+    var session = findRecord_(TABLES.SESSIONS, 'sessao_compra_id', sessionId);
+    assert_(number_(session.valor_total, 0) === 59.4 && integer_(session.total_itens, 0) === 4 && countOf_(TABLES.SESSIONS) === 1, 'sessão não atualizada: ' + session.valor_total + ' / ' + session.total_itens);
+    var imported = findRecord_(TABLES.IMPORTS, 'importacao_id', draft.importacao_id);
+    assert_(imported.chave_acesso === key && imported.sessao_compra_id === sessionId && upper_(imported.status) === 'IMPORTADO', 'importação sem chave/sessão');
+  });
+  test('R3. mesma NFC-e de novo: indicada como duplicada e bloqueada como compra nova', function () {
+    var context = getImportMatchContext({chave: key});
+    assert_(context.duplicate && context.duplicate.sessao_compra_id === sessionId, 'duplicada não detectada');
+    var failed = false; try { confirmImportedPurchase({tipo: 'NFCE', chave: key, items: [{description: 'ARROZ', produto_id: arroz.produto_id, quantity: 1, unit_price: 24.9}]}); } catch (error) { failed = /NFCE_DUPLICADA/.test(error.message); }
+    assert_(failed && stockOf_(arroz.produto_id) === 1, 'duplicação não bloqueada');
+    var again = confirmImportedPurchase({tipo: 'NFCE', chave: key, sessao_compra_id: sessionId, items: [{description: 'ARROZ', produto_id: arroz.produto_id, quantity: 1, unit_price: 24.9, acao: 'DIFF'}, {description: 'CAFE', produto_id: cafe.produto_id, quantity: 3, unit_price: 10, acao: 'DIFF'}]});
+    assert_(again.total_itens === 0 && again.itens_ja_registrados === 2 && stockOf_(arroz.produto_id) === 1 && stockOf_(cafe.produto_id) === 3, 'reassociação somou de novo');
+    var forced = confirmImportedPurchase({tipo: 'NFCE', chave: key, permitir_duplicada: true, items: [{description: 'ARROZ', produto_id: arroz.produto_id, quantity: 1, unit_price: 24.9}]});
+    assert_(!forced.compra_existente && stockOf_(arroz.produto_id) === 2, 'duplicação explícita não aceita');
+  });
+  test('R4. saldo já registrado é consumido na ordem (mesmo produto em duas linhas)', function () {
+    var out = reconcileImportItems_([{produto_id: 'P', quantidade: 2, valor_total: 20, acao: 'DIFF'}, {produto_id: 'P', quantidade: 2, valor_total: 20, acao: 'DIFF'}], {P: 3});
+    assert_(out.toStock.length === 1 && out.toStock[0].quantidade === 1 && out.toStock[0].valor_total === 10 && out.skipped === 1, JSON.stringify(out));
+  });
+  test('R5. compra não finalizada não pode ser associada', function () {
+    var market = saveMarket({mercado: 'Mercado R5'}), open = startPurchaseSession({mercado_id: market.mercado_id, orcamento: 0}).session, failed = false;
+    try { confirmImportedPurchase({tipo: 'OCR', sessao_compra_id: open.sessao_compra_id, items: [{description: 'A', produto_id: arroz.produto_id, quantity: 1, unit_price: 1}]}); } catch (error) { failed = /não está finalizada/.test(error.message); }
+    assert_(failed, 'sessão aberta aceita');
   });
 }
