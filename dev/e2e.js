@@ -598,6 +598,36 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     const saved = backend.readTable_('PRODUTOS').find(x => x.produto_id === p.id);
     assert(saved.produto === p.name + ' (meu)' && Number(saved.versao) >= 2, 'sobrescrita: ' + saved.produto + ' v' + saved.versao);
   });
+  await test('T50. unidade de estoque: ovos por bandeja no cadastro/card e maçã por kg com contagem editável na compra', async () => {
+    await page.evaluate(() => { document.querySelectorAll('.undo-toast').forEach(n => n.remove()); openProduct(); });
+    await page.fill('#productNameInput', 'Ovos teste'); await page.evaluate(() => { const select = document.querySelector('#productForm [name=categoria_id]'); select.value = State.data.categories[0].categoria_id; }); await page.selectOption('#productForm [name=tipo_estoque]', 'CONTAGEM');
+    assert(await page.isVisible('#productForm [name=fator_conversao]') && !(await page.isVisible('#productForm [name=unidade_medida]')), 'campos de CONTAGEM não exibidos');
+    await page.fill('#productForm [name=unidade_compra]', 'bandeja'); await page.fill('#productForm [name=unidade_estoque]', 'ovo'); await page.fill('#productForm [name=fator_conversao]', '30');
+    assert(/1 bandeja = 30 ovos/.test(await page.textContent('#stockTypeHint')), 'dica: ' + await page.textContent('#stockTypeHint'));
+    await page.fill('#productForm [name=estoque_atual]', '28'); await page.fill('#productForm [name=estoque_minimo]', '6'); await page.fill('#productForm [name=estoque_ideal]', '30');
+    await page.click('#productForm [type=submit]');
+    await page.waitForFunction(() => !document.querySelector('#productDialog').open, null, {timeout: 8000}).catch(async () => { throw new Error('produto não salvo: ' + await page.evaluate(() => [...document.querySelector('#productForm').elements].filter(e => e.willValidate && !e.checkValidity()).map(e => e.name + ':' + e.validationMessage).join(', '))); });
+    backend.resetRepositoryMemo_(); const eggs = backend.readTable_('PRODUTOS').find(x => x.produto === 'Ovos teste');
+    assert(eggs.tipo_estoque === 'CONTAGEM' && Number(eggs.fator_conversao) === 30 && eggs.unidade_compra === 'bandeja' && Number(eggs.estoque_atual) === 28, JSON.stringify(eggs));
+    await page.click('[data-nav=stock]'); await page.fill('#stockSearch', 'Ovos teste'); await page.dispatchEvent('#stockSearch', 'input');
+    const card = `[data-product-card="${eggs.produto_id}"]`; await page.waitForSelector(card);
+    const text = (await page.textContent(card)).replace(/\s+/g, ' ');
+    assert(/≈ 0,93 bandeja/.test(text) && /28 ovos/.test(text), 'card: ' + text);
+    await page.click(`${card} [data-delta="1"]`); await page.waitForFunction(id => !StockSync.queues[id] || (!StockSync.queues[id].inFlight && !StockSync.queues[id].pending), eggs.produto_id, {timeout: 8000});
+    assert(stockOf('Ovos teste') === 29, 'estoque após +1: ' + stockOf('Ovos teste'));
+    await page.fill('#stockSearch', ''); await page.dispatchEvent('#stockSearch', 'input');
+
+    const apple = await page.evaluate(() => server('saveProduct', {produto: 'Maçã teste', categoria_id: State.data.categories[0].categoria_id, tipo_estoque: 'ESTIMADA', unidade_estoque: 'maçã', fator_conversao: 6, estoque_atual: 2, estoque_minimo: 3, estoque_ideal: 8}).then(r => { Store.upsertProduct(r.product); Store.refreshViews(); return r.product; }));
+    assert(apple.unidade_compra === 'kg' && apple.conversao === 'APROXIMADA', JSON.stringify(apple));
+    await page.evaluate(() => openQuickPurchase(null)); await page.selectOption('#quickPurchaseForm [name=produto_id]', apple.produto_id);
+    await page.fill('#quickPurchaseForm [name=quantidade]', '2.3'); await page.fill('#quickPurchaseForm [name=preco_unitario]', '9.50');
+    assert(await page.inputValue('#quickPurchaseForm [name=quantidade_estoque]') === '14', 'estimativa: ' + await page.inputValue('#quickPurchaseForm [name=quantidade_estoque]'));
+    await page.fill('#quickPurchaseForm [name=quantidade_estoque]', '13');
+    await page.click('#saveQuickPurchaseButton'); await page.waitForFunction(() => !document.querySelector('#quickPurchaseDialog').open, null, {timeout: 8000});
+    backend.resetRepositoryMemo_(); const purchase = backend.readTable_('COMPRAS').filter(x => x.produto_id === apple.produto_id).pop();
+    assert(stockOf('Maçã teste') === 15 && Number(purchase.quantidade) === 2.3 && Number(purchase.quantidade_estoque) === 13 && purchase.unidade_estoque === 'maçã', 'compra: ' + JSON.stringify(purchase) + ' estoque ' + stockOf('Maçã teste'));
+    assert(await page.evaluate(id => State.data.products.find(p => p.produto_id === id).estoque_atual, apple.produto_id) === 15, 'estado local da maçã');
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);
@@ -652,6 +682,11 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
         if (overflow > 1) problems.push(`${view}@${viewport.width}: +${overflow}px`);
         await pg.screenshot({path: path.join(shots, `${view}-${viewport.width}.png`)});
       }
+      await pg.evaluate(() => { openProduct(); const f = document.querySelector('#productForm'); f.elements.tipo_estoque.value = 'CONTAGEM'; syncStockTypeFields(f); });
+      const dialogOverflow = await pg.evaluate(() => { const d = document.querySelector('#productDialog'); return d.scrollWidth - d.clientWidth; });
+      if (dialogOverflow > 1) problems.push(`produto (unidade de estoque)@${viewport.width}: +${dialogOverflow}px`);
+      await pg.screenshot({path: path.join(shots, `produto-unidade-estoque-${viewport.width}.png`)});
+      await pg.evaluate(() => closeDialog('productDialog'));
       await pg.click('[data-action=open-settings]', {timeout: 5000}).catch(error => problems.push('settings: ' + error.message.split('\n').slice(0, 8).join(' ')));
       await pg.click('[data-action=run-diagnostics]', {timeout: 5000}).catch(error => problems.push('diag: ' + error.message.split('\n').slice(0, 8).join(' ')));
       await pg.waitForTimeout(900);

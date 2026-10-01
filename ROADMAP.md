@@ -1,6 +1,6 @@
 # Roadmap
 
-Versão atual: `4.3.1` · schema 15. Sequência acordada (itens do plano de evolução, exceto **13 — receitas** e **14 — validade/lotes**, descartados pelo dono do produto).
+Versão atual: `4.4.0` · schema 16. Sequência acordada (itens do plano de evolução, exceto **13 — receitas** e **14 — validade/lotes**, descartados pelo dono do produto).
 
 > Regra: cada versão só é considerada entregue com testes automatizados verdes, documentação alinhada (`node dev/static-check.js`) e entrada no `CHANGELOG.md`.
 
@@ -42,6 +42,7 @@ No projeto real, uma vez por versão publicada:
 | 4.1 | Sync incremental (`getChangesSince`) | ✅ (entregue junto na 4.0.0) |
 | 4.2 | Concorrência: `expected_version` → `CONFLICT` em escritas absolutas (deltas de estoque continuam comutativos) | ✅ (entregue na 4.3.0) |
 | 4.3 | Outbox offline com `operation_id` idempotente | ✅ |
+| 4.4 | Unidade de estoque: embalagem de compra ≠ unidade de consumo (UNIDADE, CONTAGEM, ESTIMADA, MEDIDA) | ✅ |
 
 ## Decisões e ressalvas
 

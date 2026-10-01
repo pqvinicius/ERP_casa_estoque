@@ -39,9 +39,13 @@ function mean_(values) { var a=(values||[]).map(Number).filter(function(v){retur
  * warning ("próximo do mínimo"): abaixo do ideal e até mínimo + faixa, onde faixa = max(1, ceil(25% de (ideal − mínimo))).
  * Estoque no ideal ou acima é sempre "healthy". Mesma regra de isLowStock()/stockStatus() no frontend.
  */
-function isLowStock_(stock, minimum, ideal) { stock=integer_(stock,0); minimum=Math.max(0,integer_(minimum,0)); ideal=Math.max(minimum,integer_(ideal,minimum)); return stock<=minimum && stock<ideal; }
-function nearMinimumLimit_(minimum, ideal) { minimum=integer_(minimum,0); ideal=Math.max(minimum,integer_(ideal,minimum)); return minimum+Math.max(1,Math.ceil((ideal-minimum)*0.25)); }
-function stockStatus_(stock, minimum, ideal) { stock=integer_(stock,0); minimum=Math.max(0,integer_(minimum,0)); ideal=Math.max(minimum,integer_(ideal,minimum)); return isLowStock_(stock,minimum,ideal)?'low':stock<ideal&&stock<=nearMinimumLimit_(minimum,ideal)?'warning':'healthy'; }
+function stockNum_(value) { return Math.round(number_(value, 0) * 1000) / 1000; }
+function isLowStock_(stock, minimum, ideal) { stock=stockNum_(stock); minimum=Math.max(0,stockNum_(minimum)); ideal=Math.max(minimum,ideal===''||ideal==null?minimum:stockNum_(ideal)); return stock<=minimum && stock<ideal; }
+/** Faixa "próximo do mínimo": max(passo, 25% de (ideal − mínimo) arredondado para cima no passo). Passo 1 = regra anterior. */
+function nearMinimumLimit_(minimum, ideal, step) { step=number_(step,1)>0?number_(step,1):1; minimum=stockNum_(minimum); ideal=Math.max(minimum,ideal===''||ideal==null?minimum:stockNum_(ideal)); var band=Math.max(step,Math.ceil((ideal-minimum)*0.25/step-1e-9)*step); return stockNum_(minimum+band); }
+function stockStatus_(stock, minimum, ideal, step) { stock=stockNum_(stock); minimum=Math.max(0,stockNum_(minimum)); ideal=Math.max(minimum,ideal===''||ideal==null?minimum:stockNum_(ideal)); return isLowStock_(stock,minimum,ideal)?'low':stock<ideal&&stock<=nearMinimumLimit_(minimum,ideal,step)?'warning':'healthy'; }
+/** Status usando o passo do perfil de estoque do produto. */
+function productStockStatus_(product, stock) { return stockStatus_(stock == null ? product.estoque_atual : stock, product.estoque_minimo, product.estoque_ideal, stockProfile_(product).passo); }
 
 function measureExecution_(name, callback) {
   var started=Date.now();

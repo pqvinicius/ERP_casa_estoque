@@ -8,11 +8,13 @@ const LIST_REASON_LABELS={MANUAL:'Adicionado por você',CESTA:'Da cesta',ESTOQUE
 /** Motivos de um item da lista: aceita array (decorado), texto "A,B" (linha crua) ou só a origem (legado). */
 function listReasonsOf(item){const raw=Array.isArray(item?.motivos)?item.motivos:String(item?.motivos||item?.origem||'').split(',');return raw.map(code=>String(code).trim().toUpperCase()).filter(Boolean);}
 
+/** Déficit em unidade de estoque → "2 bandejas" (com Scripts_StockUnits) ou o inteiro acima (carregado isolado). */
+function planPurchaseText(product,need){return typeof toPurchaseQuantity==='function'?purchaseLabel(product,toPurchaseQuantity(product,need)):String(Math.max(1,Math.ceil(Number(need)-1e-9)));}
 function consumptionPlan(stock,dailyConsumption,horizonDays){
   const daily=Number(dailyConsumption)||0,current=Math.max(0,Number(stock)||0);
   if(!(daily>0))return {disponivel:false};
   const coverage=current/daily;
-  return {disponivel:true,consumo_diario:daily,cobertura_dias:Math.round(coverage*10)/10,horizonte_dias:horizonDays,risco:coverage<horizonDays,necessidade:Math.max(0,Math.ceil(daily*horizonDays-current-1e-9))};
+  return {disponivel:true,consumo_diario:daily,cobertura_dias:Math.round(coverage*10)/10,horizonte_dias:horizonDays,risco:coverage<horizonDays,necessidade:Math.max(0,Math.round((daily*horizonDays-current)*1000)/1000)};
 }
 
 /**
@@ -25,7 +27,7 @@ function homeInsights(data,now=new Date()){
   (data.products||[]).forEach(product=>{
     const id=String(product.produto_id),info=intel.get(id),stock=Number(product.estoque_atual)||0,plan=info?consumptionPlan(stock,info.consumo_diario,horizon):{disponivel:false};
     if(plan.disponivel&&plan.cobertura_dias<=3)out.push({key:id,severity:90-plan.cobertura_dias,icon:'hourglass_bottom',title:product.produto,text:`Pode acabar em ${fmtDays(plan.cobertura_dias)}.${inList.has(id)?' Já está na lista.':''}`});
-    else if(plan.disponivel&&plan.risco&&!inList.has(id))out.push({key:id,severity:70,icon:'event_busy',title:product.produto,text:`Pode faltar antes da próxima compra (cobertura ${fmtDays(plan.cobertura_dias)}, próxima em ~${horizon} dias). Sugestão: comprar ${plan.necessidade}.`});
+    else if(plan.disponivel&&plan.risco&&!inList.has(id))out.push({key:id,severity:70,icon:'event_busy',title:product.produto,text:`Pode faltar antes da próxima compra (cobertura ${fmtDays(plan.cobertura_dias)}, próxima em ~${horizon} dias). Sugestão: comprar ${planPurchaseText(product,plan.necessidade)}.`});
     else if(product.stock_status==='low'&&!inList.has(id))out.push({key:id,severity:60,icon:'production_quantity_limits',title:product.produto,text:'Está no mínimo e não está na lista.'});
     else if(product.stock_status==='warning'&&!inList.has(id))out.push({key:id,severity:40,icon:'trending_down',title:product.produto,text:'Está perto do estoque mínimo.'});
     if(info&&info.obs_6m>=4&&info.mediana_6m>0&&info.referencia>0&&info.ultima_compra&&(now-new Date(info.ultima_compra))/86400000<=14){
@@ -43,5 +45,5 @@ function homeInsights(data,now=new Date()){
   return [...best.values()].sort((a,b)=>b.severity-a.severity).slice(0,5);
 }
 
-if(typeof module!=='undefined')module.exports={listReasonsOf,consumptionPlan,homeInsights,LIST_REASON_LABELS};
+if(typeof module!=='undefined')module.exports={listReasonsOf,consumptionPlan,planPurchaseText,homeInsights,LIST_REASON_LABELS};
 </script>

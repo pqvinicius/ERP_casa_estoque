@@ -5,19 +5,19 @@
  * Valor estimado da perda = quantidade × último preço pago.
  */
 function consumeStock_(productId, quantity, finished) {
-  quantity = Math.max(1, integer_(quantity, 1));
+  quantity = qty_(quantity, 0); if (!(quantity > 0)) { var product = findRecord_(TABLES.PRODUCTS, 'produto_id', assertId_(productId, 'Produto')); quantity = product ? stockProfile_(product).passo : 1; }
   var result = adjustStockFast_(productId, -quantity, Boolean(finished), {origin: 'CONSUMO', note: finished ? 'Acabou' : ''});
   return result;
 }
 
 function discardStock_(payload) {
   payload = payload || {};
-  var productId = assertId_(payload.produto_id, 'Produto'), quantity = Math.max(1, integer_(payload.quantidade, 1));
+  var productId = assertId_(payload.produto_id, 'Produto'), quantity = qty_(payload.quantidade, 1); assert_(quantity > 0, 'Quantidade inválida.');
   var reason = text_(payload.motivo) || 'Outro'; assert_(reason.length <= 40, 'Motivo muito longo.');
   var waste = null;
   var result = adjustStockFast_(productId, -quantity, false, {origin: 'DESCARTE', note: reason, afterMovement: function (product, before, after, movement) {
-    var discarded = before - after; assert_(discarded > 0, 'Não há estoque para descartar.');
-    waste = {descarte_id: uid_('DSC'), data_hora: now_(), produto_id: productId, quantidade: discarded, motivo: reason, observacao: text_(payload.observacao).slice(0, 200), valor_estimado: roundMoney_(discarded * number_(product.ultimo_preco, 0)), movimentacao_id: movement.movimentacao_id};
+    var discarded = stockNum_(before - after); assert_(discarded > 0, 'Não há estoque para descartar.');
+    waste = {descarte_id: uid_('DSC'), data_hora: now_(), produto_id: productId, quantidade: discarded, motivo: reason, observacao: text_(payload.observacao).slice(0, 200), valor_estimado: roundMoney_(discarded * stockUnitPrice_(product)), movimentacao_id: movement.movimentacao_id};
     appendLog_(TABLES.WASTE, [waste]);
   }});
   assert_(waste, 'Não há estoque para descartar.');

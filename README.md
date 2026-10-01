@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 4.3.1` · `SCHEMA_VERSION 15`.
+- **Versão:** `APP_VERSION 4.4.0` · `SCHEMA_VERSION 16`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -44,6 +44,7 @@ Regras: domínio não chama `SpreadsheetApp` diretamente; abas derivadas (`*_STA
 | `Barcodes.gs` | `PRODUTO_BARCODES`: vários códigos por produto, código ativo único, dígito verificador GS1, aprendizado de GTIN na importação |
 | `ProductLookup.gs` | Dados do produto por código em cascata gratuita: Open Food Facts (família) → Cosmos (token gratuito) → UPCitemdb |
 | `Environment.gs` | Ambiente DEV/PROD (`APP_ENV`) e feature flags (`featureEnabled_`) |
+| `StockUnits.gs` | **Unidade de estoque** (v4.4): perfil do produto (UNIDADE/CONTAGEM/ESTIMADA/MEDIDA), conversão compra ↔ estoque, arredondamento, preço por unidade de estoque |
 | `Integrations.gs` | Fontes opcionais de fallback: segredos em Script Properties, status público e cotas diárias |
 | `DriveOcr.gs` | OCR gratuito do Google Drive (arquivo temporário excluído no mesmo pedido) |
 | `AiExtract.gs` | Leitura de cupom por IA (Gemini, plano gratuito) — opcional, desligada por padrão |
@@ -72,6 +73,7 @@ Regras: domínio não chama `SpreadsheetApp` diretamente; abas derivadas (`*_STA
 | `Scripts_Render.html` | Renderização das telas |
 | `Scripts_Planning.html` | Lógica pura (testável em Node): plano de consumo, motivos da lista, avisos da Home inteligente |
 | `Scripts_Household.html` | Consumir/Acabou/Descartar no produto, local do produto e filtro, cestas, desperdício no Histórico |
+| `Scripts_StockUnits.html` | Lógica pura (testável em Node): mesma conversão de `StockUnits.gs`, rótulos "28 ovos", "≈ 0,93 bandeja", plural em português |
 | `Scripts_SyncCore.html` | Lógica pura do sync (mesclar delta, preservar ajustes pendentes, validar snapshot) |
 | `Scripts_LocalStore.html` | IndexedDB: snapshot do estado, banner de sincronização, aplicação dos dados do servidor |
 | `Scripts_Insights.html` | Projeção e orçamentos na Home, card de preço do produto, preço por mercado, contexto da compra, orçamento por categoria nas configurações |
@@ -103,10 +105,10 @@ Nenhuma mutation chama `getAppData()` nem recarrega o app.
 
 | Aba | Chave | Campos principais |
 |---|---|---|
-| `PRODUTOS` | `produto_id` | nome, categoria, estoque atual/mínimo/ideal, flags, preços, recorrência, marca, `unidade_comparacao` (kg/L/un), `conteudo_padrao`, `ultimo_preco_unidade`, `local_estoque`, `versao` (concorrência), auditoria (`barcode`/`barcode_type` são legados) |
+| `PRODUTOS` | `produto_id` | nome, categoria, estoque atual/mínimo/ideal, flags, preços, recorrência, marca, `unidade_comparacao` (kg/L/un), `conteudo_padrao`, `ultimo_preco_unidade`, `local_estoque`, `versao` (concorrência), unidade de estoque (`tipo_estoque`, `unidade_estoque`, `unidade_compra`, `fator_conversao`, `passo_estoque`, `decimais_estoque`), auditoria (`barcode`/`barcode_type` são legados) |
 | `CATEGORIAS` | `categoria_id` | nome, ícone, ordem, ativo, `orcamento_mensal` (opcional) |
 | `LISTA_COMPRAS` | `lista_id` | produto, quantidade, origem (motivo dominante), `motivos` (`MANUAL`, `ESTOQUE_BAIXO`, `PREVISAO`, `RECORRENCIA` — vários por item), status, prioridade |
-| `COMPRAS` | `compra_id` | uma linha por item comprado, vinculada à sessão; `conteudo_embalagem`, `unidade_comparacao`, `preco_por_unidade` |
+| `COMPRAS` | `compra_id` | uma linha por item comprado, vinculada à sessão; `quantidade` (unidade de compra) e `quantidade_estoque`/`unidade_estoque` (o que entrou no estoque); `conteudo_embalagem`, `unidade_comparacao`, `preco_por_unidade` |
 | `SESSOES_COMPRA` | `sessao_compra_id` | mercado, orçamento, total, status (`ABERTA`, `FINALIZADA`, `CANCELADA`) |
 | `MOVIMENTACOES` | `movimentacao_id` | trilha de estoque (antes/depois, origem, referência) e `natureza` (`COMPRA`, `CONSUMO`, `PERDA`, `AJUSTE`, `CORRECAO`) |
 | `DESCARTES` | `descarte_id` | log de perdas: produto, quantidade, motivo, observação, valor estimado (último preço pago), movimentação |
@@ -199,6 +201,23 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 - Ajustes de estoque ainda não confirmados são preservados ao aplicar os dados do servidor. *Redefinir tudo* apaga o snapshot. Flag `FF_LOCAL_CACHE`.
 - Sem snapshot (primeiro acesso), o boot continua sendo a única chamada `getAppData()`.
 
+### Unidade de estoque (v4.4)
+
+Embalagem comprada ≠ unidade de consumo. No cadastro, *Como você controla o estoque?*:
+
+| Tipo | Compra (lista, mercado) | Estoque, mínimo, ideal, consumo, descarte | Conversão | Exemplo |
+|---|---|---|---|---|
+| `UNIDADE` (padrão) | unidade/embalagem | a mesma | direta, passo 1 | detergente, shampoo |
+| `CONTAGEM` | bandeja, pacote, caixa | ovo, rolo, cápsula | **exata**: 1 bandeja = 30 ovos | ovos, papel higiênico |
+| `ESTIMADA` | kg (decimal) | unidades inteiras | **aproximada**: 1 kg ≈ 6 maçãs; a contagem real é editável na compra | maçã, cebola, tomate |
+| `MEDIDA` | kg ou L (decimal) | kg ou L (2 casas) | direta, botões ± 0,1 | carne, queijo, granel |
+
+- O card mostra o estoque na unidade de estoque e, quando há embalagem, quantas embalagens isso representa ("28 ovos · ≈ 0,93 bandeja").
+- A lista converte a falta (em unidade de estoque) para unidade de compra: embalagens arredondam para cima (32 ovos → 2 bandejas); kg/L para cima em décimos.
+- `COMPRAS` guarda as duas quantidades. Em `ESTIMADA`, a contagem digitada (mercado, compra rápida ou revisão de importação) prevalece sobre a estimativa; se a reconciliação de importação reduzir a quantidade (*somar só a diferença*), a contagem volta a ser estimada.
+- Sem cadastro de comparação, o preço por unidade passa a vir do perfil: R$/ovo em `CONTAGEM`, R$/kg em `ESTIMADA`/`MEDIDA`. A perda de um descarte usa o preço por unidade de estoque (último preço ÷ fator).
+- Produtos existentes ficam como `UNIDADE`: comportamento idêntico ao anterior. A conversão é derivada do tipo (não é gravada à parte), o que evita combinações inválidas.
+
 ### Concorrência e fila offline (v4.2–4.3)
 
 - **Concorrência otimista** em escritas absolutas do produto: `PRODUTOS.versao` só muda ao editar/arquivar (ajustes de estoque por delta não mudam — são comutativos e nunca conflitam). O formulário envia a versão que abriu; se outro aparelho salvou antes, o app pergunta: *manter as minhas alterações* (sobrescreve) ou *carregar a versão atual*. O campo "Atual" (estoque) só é enviado se você o alterou — editar o nome nunca apaga um `−` feito em outro aparelho.
@@ -257,12 +276,12 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 
 | Comando | O que valida |
 |---|---|
-| `runRegressionTests()` (editor do Apps Script) | 87 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente, estatísticas materializadas, inteligência de preço, orçamento por categoria, projeção, comparador de cesta, consumo, lista 2.0, naturezas de movimentação, descarte, cestas, desfazer, histórico de importações, alias por mercado, sync incremental, concorrência e idempotência. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
+| `runRegressionTests()` (editor do Apps Script) | 94 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente, estatísticas materializadas, inteligência de preço, orçamento por categoria, projeção, comparador de cesta, consumo, lista 2.0, naturezas de movimentação, descarte, cestas, desfazer, histórico de importações, alias por mercado, sync incremental, concorrência, idempotência e unidade de estoque. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
 | `runPerformanceBenchmark()` (editor do Apps Script) | P50/P95/máx **somente dos endpoints** (estoque, mercado, configurações, cancelamento, healthCheck, boot) em planilha temporária com volume realista |
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido e **governança da documentação** (versão e contagem real de testes em README, CHANGELOG, ROADMAP e checklist) |
 | `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
-| `node dev/run-frontend-tests.js` | 31 casos de lógica pura: fila offline, sync local-first, alias por mercado e resumo da revisão, planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
-| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 49 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
+| `node dev/run-frontend-tests.js` | 34 casos de lógica pura: unidade de estoque (perfis, conversões, rótulos), fila offline, sync local-first, alias por mercado e resumo da revisão, planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
+| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 50 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
 | `node dev/benchmark.js <versão_anterior>` | custo por operação (chamadas ao Sheets e células) — não mede tempo real |
 
 Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.

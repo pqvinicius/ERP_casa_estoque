@@ -52,7 +52,9 @@ function rebuildStatsUnlocked_() {
     return safeDate_(purchase.data_compra) && (!session || upper_(session.status) === SESSION_STATUS.FINISHED);
   }).map(function (purchase) {
     var product = productIndex[String(purchase.produto_id)], date = safeDate_(purchase.data_compra);
-    return {purchase: purchase, product: product, productId: String(purchase.produto_id), time: date.getTime(), date: date, quantity: number_(purchase.quantidade, 0), paid: number_(purchase.preco_unitario, 0), total: number_(purchase.valor_total, 0), ref: referencePrice_(purchase, product)};
+    // Consumo/estoque em UNIDADE DE ESTOQUE (ovos, rolos, kg); compras antigas sem quantidade_estoque usam a conversão do produto.
+    var stockQuantity = qty_(purchase.quantidade_estoque, 0) || (product ? toStockQuantity_(product, purchase.quantidade) : number_(purchase.quantidade, 0));
+    return {purchase: purchase, product: product, productId: String(purchase.produto_id), time: date.getTime(), date: date, quantity: stockQuantity, purchasedQuantity: number_(purchase.quantidade, 0), paid: number_(purchase.preco_unitario, 0), total: number_(purchase.valor_total, 0), ref: referencePrice_(purchase, product)};
   }).sort(function (a, b) { return a.time - b.time; });
   var stamp = isoDateTime_(now);
   var productRows = buildProductStats_(valid, productIndex, now, stamp);

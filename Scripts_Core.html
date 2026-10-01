@@ -65,9 +65,10 @@ function confirmAction(title,text,confirmLabel='Confirmar'){
 function feature(name){const key=name.startsWith('FF_')?name:`FF_${name}`,config=State.data?.config||{};if(key in config)return bool(config[key]);const flag=(State.data?.features||[]).find(item=>item.key===key);return flag?Boolean(flag.enabled):true;}
 function productById(id){return State.data.products.find(product=>String(product.produto_id)===String(id));}
 function listById(id){return State.data.list.find(item=>String(item.lista_id)===String(id));}
+const formatQtyPlain=value=>Number(value||0).toLocaleString('pt-BR',{maximumFractionDigits:3});
 function currentMarketItem(id){return State.market.items[id]||(State.market.items[id]={selected:false,quantity:number(listById(id)?.quantidade)||1,price:number(listById(id)?.ultimo_preco)});}
 /** Mesma regra de stockStatus_() no backend: faixa "próximo do mínimo" proporcional a (ideal − mínimo). */
-function nearMinimumLimit(product){const minimum=number(product.estoque_minimo),ideal=Math.max(minimum,number(product.estoque_ideal));return minimum+Math.max(1,Math.ceil((ideal-minimum)*0.25));}
+function nearMinimumLimit(product){const step=typeof stockProfile==='function'?stockProfile(product).passo:1,minimum=number(product.estoque_minimo),ideal=Math.max(minimum,number(product.estoque_ideal));return Math.round((minimum+Math.max(step,Math.ceil((ideal-minimum)*0.25/step-1e-9)*step))*1000)/1000;}
 /** Com mínimo = ideal, estar no mínimo é estar no ideal (estoque OK). No ideal ou acima: sempre "healthy". */
 function isLowStock(product){const stock=number(product.estoque_atual),minimum=number(product.estoque_minimo),ideal=Math.max(minimum,number(product.estoque_ideal));return stock<=minimum&&stock<ideal;}
 function stockStatus(product){const stock=number(product.estoque_atual),ideal=Math.max(number(product.estoque_minimo),number(product.estoque_ideal));return isLowStock(product)?'low':stock<ideal&&stock<=nearMinimumLimit(product)?'warning':'healthy';}
@@ -81,7 +82,8 @@ function listSuggestions(){
     const stock=number(product.estoque_atual),minimum=number(product.estoque_minimo),ideal=Math.max(minimum,number(product.estoque_ideal));
     const status=stockStatus(product),low=status==='low',near=status==='warning';
     if(!(near||(low&&!bool(product.lista_auto))))return null;
-    return {product,reason:low?'Abaixo do mínimo (lista automática desligada)':stock>minimum?`Faltam ${stock-minimum} para o mínimo`:`No mínimo · ideal ${ideal}`,quantity:Math.max(1,ideal-stock),gap:stock-minimum,low};
+    const gap=Math.round((stock-minimum)*1000)/1000,gapLabel=typeof stockLabel==='function'&&stockProfile(product).tipo!=='UNIDADE'?stockLabel(product,gap):formatQtyPlain(gap),quantity=typeof toPurchaseQuantity==='function'?toPurchaseQuantity(product,Math.max(ideal-stock,stockProfile(product).passo)):Math.max(1,ideal-stock);
+    return {product,reason:low?'Abaixo do mínimo (lista automática desligada)':stock>minimum?`Faltam ${gapLabel} para o mínimo`:`No mínimo · ideal ${ideal}`,quantity,gap:stock-minimum,low};
   }).filter(Boolean).sort((a,b)=>a.gap-b.gap||String(a.product.produto).localeCompare(String(b.product.produto),'pt-BR'));
 }
 

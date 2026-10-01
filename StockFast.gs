@@ -7,7 +7,7 @@
 function adjustStockFast_(productId, delta, setToZero, options) {
   options = options || {};
   productId = assertId_(productId, 'Produto');
-  delta = integer_(delta, 0);
+  delta = qty_(delta, 0);
   assert_(Math.abs(delta) <= 100000, 'Ajuste de estoque inválido.');
   var perf = perf_('adjustStock'), result = null, operationId = text_(options.operation_id);
   if (operationId) assert_(/^[A-Za-z0-9_-]{8,64}$/.test(operationId), 'operation_id inválido.');
@@ -17,7 +17,7 @@ function adjustStockFast_(productId, delta, setToZero, options) {
     var product = products.filter(function (item) { return String(item.produto_id) === productId; })[0]; perf.mark('findProduct');
     assert_(product, 'Produto não encontrado.');
     assert_(truthy_(product.ativo), 'Produto arquivado não pode ter estoque alterado.');
-    var before = Math.max(0, integer_(product.estoque_atual, 0)), after = setToZero ? 0 : Math.max(0, before + delta);
+    var profile = stockProfile_(product), before = Math.max(0, stockNum_(product.estoque_atual)), after = setToZero ? 0 : roundStock_(profile, before + delta);
     if (after === before) { result = stockMutationResponse_(product, before, {action: 'NONE', item: null}, before); if (operationId) rememberOperation_(operationId, result); return; }
     var original = Object.assign({}, product);
     product.estoque_atual = after; product.atualizado_em = now_();
@@ -51,8 +51,8 @@ function adjustStockFast_(productId, delta, setToZero, options) {
 function syncSmartListForProduct_(product, previousStock, force) {
   var config = configMap_();
   if (!truthy_(config.LISTA_AUTOMATICA)) return {action: 'NONE', item: null};
-  var stock = integer_(product.estoque_atual, 0), minimum = Math.max(0, integer_(product.estoque_minimo, 0));
-  var ideal = Math.max(minimum, integer_(product.estoque_ideal, minimum)), before = previousStock == null ? stock : integer_(previousStock, 0);
+  var stock = stockNum_(product.estoque_atual), minimum = Math.max(0, stockNum_(product.estoque_minimo));
+  var ideal = Math.max(minimum, stockNum_(product.estoque_ideal)), before = previousStock == null ? stock : stockNum_(previousStock);
   var isLow = truthy_(product.ativo) && truthy_(product.lista_auto) && isLowStock_(stock, minimum, ideal);
   if (!force && !isLow && !isLowStock_(before, minimum, ideal)) return {action: 'NONE', item: null};
   var pending = readTable_(TABLES.LIST, {skipIncomplete: true}).filter(function (item) {
@@ -60,15 +60,15 @@ function syncSmartListForProduct_(product, previousStock, force) {
   })[0] || null;
   var original = pending ? Object.assign({}, pending) : null;
   if (isLow) {
-    var need = Math.max(1, ideal - stock);
+    var need = toPurchaseQuantity_(product, Math.max(ideal - stock, stockProfile_(product).passo));
     if (!pending) {
       pending = applyListReasons_({lista_id: uid_('LST'), produto_id: product.produto_id, quantidade: need, status: LIST_STATUS.PENDING, data_adicao: now_(), prioridade: 'ALTA'}, ['ESTOQUE_BAIXO']);
       appendObjects_(TABLES.LIST, [pending]);
       return {action: 'ADDED', item: pending, rollback: {type: 'append', row: pending._row}};
     }
     var reasons = listReasons_(pending), others = reasons.filter(function (code) { return code !== 'ESTOQUE_BAIXO'; }).length;
-    var quantity = others ? Math.max(integer_(pending.quantidade, 1), need) : need;
-    if (reasons.indexOf('ESTOQUE_BAIXO') < 0 || integer_(pending.quantidade, 1) !== quantity || text_(pending.motivos) !== listReasons_(pending).join(',')) {
+    var quantity = others ? Math.max(qty_(pending.quantidade, 1), need) : need;
+    if (reasons.indexOf('ESTOQUE_BAIXO') < 0 || qty_(pending.quantidade, 1) !== quantity || text_(pending.motivos) !== listReasons_(pending).join(',')) {
       applyListReasons_(pending, reasons.concat('ESTOQUE_BAIXO')); pending.quantidade = quantity;
       writeRecords_(TABLES.LIST, [pending]);
       return {action: 'UPDATED', item: pending, rollback: {type: 'update', record: original}};
@@ -101,7 +101,7 @@ function stockMutationResponse_(product, stock, listMutation, before) {
   listMutation = listMutation || {action: 'NONE', item: null};
   var item = listMutation.item ? publicObject_(listMutation.item) : null;
   return {
-    produto_id: String(product.produto_id), estoque_atual: stock, estoque_anterior: before == null ? stock : before, stock_status: stockStatus_(stock, product.estoque_minimo, product.estoque_ideal),
+    produto_id: String(product.produto_id), estoque_atual: stock, estoque_anterior: before == null ? stock : before, stock_status: productStockStatus_(product, stock),
     lista_delta: {action: listMutation.action, item: item, removed_id: listMutation.removed_id || ''},
     version: isoDateTime_(product.atualizado_em), updated_at: isoDateTime_(now_()),
     entrou_lista: listMutation.action === 'ADDED', saiu_lista: listMutation.action === 'REMOVED', list_item: item
@@ -113,7 +113,7 @@ function stockSnapshot_(productId) {
   productId = assertId_(productId, 'Produto');
   var product = findRecord_(TABLES.PRODUCTS, 'produto_id', productId); assert_(product, 'Produto não encontrado.');
   var pending = readTable_(TABLES.LIST, {skipIncomplete: true}).filter(function (item) { return String(item.produto_id) === productId && upper_(item.status) === LIST_STATUS.PENDING; })[0];
-  return {produto_id: productId, estoque_atual: integer_(product.estoque_atual, 0), stock_status: stockStatus_(product.estoque_atual, product.estoque_minimo, product.estoque_ideal), version: isoDateTime_(product.atualizado_em), list_item: pending ? decorateListItem_(pending, product, categoryMap_()) : null};
+  return {produto_id: productId, estoque_atual: stockNum_(product.estoque_atual), stock_status: productStockStatus_(product), version: isoDateTime_(product.atualizado_em), list_item: pending ? decorateListItem_(pending, product, categoryMap_()) : null};
 }
 
 /**
@@ -128,7 +128,7 @@ function replayedOperation_(operationId, productId) {
   var movement = findRowById_(TABLES.MOVEMENTS, 'referencia_id', operationId);
   if (!movement) return null;
   var product = findRecord_(TABLES.PRODUCTS, 'produto_id', productId);
-  var response = stockMutationResponse_(product, integer_(product.estoque_atual, 0), {action: 'NONE', item: null}, integer_(product.estoque_atual, 0));
+  var response = stockMutationResponse_(product, stockNum_(product.estoque_atual), {action: 'NONE', item: null}, stockNum_(product.estoque_atual));
   response.duplicate = true;
   return response;
 }

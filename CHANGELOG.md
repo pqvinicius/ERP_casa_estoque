@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 4.4.0 | 16 | 2026-10-01 | Automática no 1º acesso | Sim | Unidade de estoque: embalagem de compra ≠ unidade de consumo |
 | 4.3.1 | 15 | 2026-10-01 | Não | Sim | Hotfix: `setEnvironmentProd`/`setEnvironmentDev` para executar no editor |
 | 4.3.0 | 15 | 2026-10-01 | Automática no 1º acesso | Sim | Concorrência otimista + fila offline idempotente |
 | 4.0.0 | 14 | 2026-10-01 | Não | Sim | Local-first: IndexedDB + sync incremental |
@@ -31,6 +32,45 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [4.4.0] — 2026-10-01 · schema 16
+
+Corrige a semântica do estoque na origem: a embalagem comprada deixa de ser, obrigatoriamente, a unidade de consumo.
+
+### Adicionado
+- **Quatro modos de controle** por produto (`tipo_estoque`), escolhidos no cadastro em *Como você controla o estoque?*:
+  - `UNIDADE` (padrão): passo 1, comportamento anterior;
+  - `CONTAGEM`: conversão exata (1 bandeja = 30 ovos; 1 pacote = 12 rolos);
+  - `ESTIMADA`: compra em kg, estoque em unidades (1 kg ≈ 6 maçãs); a contagem real é editável;
+  - `MEDIDA`: kg ou L com decimais (carne, queijo), botões ± 0,1.
+- **`StockUnits.gs`** (backend) e **`Scripts_StockUnits.html`** (frontend, lógica pura testada em Node) com a mesma regra de conversão e arredondamento.
+- **Estoque, mínimo, ideal, consumo e descarte** ficam em unidade de estoque. **Lista e compras** ficam em unidade de compra: a falta é convertida e arredondada para cima (32 ovos → 2 bandejas; 0,25 kg → 0,3 kg).
+- **`COMPRAS.quantidade_estoque` / `unidade_estoque`**: cada compra guarda o que foi comprado e o que entrou no estoque. Estatísticas e consumo aparente usam a quantidade de estoque.
+- **Contagem editável** em `ESTIMADA`: "2,3 kg ≈ 14 maçãs" com campo da quantidade real no modo mercado, na compra rápida e na revisão de importação.
+- **UI:**
+  - card "28 ovos · ≈ 0,93 bandeja", com botões no passo do produto;
+  - lista "1 bandeja (30 ovos)";
+  - quantidade decimal no mercado para kg/L;
+  - *Consumir* usa o passo; descarte decimal em `MEDIDA`;
+  - consumo nos detalhes em "ovos/dia" e "Comprar 1 bandeja".
+- **Comparação de preço automática pelo perfil**, quando não há embalagem de comparação: R$/ovo, R$/kg ou R$/L.
+
+### Alterado
+- `consumptionPlan(_)`: `necessidade` passa a ser o déficit exato em unidade de estoque (3 casas); a conversão para compra é feita depois (`toPurchaseQuantity`).
+- A faixa "próximo do mínimo" respeita o passo do produto (relevante em `MEDIDA`).
+
+### Migração
+- **Automática no 1º acesso** (ou `migrateToLatestVersion()`):
+  - novas colunas em `PRODUTOS`: `tipo_estoque`, `unidade_estoque`, `unidade_compra`, `fator_conversao`, `passo_estoque`, `decimais_estoque`;
+  - novas colunas em `COMPRAS`: `quantidade_estoque`, `unidade_estoque`.
+- Produtos existentes ficam `UNIDADE`, sem mudança de comportamento. Compras antigas sem `quantidade_estoque` são convertidas pelo perfil atual do produto.
+
+### Implantação
+- **Novos arquivos:** `StockUnits.gs` e `Scripts_StockUnits.html`.
+- **Atualizados:**
+  - backend: `Config.gs`, `Utils.gs`, `Products.gs`, `StockFast.gs`, `Purchases.gs`, `Imports.gs`, `ImportReconcile.gs`, `ShoppingList.gs`, `Waste.gs`, `Baskets.gs`, `Insights.gs`, `Stats.gs`, `Tests.gs`;
+  - frontend: `Index.html`, `App.html`, `Styles.html`, `Scripts_Core`, `Scripts_Init`, `Scripts_Render`, `Scripts_Stock`, `Scripts_Actions`, `Scripts_Household`, `Scripts_Review`, `Scripts_Planning`, `Scripts_Insights`.
+- **Nova implantação:** obrigatória.
 
 ## [4.3.1] — 2026-10-01 · schema 15
 
