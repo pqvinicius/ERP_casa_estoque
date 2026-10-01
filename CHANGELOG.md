@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 3.2.8 | 8 | 2026-10-01 | Automática no 1º acesso (ou `migrateToLatestVersion()`) | Sim | Associar cupom/QR a compra já registrada (anti-duplicação de estoque) |
 | 3.2.7 | 7 | 2026-09-30 | Não (autorizar Drive API) | Sim | Fallbacks gratuitos: colar NFC-e, Cosmos/UPCitemdb, GTIN aprendido, OCR do Drive, IA opcional |
 | 3.2.6 | 7 | 2026-09-30 | Não | Sim | Dados do produto por código (bases abertas) · NFC-e MG e diagnóstico |
 | 3.2.5 | 7 | 2026-09-30 | Não | Sim | Modo mercado: adicionar fora da lista · filtro por categoria |
@@ -19,6 +20,35 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [3.2.8] — 2026-10-01 · schema 8
+
+### Adicionado
+- **Associar a leitura de um cupom/QR/texto a uma compra já registrada**, sem duplicar o estoque.
+  - **Onde:** bloco *Esta compra já foi registrada no app?* na revisão da importação (`ImportReconcile.gs`, endpoint `getImportMatchContext`).
+  - **Quais compras aparecem:** as finalizadas dos últimos 45 dias, com os itens agregados por produto.
+  - **Mesma NFC-e:** se ela já foi importada (pela chave de 44 dígitos), a compra dela vem selecionada, com aviso.
+  - **Sugestão automática:** fora isso, o app sugere a compra mais parecida (`scoreSessionMatch`: produtos em comum, data, mercado, total).
+  - **Ação por item** (`allocateAgainstSession`, com o saldo já registrado consumido na ordem dos itens):
+    - *já registrado — não somar* (SKIP);
+    - *somar só a diferença* (DIFF);
+    - *somar tudo* (ALL).
+  - **O que muda ao confirmar:** os itens somados entram no estoque e na compra existente, com `valor_total` e `total_itens` atualizados e sem sessão nova. Aliases e GTIN são aprendidos também nos itens não somados. O gasto do mês aumenta só pelo valor adicionado.
+- **Bloqueio no backend:** importar como compra nova uma NFC-e já importada exige confirmação explícita (`permitir_duplicada`). O backend recalcula o que já está registrado e não confia na quantidade enviada pelo cliente.
+- **Chave de acesso:** é extraída do QR, da página colada ou do texto do OCR, com DV módulo 11 validado (`extractNfceKey`), e gravada em `IMPORTACOES.chave_acesso`. Importações antigas são reconhecidas pela chave contida em `origem` ou `texto_raw`.
+
+### Schema
+- `IMPORTACOES`: nova coluna `chave_acesso` (schema 8).
+
+### Implantação
+- Criar `ImportReconcile.gs`.
+- Atualizar `Config.gs`, `code.gs`, `Imports.gs`, `Tests.gs`, `Camera.html`, `Styles.html`, `Scripts_ImportCore`, `Scripts_Review`, `Scripts_Scanner`.
+- A coluna nova é criada automaticamente no primeiro acesso (mudança de versão) ou por `migrateToLatestVersion()`. Nova versão da implantação.
+
+### Limitações
+- **Janela:** só compras finalizadas dos últimos 45 dias aparecem; a compra da nota já importada aparece sempre.
+- **Sugestão:** exige ao menos 40% dos produtos do cupom em comum. Com associações fracas no cupom (muitos itens sem produto), a sugestão pode não aparecer; nesse caso, escolha a compra manualmente.
+- **Preço:** um item marcado como "já registrado" não altera o preço gravado na compra original.
 
 ## [3.2.7] — 2026-09-30 · schema 7
 

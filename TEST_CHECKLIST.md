@@ -1,4 +1,4 @@
-# Checklist pós-deploy (v3.2.7)
+# Checklist pós-deploy (v3.2.8)
 
 Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) e no dispositivo indicado.
 
@@ -6,7 +6,7 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 
 1. `migrateToLatestVersion()` → `ok: true`, `avisos: []`.
 2. `healthCheck()` → `ok: true`, `contagens.orfaos = 0`.
-3. `runRegressionTests()` → `failed: 0` (57 casos, planilhas temporárias; tokens e cotas reais são preservados).
+3. `runRegressionTests()` → `failed: 0` (62 casos, planilhas temporárias; tokens e cotas reais são preservados).
 
 ## 2. Estoque e desempenho percebido (celular)
 
@@ -55,3 +55,8 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 ## 8. Layout
 
 - Celular (≤ 420 px) e desktop (≥ 760 px): sem rolagem horizontal; navegação inferior no celular e lateral no desktop.
+
+## 9. Associar cupom a compra já registrada
+
+- Faça uma compra pelo modo mercado (ex.: 2 itens) e, depois, leia o QR/cupom dessa compra (com 1 item a mais). A revisão deve sugerir a compra (*Sim: data · mercado …*), os 2 itens como *Já registrado — não somar* e o item novo como *Somar tudo*. Ao confirmar, só o item novo entra no estoque, e o histórico mostra a mesma compra com 3 itens.
+- Leia a mesma NFC-e de novo: aviso "Esta NFC-e já foi importada…" e nada é somado. Escolher *Não — compra nova* pede confirmação antes de duplicar.

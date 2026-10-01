@@ -133,7 +133,7 @@ function showUnknownBarcode(value){
 async function handleNfceQr(raw){
   const info=parseNfceQr(raw);
   if(!info.is_nfce){toast('O QR lido não representa uma NFC-e.','error');return;}
-  State.nfceContext={cnpj:info.cnpj||'',raw,url:info.url||''};
+  State.nfceContext={cnpj:info.cnpj||'',raw,url:info.url||'',chave:info.chave||''};
   $('#nfceTitle').textContent='NFC-e identificada';
   $('#nfceContent').innerHTML=`<div class="chart-card"><p class="meta">${info.chave?`Chave: ${esc(info.chave.replace(/(\d{4})(?=\d)/g,'$1 '))}`:'Chave não encontrada no QR'}</p><p class="meta">${[info.uf&&`UF ${esc(info.uf)}`,info.cnpj&&`CNPJ ${esc(info.cnpj)}`,info.ano_mes&&`Emissão ${esc(info.ano_mes)}`].filter(Boolean).join(' · ')}</p><p id="nfceStatus"><span class="spinner"></span> ${info.url?'Consultando o portal público gratuito…':'O QR não contém URL de consulta.'}</p></div><div id="nfceActions"></div>`;
   openDialog('nfceDialog');
@@ -142,7 +142,7 @@ async function handleNfceQr(raw){
   if(outcome.status==='OK'||outcome.status==='TEXT'){
     const parsed=outcome.status==='OK'?fromNfceStructured(outcome.purchase):parseReceiptText(outcome.text,{source:'NFCE'});
     parsed.cnpj=parsed.cnpj||info.cnpj||'';
-    if(parsed.items.length){closeDialog('nfceDialog');await ImportPipeline.start(parsed,{tipo:'NFCE',texto_raw:`${raw}\n\n${outcome.text||parsed.items.map(item=>item.raw_text).join('\n')}`,origem:info.url});return;}
+    if(parsed.items.length){closeDialog('nfceDialog');await ImportPipeline.start(parsed,{tipo:'NFCE',texto_raw:`${raw}\n\n${outcome.text||parsed.items.map(item=>item.raw_text).join('\n')}`,origem:info.url,chave:info.chave||''});return;}
     outcome={status:'NO_ITEMS',message:'A página pública não trouxe itens legíveis.'};
   }
   server('saveImportDraft',{tipo:'NFCE',status:'ERRO',texto_raw:raw,cnpj:info.cnpj||'',origem:info.url||'QR',erro:`${outcome.status}: ${outcome.message||''}`}).catch(()=>{});
@@ -181,7 +181,7 @@ async function parsePastedNfce(button){
     if(!parsed?.items?.length){showFormError('nfcePasteError','Nenhum item reconhecido. Confira se copiou a lista de produtos da nota — ou use a foto do cupom.');return;}
     const context=State.nfceContext||{};parsed.cnpj=parsed.cnpj||context.cnpj||'';
     closeDialog('nfcePasteDialog');
-    await ImportPipeline.start(parsed,{tipo:'NFCE',texto_raw:`${context.raw?`${context.raw}\n\n`:''}${text}`.slice(0,45000),origem:context.url||'TEXTO_COLADO',engine:'NFCE_PASTE'});
+    await ImportPipeline.start(parsed,{tipo:'NFCE',texto_raw:`${context.raw?`${context.raw}\n\n`:''}${text}`.slice(0,45000),origem:context.url||'TEXTO_COLADO',engine:'NFCE_PASTE',chave:outcome?.chave||context.chave||''});
   }finally{setButtonLoading(button,false);}
 }
 

@@ -182,5 +182,42 @@ function packageFormValues(amount,unit){amount=Number(amount);if(!(amount>0)||!u
 function unitPriceOf(total,quantity,content){total=Number(total);quantity=Number(quantity);content=Number(content);return total>0&&quantity>0&&content>0?Math.round(total/(quantity*content)*100)/100:null;}
 function formatUnitPrice(value,unit){if(!(Number(value)>0)||!unit)return '';return `${Number(value).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}/${unit}`;}
 
-if(typeof module!=='undefined')module.exports={MATCH_THRESHOLDS,parseBrNumber,normalizeProductText,normalizeBarcode,isValidGs1,inferBarcodeFormat,jaroWinkler,levenshteinSimilarity,tokenSimilarity,similarityScore,matchProduct,matchMarket,parseReceiptText,fromNfceStructured,parseNfceQr,parsePackageSize,parsePackageInput,formatPackage,packageFormValues,unitPriceOf,formatUnitPrice,toBaseUnit};
+/** Chave de acesso de NF-e/NFC-e: 44 dígitos com dígito verificador módulo 11. */
+function nfceKeyIsValid(key){
+  if(!/^\d{44}$/.test(String(key||'')))return false;
+  let sum=0,weight=2;for(let i=42;i>=0;i--){sum+=Number(key[i])*weight;weight=weight===9?2:weight+1;}
+  const rest=sum%11;return (rest<2?0:11-rest)===Number(key[43]);
+}
+/** Procura a chave em QR/URL/texto do cupom (aceita grupos de 4 dígitos separados por espaço). Só devolve chave com DV válido. */
+function extractNfceKey(text){
+  const source=String(text||''),candidates=[];
+  (source.match(/\d[\d .]{42,70}\d/g)||[]).forEach(chunk=>{const digits=chunk.replace(/\D/g,'');if(digits.length===44)candidates.push(digits);});
+  (source.replace(/\s+/g,'').match(/\d{44}/g)||[]).forEach(digits=>candidates.push(digits));
+  return candidates.find(nfceKeyIsValid)||'';
+}
+/**
+ * Distribui o que já está registrado numa compra entre os itens da revisão (na ordem) e sugere a ação:
+ * SKIP (tudo já registrado), DIFF (parte registrada: somar só a diferença) ou ALL (nada registrado).
+ */
+function allocateAgainstSession(items,sessionItems){
+  const remaining={};(sessionItems||[]).forEach(entry=>{remaining[entry.produto_id]=(remaining[entry.produto_id]||0)+(Number(entry.quantidade)||0);});
+  return (items||[]).map(item=>{
+    if(item.ignorar||!item.produto_id)return {already:0,action:'ALL'};
+    const quantity=Number(item.quantity)||0,already=Math.min(Math.max(0,remaining[item.produto_id]||0),quantity);
+    remaining[item.produto_id]=(remaining[item.produto_id]||0)-already;
+    return {already,action:already<=0?'ALL':already>=quantity?'SKIP':'DIFF'};
+  });
+}
+/** Semelhança entre o cupom em revisão e uma compra registrada: produtos em comum, data, mercado e total. */
+function scoreSessionMatch(draft,session){
+  const ids=new Set((draft.items||[]).filter(item=>!item.ignorar&&item.produto_id).map(item=>String(item.produto_id))),sessionIds=new Set((session.items||[]).map(item=>String(item.produto_id)));
+  const common=[...ids].filter(id=>sessionIds.has(id)).length,overlap=ids.size?common/ids.size:0;
+  const day=value=>Date.parse(`${String(value||'').slice(0,10)}T12:00:00`),d1=day(draft.date),d2=day(session.data);
+  const days=Number.isFinite(d1)&&Number.isFinite(d2)?Math.abs(d1-d2)/86400000:99;
+  const total=Number(draft.total)||0,sessionTotal=Number(session.valor_total)||0,diff=total&&sessionTotal?Math.abs(total-sessionTotal)/Math.max(total,sessionTotal):1;
+  const sameMarket=Boolean(draft.mercado_id)&&String(draft.mercado_id)===String(session.mercado_id);
+  const score=overlap*0.6+(days<=1?0.25:days<=3?0.1:0)+(sameMarket?0.1:0)+(diff<=0.02?0.15:diff<=0.1?0.05:0);
+  return {score:Math.round(score*100)/100,common,overlap,days,suggested:score>=0.55&&overlap>=0.4};
+}
+if(typeof module!=='undefined')module.exports={MATCH_THRESHOLDS,parseBrNumber,normalizeProductText,normalizeBarcode,isValidGs1,inferBarcodeFormat,jaroWinkler,levenshteinSimilarity,tokenSimilarity,similarityScore,matchProduct,matchMarket,parseReceiptText,fromNfceStructured,parseNfceQr,parsePackageSize,parsePackageInput,formatPackage,packageFormValues,unitPriceOf,formatUnitPrice,toBaseUnit,nfceKeyIsValid,extractNfceKey,allocateAgainstSession,scoreSessionMatch};
 </script>

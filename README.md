@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 3.2.7` · `SCHEMA_VERSION 7`.
+- **Versão:** `APP_VERSION 3.2.8` · `SCHEMA_VERSION 8`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -36,6 +36,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 | `DriveOcr.gs` | OCR gratuito do Google Drive (arquivo temporário excluído no mesmo pedido) |
 | `AiExtract.gs` | Leitura de cupom por IA (Gemini, plano gratuito) — opcional, desligada por padrão |
 | `Imports.gs` | Rascunhos de importação, aliases, `confirmImportedPurchase()` em batch |
+| `ImportReconcile.gs` | Associar cupom/QR a uma compra **já registrada**: nota já importada (chave de 44 dígitos), compras recentes com itens, ações por item (não somar / somar a diferença / somar tudo) |
 | `Nfce.gs` | Interpretação do QR da NFC-e, consulta pública gratuita (sem contorno de CAPTCHA) e leitura do texto colado da página |
 | `Analytics.gs` | Payload de boot (`buildAppData_`), agregados de gasto em cache, detalhes, P50/P95 |
 | `Reset.gs` | Redefinir predefinições e redefinir tudo (preservando categorias reais) |
@@ -180,18 +181,19 @@ Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; i
 - **Matching** (sem IA): barcode → alias → nome exato → marca + nome → similaridade (tokens + Jaro-Winkler + Levenshtein). `≥ 0,93` forte (pré-selecionado), `0,80–0,929` sugestão (um toque para aceitar), `< 0,80` sem associação. Nenhum item é gravado sem **Confirmar importação**.
 - **NFC-e (diagnóstico)**: se a consulta falhar, a tela mostra o motivo real (permissão, certificado, HTTP, rede) e oferece *Tentar novamente*. No editor, `diagnoseLastNfce()` consulta a última NFC-e lida e registra no log o que o portal devolveu (sem gravar nada).
 - **NFC-e**: QR interpretado localmente (URL, chave, UF, CNPJ, modelo). Uma consulta gratuita à página pública (`https://*.gov.br`); se houver CAPTCHA, bloqueio ou falha, **não há contorno** — o app oferece: **Abrir nota no navegador e colar** (a página abre no seu navegador, com a sua conexão; você copia o conteúdo e cola no app, que lê os itens com o mesmo parser por texto/HTML), foto do cupom, galeria ou entrada manual. *Colar texto da NFC-e* também está no menu da câmera.
+- **Associar a uma compra já registrada (anti-duplicação)**: na revisão, o bloco *Esta compra já foi registrada no app?* lista as compras finalizadas dos últimos 45 dias. Se a mesma NFC-e (chave de 44 dígitos do QR, da página colada ou do texto do cupom, com DV validado) já foi importada, a compra dela vem selecionada com aviso. Senão, o app sugere a compra mais parecida (produtos em comum, data, mercado, total). Para cada item, a ação sugerida é: **já registrado — não somar**, **somar só a diferença** (cupom com mais unidades que a compra) ou **somar tudo** (item que não estava na compra). Os itens somados entram no estoque e passam a compor aquela compra (total e número de itens atualizados, sem criar compra nova). O backend recalcula o que já está registrado e **bloqueia** importar de novo, como compra nova, uma NFC-e já importada; isso só é permitido com confirmação explícita.
 - **Pipeline**: `BARCODE | OCR | NFCE | MANUAL → ParsedPurchase → Normalize → Match → Review → Confirm → Persist` (`confirmImportedPurchase` grava estoque, compras, movimentações, aliases, sessão e importação em um lock curto e devolve deltas).
 
 ## 9. Testes
 
 | Comando | O que valida |
 |---|---|
-| `runRegressionTests()` (editor do Apps Script) | 57 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA). Tokens e cotas reais são salvos e restaurados |
+| `runRegressionTests()` (editor do Apps Script) | 62 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA). Tokens e cotas reais são salvos e restaurados |
 | `runPerformanceBenchmark()` (editor do Apps Script) | P50/P95/máx **somente dos endpoints** (estoque, mercado, configurações, cancelamento, healthCheck, boot) em planilha temporária com volume realista |
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido |
 | `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
 | `node dev/run-frontend-tests.js` | parser PT-BR, matching e thresholds, QR NFC-e, GS1 |
-| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 37 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
+| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 39 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
 | `node dev/benchmark.js <versão_anterior>` | custo por operação (chamadas ao Sheets e células) — não mede tempo real |
 
 Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.

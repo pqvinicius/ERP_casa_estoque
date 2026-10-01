@@ -123,6 +123,7 @@ function setBarcodeActive(barcodeId, active) { return mutation_('setBarcodeActiv
 function recordBarcodeScan(payload) { return mutation_('recordBarcodeScan', function () { return recordBarcodeScan_(payload); }); }
 function completeBarcodeImport(importId, productId) { return mutation_('completeBarcodeImport', function () { return completeBarcodeImport_(importId, productId); }); }
 function getImportReferenceData() { return importReferenceData_(); }
+function getImportMatchContext(payload) { return importMatchContext_(payload); }
 function saveImportDraft(payload) { return mutation_('saveImportDraft', function () { return saveImportDraft_(payload); }); }
 function cancelImport(importId) { return mutation_('cancelImport', function () { return cancelImport_(importId); }); }
 function confirmImportedPurchase(payload) { return confirmImportedPurchase_(payload); }
@@ -162,7 +163,7 @@ function publicEndpointMap_() {
     getProductDetails: typeof getProductDetails === 'function', getPurchaseDetails: typeof getPurchaseDetails === 'function', getArchivedRecords: typeof getArchivedRecords === 'function',
     findProductByBarcode: typeof findProductByBarcode === 'function', lookupBarcodeInfo: typeof lookupBarcodeInfo === 'function', saveProductBarcode: typeof saveProductBarcode === 'function', setBarcodeActive: typeof setBarcodeActive === 'function',
     recordBarcodeScan: typeof recordBarcodeScan === 'function', completeBarcodeImport: typeof completeBarcodeImport === 'function',
-    getImportReferenceData: typeof getImportReferenceData === 'function', saveImportDraft: typeof saveImportDraft === 'function', cancelImport: typeof cancelImport === 'function',
+    getImportReferenceData: typeof getImportReferenceData === 'function', getImportMatchContext: typeof getImportMatchContext === 'function', saveImportDraft: typeof saveImportDraft === 'function', cancelImport: typeof cancelImport === 'function',
     confirmImportedPurchase: typeof confirmImportedPurchase === 'function', parseNfceQr: typeof parseNfceQr === 'function', fetchNfcePublic: typeof fetchNfcePublic === 'function', parseNfceText: typeof parseNfceText === 'function',
     ocrImageWithDrive: typeof ocrImageWithDrive === 'function', extractReceiptWithAi: typeof extractReceiptWithAi === 'function', getIntegrationStatus: typeof getIntegrationStatus === 'function', saveIntegrationSettings: typeof saveIntegrationSettings === 'function',
     getDiagnostics: typeof getDiagnostics === 'function', createBackup: typeof createBackup === 'function', createWeeklyBackupTrigger: typeof createWeeklyBackupTrigger === 'function',
