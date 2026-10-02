@@ -13,14 +13,14 @@ function projectionHtml(){
   const p=State.data.projection;if(!p||!feature('CATEGORY_BUDGET')||!(number(p.valor)>0))return '';
   const budget=number(State.data.summary.orcamento_mensal),over=budget&&p.valor>budget;
   const pacing=p.metodo==='HISTORICO'?`<br><small>No dia ${p.dia} você normalmente já gastou ${p.tipico_pct}% do mês${p.atual_pct!==''?` · este mês: ${p.atual_pct}% de um mês típico (${money(p.mes_tipico)})`:''}.</small>`:'<br><small>Projeção simples (ritmo linear): ainda há menos de 2 meses de histórico.</small>';
-  return `<div class="projection ${over?'over':''}"><span>Projeção do mês</span><b>~${money(p.valor)}</b>${pacing}</div>`;
+  return `<div class="projection ${over?'over':''}"><span>Projeção do mês ${helpButton('budget','projeção do mês')}</span><b>~${money(p.valor)}</b>${pacing}</div>`;
 }
 
 function renderCategoryBudgets(){
   const box=$('#categoryBudgets');if(!box)return;
   const budgets=State.data.category_budgets||[];
   if(!feature('CATEGORY_BUDGET')||!budgets.length){box.innerHTML='';return;}
-  box.innerHTML=`<div class="chart-card"><div class="row"><h3>Orçamento por categoria</h3><button class="text-button" data-action="open-category-budgets">Editar</button></div>${budgets.map(b=>`<div class="budget-row ${b.percentual>=100?'over':b.percentual>=80?'warn':''}"><div class="row"><span>${esc(b.categoria)}</span><small>${money(b.gasto)} / ${money(b.orcamento)} · <b>${Math.round(b.percentual)}%</b></small></div><div class="budget-track small"><i style="width:${Math.min(100,b.percentual)}%"></i></div></div>`).join('')}<p class="meta">Gasto do mês por categoria, atualizado após cada compra registrada.</p></div>`;
+  box.innerHTML=`<div class="chart-card"><div class="row"><h3>Orçamento por categoria ${helpButton('budget','orçamento e projeção')}</h3><button class="text-button" data-action="open-category-budgets">Editar</button></div>${budgets.map(b=>`<div class="budget-row ${b.percentual>=100?'over':b.percentual>=80?'warn':''}"><div class="row"><span>${esc(b.categoria)}</span><small>${money(b.gasto)} / ${money(b.orcamento)} · <b>${Math.round(b.percentual)}%</b></small></div><div class="budget-track small"><i style="width:${Math.min(100,b.percentual)}%"></i></div></div>`).join('')}<p class="meta">Gasto do mês por categoria, atualizado após cada compra registrada.</p></div>`;
 }
 
 /** Card de preço do produto (exemplo: "Último R$ 19,90 · R$ 39,80/kg · mediana 6m R$ 43,20/kg · BAIXO · ↓7,9%"). */
@@ -29,7 +29,7 @@ function priceIntelHtml(intel,productName){
   const unit=intel.por_unidade?intel.unidade:'',fmt=value=>value===''||value==null?'—':unit?formatUnitPrice(value,unit):money(value);
   const change=intel.variacao_pct===''?'':`<span class="${number(intel.variacao_pct)>0?'up':'down'}">${number(intel.variacao_pct)>0?'↑':'↓'} ${Math.abs(number(intel.variacao_pct)).toFixed(1).replace('.',',')}% vs compra anterior</span>`;
   const vsMedian=intel.vs_mediana_pct===''?'':`${number(intel.vs_mediana_pct)>0?'+':''}${number(intel.vs_mediana_pct).toFixed(1).replace('.',',')}% vs mediana de 6 meses`;
-  return `<div class="price-intel band-${esc(intel.faixa)}"><small>${esc(productName||'')}</small>
+  return `<div class="price-intel band-${esc(intel.faixa)}"><small>${esc(productName||'')} ${helpButton('price_intel','entendendo seus preços')}</small>
     <div class="row"><span>Último preço pago</span><b>${money(intel.ultimo_pago)}</b></div>
     ${unit?`<div class="row"><span>Preço normalizado</span><b>${fmt(intel.referencia)}</b></div>`:''}
     <div class="row"><span>Mediana 6 meses</span><b>${fmt(intel.mediana_6m)}</b></div>
@@ -70,9 +70,9 @@ async function submitCategoryBudgets(form){
 /** Consumo aparente nos detalhes: cobertura, data provável de falta, risco até a próxima compra e sugestão. */
 function consumptionHtml(plan,product){
   if(!plan||!feature('CONSUMPTION'))return '';
-  if(!plan.disponivel)return `<div class="chart-card"><h3>Consumo</h3><p class="meta">Ainda sem histórico suficiente (são necessárias 2 compras com pelo menos 7 dias de intervalo). ${esc(plan.aviso||'')}</p></div>`;
+  if(!plan.disponivel)return `<div class="chart-card"><h3>Consumo ${helpButton('consumption','consumo e cobertura')}</h3><p class="meta">Ainda sem histórico suficiente (são necessárias 2 compras com pelo menos 7 dias de intervalo). ${esc(plan.aviso||'')}</p></div>`;
   const profile=stockProfile(product||{}),unit=esc(unitLabel(profile.unidade_estoque||'un',2)),source={PROXIMA_COMPRA:'data planejada',CADENCIA:'seu ritmo de compras',PADRAO:'padrão de 7 dias'}[plan.horizonte?.fonte]||'';
-  return `<div class="chart-card consumption ${plan.risco?'risk':''}"><h3>Consumo</h3>
+  return `<div class="chart-card consumption ${plan.risco?'risk':''}"><h3>Consumo ${helpButton('consumption','consumo e cobertura')}</h3>
     <div class="manage-row"><span>Estoque</span><b>${esc(stockLabel(product||{}))}${packagesHint(product||{})?` <small class="muted">${esc(packagesHint(product||{}))}</small>`:''}</b></div>
     <div class="manage-row"><span>Consumo aparente</span><b>${number(plan.consumo_diario).toLocaleString('pt-BR',{maximumFractionDigits:2})} ${unit}/dia</b></div>
     <div class="manage-row"><span>Cobertura</span><b>~${Math.round(plan.cobertura_dias)} dias${plan.falta_em?` <small class="muted">(até ${formatDate(plan.falta_em)})</small>`:''}</b></div>
@@ -92,7 +92,7 @@ async function openBasketComparison(button){
     if(!data.mercados.length){$('#detailsContent').innerHTML=emptyState('compare_arrows','Sem histórico suficiente','Ainda não há preços desta lista em nenhum mercado nos últimos 6 meses.');openDialog('detailsDialog');return;}
     const common=data.cesta_comum;
     const ranking=common.suficiente?`<div class="chart-card"><h3>Cesta comum (${common.produtos} produtos com preço em todos)</h3>${common.ranking.map((r,i)=>`<div class="manage-row"><span>${i===0?'<b>':''}${esc(r.mercado)}${i===0?'</b>':''}</span><b>${money(r.cesta_comum)}</b></div>`).join('')}${common.economia>0?`<p class="meta">Diferença entre o mais barato e o mais caro nesta cesta: <b>${money(common.economia)}</b>.</p>`:''}</div>`:`<p class="meta">Comparação justa indisponível: só ${common.produtos} produto(s) têm preço em todos os mercados (mínimo ${3}).</p>`;
-    $('#detailsContent').innerHTML=`${ranking}<div class="section-heading"><h3>Estimativa da lista por mercado</h3></div>${data.mercados.map(m=>`<div class="manage-row"><span>${esc(m.mercado)}<br><small class="muted">baseada em ${m.cobertos} de ${m.total_itens} produtos · ${m.observacoes} preço(s)${m.sem_historico.length?` · sem histórico: ${esc(m.sem_historico.slice(0,4).join(', '))}${m.sem_historico.length>4?'…':''}`:''}</small></span><b>${money(m.estimativa)}</b></div>`).join('')}${data.sem_historico_algum.length?`<p class="meta">${data.sem_historico_algum.length} produto(s) sem histórico em nenhum mercado: ${esc(data.sem_historico_algum.slice(0,6).join(', '))}.</p>`:''}<p class="meta">${esc(data.aviso)} Estimativas com coberturas diferentes não são comparáveis entre si — use a cesta comum.</p>`;
+    $('#detailsContent').innerHTML=`${ranking}<div class="section-heading"><h3>Estimativa da lista por mercado ${helpButton('market_compare','comparar mercados')}</h3></div>${data.mercados.map(m=>`<div class="manage-row"><span>${esc(m.mercado)}<br><small class="muted">baseada em ${m.cobertos} de ${m.total_itens} produtos · ${m.observacoes} preço(s)${m.sem_historico.length?` · sem histórico: ${esc(m.sem_historico.slice(0,4).join(', '))}${m.sem_historico.length>4?'…':''}`:''}</small></span><b>${money(m.estimativa)}</b></div>`).join('')}${data.sem_historico_algum.length?`<p class="meta">${data.sem_historico_algum.length} produto(s) sem histórico em nenhum mercado: ${esc(data.sem_historico_algum.slice(0,6).join(', '))}.</p>`:''}<p class="meta">${esc(data.aviso)} Estimativas com coberturas diferentes não são comparáveis entre si — use a cesta comum.</p>`;
     openDialog('detailsDialog');
   }finally{setButtonLoading(button,false);}
 }

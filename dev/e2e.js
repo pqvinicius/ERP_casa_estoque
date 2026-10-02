@@ -705,6 +705,40 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     const imported = backend.readTable_('IMPORTACOES').filter(r => r.sessao_compra_id === first.sessao_compra_id && /OCR/.test(r.tipo)).pop(), resumo = JSON.parse(imported.resumo_json);
     assert(resumo.itens.length === 3 && resumo.itens.some(i => i.a === 'SKIP') && !resumo.itens.some(i => /SACOLA/.test(i.d)) && resumo.ja_registrados === 1, 'resumo da importação: ' + imported.resumo_json);
   });
+  await test('T53. ajuda contextual: "?" abre o catálogo sem mexer no formulário; Veja também, Voltar e ajuda no diálogo de conflito', async () => {
+    await page.evaluate(() => { document.querySelectorAll('.undo-toast').forEach(n => n.remove()); openProduct(); });
+    await page.fill('#productNameInput', 'Produto da ajuda');
+    const autoBefore = await page.isChecked('#productForm [name=lista_auto]');
+    await page.click('#productForm [data-help=stock_type]');
+    await page.waitForSelector('#helpDialog[open]');
+    assert(await page.textContent('#helpTitle') === 'Como controlar o estoque' && /1 bandeja = 30 ovos/.test(await page.textContent('#helpContent')) && !(await page.isVisible('#helpBackButton')), 'conteúdo do tipo de estoque');
+    await page.click('#helpContent [data-help=stock_levels]');
+    assert(await page.textContent('#helpTitle') === 'Atual, mínimo e ideal' && await page.isVisible('#helpBackButton'), 'Veja também não navegou');
+    await page.click('#helpBackButton');
+    assert(await page.textContent('#helpTitle') === 'Como controlar o estoque' && !(await page.isVisible('#helpBackButton')), 'Voltar não retornou');
+    await page.click('#helpDialog .dialog-actions [data-close-dialog=helpDialog]');
+    await page.waitForFunction(() => !document.querySelector('#helpDialog').open);
+    const autoHelp = '#productForm label.switch-row [data-help=smart_list]';
+    const autoNow = await page.isChecked('#productForm [name=lista_auto]');
+    await page.click(autoHelp); await page.waitForSelector('#helpDialog[open]');
+    assert(await page.isChecked('#productForm [name=lista_auto]') === autoNow, 'o "?" dentro do interruptor alterou a Lista automática');
+    await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('#helpDialog').open);
+    assert(await page.evaluate(() => document.querySelector('#productDialog').open) && await page.inputValue('#productNameInput') === 'Produto da ajuda' && await page.inputValue('#productForm [name=tipo_estoque]') === 'UNIDADE', 'formulário perdeu estado');
+    await page.evaluate(() => closeDialog('productDialog'));
+    void autoBefore;
+
+    const pending = page.evaluate(() => confirmAction('Alterado em outro aparelho', 'teste', 'Manter as minhas', {cancelLabel: 'Carregar a versão atual', help: 'conflict'}));
+    await page.waitForSelector('#confirmDialog[open]');
+    assert(await page.textContent('#confirmCancelButton') === 'Carregar a versão atual' && await page.isVisible('#confirmHelp'), 'conflito sem rótulo/ajuda');
+    await page.click('#confirmHelp'); await page.waitForSelector('#helpDialog[open]');
+    assert(await page.textContent('#helpTitle') === 'Alterado em outro aparelho' && await page.evaluate(() => document.querySelector('#confirmDialog').open), 'ajuda do conflito');
+    await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('#helpDialog').open);
+    await page.click('#confirmCancelButton'); assert(await pending === false, 'cancelar deveria resolver false');
+    const plain = page.evaluate(() => confirmAction('Outra', 'x'));
+    await page.waitForSelector('#confirmDialog[open]');
+    assert(await page.textContent('#confirmCancelButton') === 'Cancelar' && !(await page.isVisible('#confirmHelp')), 'confirmação comum herdou ajuda/rótulo');
+    await page.click('#confirmCancelButton'); await plain;
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);
@@ -772,6 +806,11 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
       if (dialogOverflow > 1) problems.push(`produto (unidade de estoque)@${viewport.width}: +${dialogOverflow}px`);
       await pg.screenshot({path: path.join(shots, `produto-unidade-estoque-${viewport.width}.png`)});
       await pg.evaluate(() => closeDialog('productDialog'));
+      await pg.evaluate(() => openHelp('import_item'));
+      const helpOverflow = await pg.evaluate(() => { const d = document.querySelector('#helpDialog'); return d.scrollWidth - d.clientWidth; });
+      if (helpOverflow > 1) problems.push(`ajuda@${viewport.width}: +${helpOverflow}px`);
+      await pg.screenshot({path: path.join(shots, `ajuda-${viewport.width}.png`)});
+      await pg.evaluate(() => closeDialog('helpDialog'));
       await pg.click('[data-action=open-settings]', {timeout: 5000}).catch(error => problems.push('settings: ' + error.message.split('\n').slice(0, 8).join(' ')));
       await pg.click('[data-action=run-diagnostics]', {timeout: 5000}).catch(error => problems.push('diag: ' + error.message.split('\n').slice(0, 8).join(' ')));
       await pg.waitForTimeout(900);

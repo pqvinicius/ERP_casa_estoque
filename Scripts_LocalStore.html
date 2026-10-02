@@ -26,7 +26,7 @@ const LocalStore={
   clear(){return this.del('snapshot','appData');}
 };
 
-function showSyncBanner(message,kind=''){const box=$('#syncBanner');if(!box)return;box.textContent=message||'';box.className=`sync-banner ${kind}`;box.classList.toggle('hidden',!message);}
+function showSyncBanner(message,kind=''){const box=$('#syncBanner');if(!box)return;box.innerHTML=message?`${esc(message)} ${helpButton('local_data','dados no aparelho')}`:'';box.className=`sync-banner ${kind}`;box.classList.toggle('hidden',!message);}
 function timeAgo(iso){const minutes=Math.round((Date.now()-new Date(iso).getTime())/60000);return minutes<1?'agora':minutes<60?`há ${minutes} min`:minutes<1440?`há ${Math.round(minutes/60)} h`:`há ${Math.round(minutes/1440)} dia(s)`;}
 
 /** Aplica dados do servidor (boot completo ou delta) preservando ajustes de estoque ainda não confirmados. */

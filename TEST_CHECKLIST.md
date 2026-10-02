@@ -1,4 +1,4 @@
-# Checklist pós-deploy (v4.6.0)
+# Checklist pós-deploy (v4.7.0)
 
 Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) e no dispositivo indicado.
 
@@ -44,6 +44,15 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 - *O que vai acontecer* lista Café +1 e Leite +2; o botão diz "Confirmar e aplicar (2 produtos no estoque)".
 - Mudar o arroz para **Adicionar toda a quantidade do cupom** → selo **⚠ Soma de novo**; ao confirmar, aparece "Somar de novo?". Cancelar e voltar para *Já estava registrado*.
 - Confirmar: estoque de arroz igual, café +1, leite +2; a sacola não aparece em `COMPRAS` nem no histórico da importação.
+
+## 2.4 Ajuda contextual (v4.7)
+
+- Cadastro de produto: tocar no **?** de *Como você controla o estoque?* abre a ajuda. Os campos preenchidos e o tipo escolhido continuam iguais ao fechar.
+- **?** de *Lista automática* (dentro do interruptor): abre a ajuda **sem** ligar ou desligar o interruptor.
+- Na ajuda, tocar num tópico de *Veja também* e depois em **Voltar**: deve retornar ao tópico anterior.
+- Revisão de cupom: o **?** em *Como tratar este item?* e em *O que vai acontecer* abre o tópico certo.
+- Conflito entre aparelhos: os botões são **Manter as minhas** e **Carregar a versão atual**, mais o link *Entenda as opções*.
+- No celular (360 px), a ajuda rola dentro do diálogo, sem rolagem horizontal.
 
 ## 3. Modo mercado
 

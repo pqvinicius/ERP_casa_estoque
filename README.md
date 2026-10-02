@@ -5,7 +5,7 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 4.6.0` · `SCHEMA_VERSION 16`.
+- **Versão:** `APP_VERSION 4.7.0` · `SCHEMA_VERSION 16`.
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
@@ -68,6 +68,7 @@ Regras: domínio não chama `SpreadsheetApp` diretamente; abas derivadas (`*_STA
 |---|---|
 | `Index.html` | Shell: inclui os parciais na ordem correta |
 | `App.html` / `Camera.html` | Marcação das telas e diálogos (câmera, scanner, OCR, revisão, NFC-e) |
+| `Help.html` / `Scripts_Help.html` | **Ajuda contextual**: diálogo único e catálogo `HELP_CONTENT` (29 tópicos) aberto pelos botões `?` (`data-help="chave"`) |
 | `Styles.html` | Design system responsivo (mobile com navegação inferior; desktop com barra lateral) |
 | `Scripts_Core.html` | Estado, `server()` **com timeout obrigatório**, `Store` (aplicação de deltas e resumo local) |
 | `Scripts_Render.html` | Renderização das telas |
@@ -248,6 +249,14 @@ Embalagem comprada ≠ unidade de consumo. No cadastro, *Como você controla o e
 - Em cada compra fica gravado o conteúdo daquela embalagem (padrão do produto, alterável na compra rápida e na revisão da importação, detectado no texto do cupom: `5KG`, `500G`, `1L`, `6X1,5L`, `12 ROLOS`, `L12P11`, `C/40`).
 - O app mostra R$/kg, R$/L ou R$/un no estoque, na compra rápida, na revisão e nos detalhes do produto. Com unidade definida, a faixa baixo/normal/alto usa o preço por unidade (trocar de 1 kg para 5 kg não distorce o benchmark). Compras antigas sem embalagem registrada são estimadas pela embalagem padrão e marcadas com `*`.
 
+### Ajuda contextual (v4.7)
+
+- Botões **?** ao lado dos conceitos que não são óbvios (tipo de estoque, mínimo/ideal, compra × estoque × preço, lista automática × sugestões, recorrência × previsão, compra rápida × modo mercado, leitura de cupom, vínculo com compra existente, tratamento de cada item, prévia do impacto, preços, comparador, redefinições, consumo, orçamento/projeção, cestas, consumir/descartar, dados locais e fila offline, conflito entre aparelhos, fontes gratuitas, Gemini, locais, desfazer, diagnóstico, recursos, backup, histórico de importações, câmera).
+- **Um catálogo** (`HELP_CONTENT` em `Scripts_Help.html`) e **um diálogo** (`Help.html`). Toda entrada segue o mesmo modelo: *O que é · Exemplo · O que o app faz · Atenção* (só quando há risco) · *Ver detalhes técnicos* (recolhido) · *Veja também* (navega entre tópicos, com Voltar).
+- O `?` funciona dentro de rótulos, interruptores e diálogos sem alterar o campo (clique capturado) e abre por cima do diálogo atual.
+- Para adicionar: crie a entrada no catálogo e use `data-help="chave"` no HTML ou `helpButton('chave')` em templates. O teste de frontend falha se um `?` apontar para chave inexistente ou se uma entrada ficar sem `?` na interface.
+- Os textos descrevem a regra **do código**. Ao mudar uma regra, atualize a entrada correspondente.
+
 ## 7. Performance e consistência
 
 - **Estoque**: clique reflete na tela imediatamente; cliques no mesmo produto são agrupados por 400 ms e enviados como **um** `adjustStock(id, delta)` com **uma** movimentação consolidada (`+++++` → `+5`; `+−+−` → nenhuma chamada). Cliques durante uma requisição formam o lote seguinte. Falha → volta ao último valor confirmado e reconcilia com `getStockSnapshot()`.
@@ -283,8 +292,8 @@ Embalagem comprada ≠ unidade de consumo. No cadastro, *Como você controla o e
 | `runPerformanceBenchmark()` (editor do Apps Script) | P50/P95/máx **somente dos endpoints** (estoque, mercado, configurações, cancelamento, healthCheck, boot) em planilha temporária com volume realista |
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido e **governança da documentação** (versão e contagem real de testes em README, CHANGELOG, ROADMAP e checklist) |
 | `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
-| `node dev/run-frontend-tests.js` | 38 casos de lógica pura: impacto da revisão de importação, locais da casa, unidade de estoque (perfis, conversões, rótulos), fila offline, sync local-first, alias por mercado e resumo da revisão, planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
-| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 52 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
+| `node dev/run-frontend-tests.js` | 41 casos de lógica pura: catálogo de ajuda (estrutura e cobertura de todo `?`), impacto da revisão de importação, locais da casa, unidade de estoque (perfis, conversões, rótulos), fila offline, sync local-first, alias por mercado e resumo da revisão, planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
+| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 53 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
 | `node dev/benchmark.js <versão_anterior>` | custo por operação (chamadas ao Sheets e células) — não mede tempo real |
 
 Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.

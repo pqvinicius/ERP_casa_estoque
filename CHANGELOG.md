@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 4.7.0 | 16 | 2026-10-02 | Não | Sim | Ajuda contextual (?) centralizada: 29 tópicos em um catálogo único |
 | 4.6.0 | 16 | 2026-10-01 | Não | Sim | Revisão de importação 2.0: tratamento por item em linguagem clara e impacto no estoque antes de confirmar |
 | 4.5.0 | 16 | 2026-10-01 | Não | Sim | Estoque › Locais: o que tem e o que está acabando em cada local da casa |
 | 4.4.0 | 16 | 2026-10-01 | Automática no 1º acesso | Sim | Unidade de estoque: embalagem de compra ≠ unidade de consumo |
@@ -34,6 +35,30 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [4.7.0] — 2026-10-02 · schema 16
+
+### Adicionado
+- **Ajuda contextual**: botões **?** nos pontos da interface que exigem explicação. Um catálogo único (`HELP_CONTENT`, `Scripts_Help.html`) e um diálogo único (`Help.html`).
+  - **29 tópicos.** P0: tipo de estoque; atual/mínimo/ideal; compra × estoque × preço; lista × sugestões; motivos da lista; recorrência × previsão; compra rápida × modo mercado; leitura de cupom; vínculo com compra existente; como tratar cada item; prévia do impacto; preços; comparar mercados; redefinições. P1 e P2: os demais.
+  - **Modelo fixo:** O que é · Exemplo · O que o app faz · Atenção · detalhes técnicos recolhidos · Veja também (com Voltar).
+  - **Funcionamento:** o `?` não altera o campo onde está (rótulos e interruptores) e abre por cima do diálogo atual.
+  - **Pontos fixos:** "Por que cada item está na lista?", "Como funciona a leitura de cupom?" e "A câmera não abre?".
+  - **Ajuda por recurso:** cada item de *Configurações › Recursos* que tem ajuda própria ganhou o seu `?`.
+- **Teste de cobertura:** falha se algum `?` apontar para um tópico inexistente ou se um tópico ficar sem `?` na interface.
+
+### Corrigido
+- **Configurações › Previsões** dizia "Exige ao menos três compras", mas a regra real é **2 compras do produto com 7 dias ou mais entre elas**. O texto foi corrigido.
+- **Diálogo "Alterado em outro aparelho":** o botão de recusa dizia "Cancelar", mas na prática carrega a versão atual. Agora se chama **Carregar a versão atual** e tem "Entenda as opções". `confirmAction` ganhou `{cancelLabel, help}`.
+- **Produto › Lista automática:** o texto do interruptor ("Sugerir quando atingir o mínimo") confundia com Sugestões. Agora: "Entra na lista ao chegar no mínimo".
+
+### Migração
+- Não há.
+
+### Implantação
+- **Novos arquivos:** `Help.html` e `Scripts_Help.html`.
+- **Atualizados:** `Config.gs`, `Index.html`, `App.html`, `Camera.html`, `Styles.html`, `Scripts_Core.html`, `Scripts_Init.html`, `Scripts_Actions.html`, `Scripts_Insights.html`, `Scripts_LocalStore.html`, `Scripts_Locations.html`, `Scripts_Render.html` e `Scripts_Review.html`.
+- **Nova implantação:** obrigatória.
 
 ## [4.6.0] — 2026-10-01 · schema 16
 

@@ -6,6 +6,7 @@ const planning = loadHtmlScript('Scripts_Planning.html');
 const sync = loadHtmlScript('Scripts_SyncCore.html');
 const units = loadHtmlScript('Scripts_StockUnits.html');
 const locations = loadHtmlScript('Scripts_Locations.html');
+const help = loadHtmlScript('Scripts_Help.html');
 const results = [];
 function test(name, fn) { try { fn(); results.push(['PASSOU', name, '']); } catch (error) { results.push(['FALHOU', name, error.message]); } }
 function assert(condition, message) { if (!condition) throw new Error(message); }
@@ -239,6 +240,34 @@ test('revisão 2.0: "somar tudo" em item já registrado vira REPEAT (alerta); co
   const fresh = core.importImpactSummary([{produto_id: 'CAFE', quantity: 3, already: 2, acao: 'SKIP'}, {produto_id: 'CAFE', quantity: 1}, {produto_id: '', quantity: 1}], false);
   assert(fresh.effects.every(e => e.status === 'NEW') && fresh.stock[0].quantity === 4 && fresh.counts.UNMATCHED === 1, JSON.stringify(fresh));
   assert(core.importItemEffect({produto_id: 'X', quantity: 2, already: 2, acao: 'DIFF'}, true).quantity === 0, 'DIFF sem excedente soma 0');
+});
+
+
+/* ------------------------------ Ajuda contextual (v4.7) ------------------------------ */
+test('ajuda: toda entrada tem título, "O que é", exemplos em lista e "Veja também" válido', () => {
+  const bad = help.helpKeys().filter(key => { const e = help.HELP_CONTENT[key]; return !e.title || !e.what || (e.example && !Array.isArray(e.example)) || (e.tech && !Array.isArray(e.tech)) || (e.see || []).some(ref => !help.HELP_CONTENT[ref] || ref === key); });
+  assert(!bad.length && help.helpKeys().length >= 25, 'entradas inválidas: ' + bad.join(', ') + ' / total ' + help.helpKeys().length);
+});
+
+test('ajuda: todo "?" da interface aponta para uma entrada existente e nenhuma entrada fica sem uso', () => {
+  const fs = require('fs'), path = require('path'), root = path.join(__dirname, '..');
+  const files = fs.readdirSync(root).filter(f => /\.html$/.test(f) && f !== 'Scripts_Help.html');
+  const used = new Set();
+  files.forEach(f => {
+    const src = fs.readFileSync(path.join(root, f), 'utf8');
+    for (const m of src.matchAll(/data-help="([a-z_]+)"/g)) used.add(m[1]);
+    for (const m of src.matchAll(/helpButton\('([a-z_]+)'/g)) used.add(m[1]);
+    for (const m of src.matchAll(/help:'([a-z_]+)'/g)) used.add(m[1]);
+    const flags = src.match(/const FLAG_HELP=\{([^}]*)\}/); if (flags) for (const m of flags[1].matchAll(/:'([a-z_]+)'/g)) used.add(m[1]);
+  });
+  const missing = [...used].filter(key => !help.HELP_CONTENT[key]), orphan = help.helpKeys().filter(key => !used.has(key));
+  assert(!missing.length && !orphan.length, 'sem entrada: ' + missing.join(', ') + ' | sem "?" na interface: ' + orphan.join(', '));
+});
+
+test('ajuda: modelo fixo (O que é · Exemplo · O que o app faz · Atenção · detalhes técnicos recolhidos)', () => {
+  const html = help.helpHtml('price_intel');
+  assert(/<h3>O que é<\/h3>/.test(html) && /<h3>Exemplo<\/h3>/.test(html) && /<h3>O que o app faz<\/h3>/.test(html) && /<h3>Atenção<\/h3>/.test(html) && /<details class="help-tech">/.test(html) && /data-help="market_compare"/.test(html), html.slice(0, 200));
+  assert(/Ajuda indisponível/.test(help.helpHtml('nao_existe')) && /aria-label="Ajuda: x&quot;y"/.test(help.helpButton('stock_type', 'x"y')), 'fallback / escape do rótulo');
 });
 
 results.forEach(([status, name, error]) => console.log(`${status}  ${name}${error ? '  → ' + error : ''}`));
