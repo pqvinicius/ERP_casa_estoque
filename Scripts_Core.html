@@ -57,9 +57,9 @@ function emptyState(icon,title,text=''){return `<div class="empty-state"><span c
 function openDialog(id){const dialog=$(`#${id}`);if(dialog&&!dialog.open)dialog.showModal();}
 function closeDialog(id){const dialog=$(`#${id}`);if(dialog?.open)dialog.close();}
 /** Confirmação com proteção de reentrada: um diálogo aberto nunca bloqueia o fluxo seguinte. */
-function confirmAction(title,text,confirmLabel='Confirmar'){
+function confirmAction(title,text,confirmLabel='Confirmar',options={}){
   const dialog=$('#confirmDialog');if(dialog.open)dialog.close('cancel');
-  return new Promise(resolve=>{dialog.returnValue='cancel';$('#confirmTitle').textContent=title;$('#confirmText').textContent=text;$('#confirmButton').textContent=confirmLabel;dialog.addEventListener('close',()=>resolve(dialog.returnValue==='confirm'),{once:true});dialog.showModal();});
+  return new Promise(resolve=>{dialog.returnValue='cancel';$('#confirmTitle').textContent=title;$('#confirmText').textContent=text;$('#confirmButton').textContent=confirmLabel;$('#confirmCancelButton').textContent=options.cancelLabel||'Cancelar';const help=$('#confirmHelp');if(help){help.hidden=!options.help;help.dataset.help=options.help||'';}dialog.addEventListener('close',()=>resolve(dialog.returnValue==='confirm'),{once:true});dialog.showModal();});
 }
 /** Feature flag (CONFIG FF_*). Sem a chave, vale o default enviado no boot. */
 function feature(name){const key=name.startsWith('FF_')?name:`FF_${name}`,config=State.data?.config||{};if(key in config)return bool(config[key]);const flag=(State.data?.features||[]).find(item=>item.key===key);return flag?Boolean(flag.enabled):true;}

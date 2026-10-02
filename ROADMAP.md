@@ -1,6 +1,6 @@
 # Roadmap
 
-Versão atual: `4.6.0` · schema 16. Sequência acordada (itens do plano de evolução, exceto **13 — receitas** e **14 — validade/lotes**, descartados pelo dono do produto).
+Versão atual: `4.7.0` · schema 16. Sequência acordada (itens do plano de evolução, exceto **13 — receitas** e **14 — validade/lotes**, descartados pelo dono do produto).
 
 > Regra: cada versão só é considerada entregue com testes automatizados verdes, documentação alinhada (`node dev/static-check.js`) e entrada no `CHANGELOG.md`.
 
@@ -45,6 +45,7 @@ No projeto real, uma vez por versão publicada:
 | 4.4 | Unidade de estoque: embalagem de compra ≠ unidade de consumo (UNIDADE, CONTAGEM, ESTIMADA, MEDIDA) | ✅ |
 | 4.5 | Estoque › Locais: itens, quantidades e o que está acabando em cada local | ✅ |
 | 4.6 | Revisão de importação 2.0: tratamento por item claro (já registrado × ignorar) e impacto no estoque antes de confirmar | ✅ |
+| 4.7 | Ajuda contextual (?) centralizada: catálogo único com 29 tópicos verificados contra as regras do código | ✅ |
 
 ## Decisões e ressalvas
 

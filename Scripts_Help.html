@@ -1,0 +1,195 @@
+<script>
+/**
+ * Ajuda contextual (v4.7): UM catálogo + UM diálogo (#helpDialog, em Help.html).
+ * Na interface: <button type="button" class="help-button" data-help="chave">?</button>.
+ * Toda entrada segue o mesmo modelo — O que é · Exemplo · O que o app faz · Atenção (só quando há risco) ·
+ * Detalhes técnicos (recolhido) · Veja também. Os textos descrevem a regra REAL do código; ao mudar uma regra,
+ * atualize a entrada (dev/run-frontend-tests.js valida chaves, estrutura e que todo data-help existe aqui).
+ */
+const HELP_CONTENT={
+  /* ------------------------------ P0 ------------------------------ */
+  stock_type:{title:'Como controlar o estoque',
+    what:'Diz como o produto é comprado e como ele é contado em casa. Escolha uma vez no cadastro.',
+    example:['<b>Por unidade/embalagem</b> — Detergente: comprou 3 → estoque 3.','<b>Por quantidade interna</b> — Ovos: 1 bandeja = 30 ovos. Comprou 1 bandeja → +30 ovos; depois 30 → 29 → 28… Papel higiênico: 1 pacote = 12 rolos.','<b>Compro por kg, controlo por unidade</b> — Maçã: 1 kg ≈ 6 maçãs. Comprou 2,3 kg → o app sugere ≈ 14 maçãs e você corrige se contou diferente.','<b>Por peso/volume</b> — Carne: comprou 1,25 kg → estoque 1,25 kg, com botões de ± 0,1 kg.'],
+    app:'Estoque, mínimo, ideal, consumo e descarte ficam na <b>unidade de estoque</b> (ovos, maçãs, kg). Lista e compras ficam na <b>unidade de compra</b> (bandeja, kg), arredondando para cima: faltam 32 ovos → 2 bandejas.',
+    warn:'Mudar o tipo ou o fator depois muda a conversão das compras antigas que não guardaram a quantidade de estoque (anteriores à versão 4.4).',
+    see:['stock_levels','units_price']},
+  stock_levels:{title:'Atual, mínimo e ideal',
+    what:'<b>Atual</b>: quanto você tem agora. <b>Mínimo</b>: no mínimo ou abaixo dele, é hora de comprar. <b>Ideal</b>: quanto você quer ter depois da compra.',
+    example:['Ovos — atual 5, mínimo 6, ideal 30 → <b>estoque baixo</b>; faltam 25 ovos para o ideal → a lista sugere 1 bandeja.','Mínimo = ideal = 30 → com 30 está <b>OK</b>; só fica baixo abaixo de 30.'],
+    app:'No mínimo ou abaixo: “Estoque baixo” e, com Lista automática ligada, o produto entra na lista com a quantidade até o ideal. Logo acima do mínimo (até 25% do caminho entre mínimo e ideal): “Perto do mínimo” — aparece em Sugestões, sem entrar na lista sozinho.',
+    see:['smart_list','stock_type']},
+  units_price:{title:'Compra × estoque × preço',
+    what:'São três coisas diferentes: <b>como você compra</b>, <b>como você conta em casa</b> e <b>como o preço é comparado</b>.',
+    example:['Ovos — compra: bandeja · 1 bandeja = 30 ovos · estoque: ovos · preço: R$/ovo.','Maçã — compra: kg · estoque: maçãs · preço: R$/kg.','Arroz — compra: pacote · estoque: pacotes · “Embalagem padrão 5 kg, comparar por kg” → preço em R$/kg.'],
+    app:'<b>Embalagem padrão / Comparar preço por</b> servem só para preço: o app divide o valor pago pelo conteúdo e compara embalagens de tamanhos diferentes. Não mudam o estoque. Sem essa configuração, ovos comparam em R$/ovo e produtos por kg/L em R$/kg ou R$/L automaticamente.',
+    see:['stock_type','price_intel']},
+  smart_list:{title:'Lista automática × Sugestões',
+    what:'A <b>Lista</b> é o que vai ser comprado: o que você adicionou e o que as regras automáticas colocaram. <b>Sugestões</b> são avisos: produtos que talvez mereçam atenção, mas que <b>não</b> entraram na lista.',
+    example:['Detergente perto do mínimo → aparece em Sugestões. Nada é comprado até você tocar em Adicionar.','Arroz abaixo do mínimo, com “Lista automática” ligada no produto → entra direto na Lista.'],
+    app:'A Lista automática precisa estar ligada em Configurações e no produto. Produto abaixo do mínimo com Lista automática desligada fica em Sugestões. Um produto aparece uma única vez na lista, mesmo com vários motivos.',
+    see:['list_reasons','recurrence_forecast','stock_levels']},
+  list_reasons:{title:'Motivos da lista',
+    what:'Cada item mostra por que está na lista. Um produto pode ter vários motivos ao mesmo tempo, mas aparece uma única vez; a quantidade é a maior entre as necessidades.',
+    example:['<b>Adicionado por você</b> — você colocou manualmente.','<b>Estoque baixo</b> — chegou ao mínimo (com Lista automática ligada no produto).','<b>Recorrência</b> — passou o intervalo configurado desde a última compra registrada.','<b>Previsão</b> — pelo histórico de compras, pode acabar antes da próxima ida ao mercado.','<b>Cesta</b> — veio de uma cesta salva.'],
+    see:['smart_list','recurrence_forecast','baskets']},
+  recurrence_forecast:{title:'Recorrente × Previsão',
+    what:'<b>Recorrente</b> usa um intervalo fixo que você define. <b>Previsão</b> estima o consumo pelo histórico de compras.',
+    example:['Recorrente a cada 30 dias: 30 dias depois da última compra registrada, o produto entra na lista — sem olhar consumo.','Previsão: você compra leite a cada ~8 dias e o estoque dura ~4 → o app sugere comprar antes da próxima ida ao mercado.'],
+    app:'A previsão só funciona com pelo menos <b>2 compras do produto em 12 meses, separadas por 7 dias ou mais</b>, e com “Previsões” ligada. A próxima ida ao mercado é a data que você definiu em Configurações; sem ela, o seu ritmo de compras; sem histórico, 7 dias.',
+    warn:'É uma estimativa baseada nas compras registradas, não no consumo observado.',
+    see:['consumption','list_reasons']},
+  quick_vs_market:{title:'Compra rápida × Modo Mercado',
+    what:'Duas formas de registrar compras. As duas atualizam estoque, preço e histórico.',
+    example:['<b>Compra rápida</b> — passei na padaria e comprei leite. Um produto, registrado na hora.','<b>Modo Mercado</b> — a compra do mês: vários produtos, preço de cada item, total, orçamento e finalizar tudo junto.'],
+    app:'No Modo Mercado nada entra no estoque até você tocar em Finalizar; cancelar descarta o carrinho sem mexer no estoque. Itens da lista marcados no carrinho saem da lista ao finalizar.',
+    see:['receipt_import']},
+  receipt_import:{title:'Como funciona a leitura de cupom',
+    what:'Tirar foto do cupom ou ler o QR da NFC-e <b>não altera o estoque sozinho</b>. Você sempre revisa antes.',
+    example:['1. O app lê o cupom (foto, QR ou texto colado).','2. Tenta descobrir qual produto é cada linha.','3. Você revisa: produto, quantidade, preço e o que fazer com cada item.','4. O app mostra o que vai acontecer com o estoque.','5. Só ao tocar em Confirmar algo é gravado.'],
+    app:'As associações confirmadas são lembradas: na próxima vez, a mesma linha do cupom já vem associada (com prioridade para o que foi aprendido naquele mercado). A foto não é guardada; só o texto lido.',
+    see:['import_reconcile','import_item','camera']},
+  import_reconcile:{title:'Este cupom é de uma compra já registrada?',
+    what:'Evita somar duas vezes ao estoque a mesma compra.',
+    example:['Já registrou no Modo Mercado ou na Compra rápida? Escolha <b>Sim, vincular a uma compra existente</b>: o app compara o cupom com o que já entrou e soma só o que falta.','Ainda não registrou? Escolha <b>Não, esta é uma compra nova</b>: os itens confirmados entram normalmente.'],
+    app:'O app sugere a compra mais parecida (produtos em comum, data, mercado e total). Se a mesma NFC-e já foi importada, a compra dela vem selecionada com aviso; importar de novo como compra nova exige confirmação.',
+    see:['import_item','import_impact']},
+  import_item:{title:'Como tratar cada item',
+    what:'Escolha o efeito de cada linha do cupom no estoque.',
+    example:['<b>Já estava registrado</b> — estoque +0. Fica no resumo da importação e ensina a associação, mas não soma de novo.','<b>Somar apenas o que falta</b> — a compra tem 2 cafés, o cupom mostra 3 → estoque +1.','<b>Adicionar toda a quantidade</b> — cupom com 3 cafés → estoque +3, mesmo que já houvesse cafés registrados (o app pede confirmação nesse caso).','<b>Ignorar</b> — sacola, desconto, linha lida errada: não entra no estoque, na compra nem no aprendizado.'],
+    warn:'“Já registrado” e “Ignorar” não são a mesma coisa: o primeiro é um produto real que já entrou; o segundo é algo que não deveria estar na compra.',
+    see:['import_impact','import_reconcile']},
+  import_impact:{title:'O que vai acontecer',
+    what:'É uma <b>prévia</b>. Nada deste quadro aconteceu ainda.',
+    example:['✓ Já registrado → +0','△ Diferença → soma só o que falta','+ Novo → soma tudo','⚠ Soma de novo → repete o que já estava registrado','— Ignorado → não grava'],
+    app:'A lista “Estoque que será adicionado” mostra cada produto separado, na unidade de estoque (ex.: +30 ovos, +1,2 kg). O estoque só muda depois de Confirmar.',
+    see:['import_item']},
+  price_intel:{title:'Entendendo seus preços',
+    what:'O <b>preço pago</b> é o valor da embalagem. O <b>preço normalizado</b> (R$/kg, R$/L, R$/unidade) permite comparar tamanhos diferentes.',
+    example:['Arroz 1 kg = R$ 6,00 → R$ 6,00/kg.','Arroz 5 kg = R$ 25,00 → R$ 5,00/kg: o pacote maior saiu mais barato por kg.'],
+    app:'<b>Mediana</b>: o preço do meio do seu histórico recente — resiste melhor a uma compra muito cara ou muito barata que a média. <b>Baixo / Normal / Alto</b>: onde o último preço ficou em relação às suas compras dos últimos 6 meses.',
+    warn:'Com menos de 4 compras em 6 meses o app não classifica a faixa (“dados insuficientes”). Sem ajuste de inflação: por isso usa janelas recentes, não o histórico inteiro.',
+    tech:['Janelas de 3, 6 e 12 meses sobre o preço normalizado.','Baixo: último preço ≤ P25 (25% das compras foram mais baratas ou iguais). Alto: ≥ P75. Normal: entre os dois.','Preço por mercado só é considerado confiável com 3 ou mais observações em 6 meses.'],
+    see:['market_compare','units_price']},
+  market_compare:{title:'Comparar mercados',
+    what:'Compara o preço dos <b>mesmos produtos</b> da sua lista em cada mercado — não quanto você gastou em cada um.',
+    example:['Sua lista: 15 produtos. Mercado A tem histórico de 12; Mercado B, de 10; os dois juntos, de 8.','O ranking usa só esses 8 produtos em comum. “Baseada em 12 de 15” = há preço histórico para 12 dos 15 produtos naquele mercado.'],
+    app:'Usa a mediana do preço pago nos últimos 6 meses em cada mercado. O ranking só aparece com pelo menos 3 produtos em comum.',
+    warn:'Promoções, embalagens diferentes e preços antigos mudam o valor real. É uma estimativa.',
+    see:['price_intel']},
+  resets:{title:'Redefinições',
+    what:'Dois botões com efeitos muito diferentes.',
+    example:['<b>Redefinir predefinições</b> — volta ao padrão: orçamento mensal, mercado padrão, próxima compra, lista automática, mostrar preços, previsões e Recursos. Preserva produtos, estoque, mercados, compras, histórico e categorias.','<b>Redefinir tudo</b> — apaga produtos, estoque, mercados, lista, compras, histórico, importações, cestas e descartes. Preserva categorias (com orçamentos), a estrutura das abas e a versão. Exige digitar REDEFINIR e oferece backup antes.'],
+    warn:'Redefinir tudo não tem desfazer. Faça o backup oferecido antes de confirmar.',
+    app:'Tokens das Fontes gratuitas ficam no script e não são apagados por nenhum dos dois.'},
+  /* ------------------------------ P1 ------------------------------ */
+  consumption:{title:'Consumo e cobertura',
+    what:'<b>Cobertura</b> é a estimativa de quantos dias o estoque dura, pelo ritmo das suas compras anteriores.',
+    example:['As compras indicam ~0,5 unidade por dia; estoque 4 → cobertura ~8 dias.'],
+    app:'Consumo aparente = quantidade comprada nos últimos 12 meses (exceto a última compra, que ainda está em casa) ÷ dias entre a primeira e a última compra. Precisa de 2 compras com 7 dias ou mais de intervalo.',
+    warn:'Não significa que o app observou você consumindo. Compras para estocar ou presentes distorcem a estimativa.',
+    see:['recurrence_forecast']},
+  budget:{title:'Orçamento e projeção do mês',
+    what:'O orçamento por categoria <b>não impede compras</b>: serve para acompanhar quanto você planejava gastar.',
+    example:['Pet: R$ 180 de R$ 200 → 90%. Amarelo a partir de 80%; vermelho ao atingir 100%.'],
+    app:'<b>Projeção</b>: estima o gasto até o fim do mês. Com 2 meses ou mais de histórico, compara o ritmo atual com o mesmo dia dos meses anteriores (mediana dos últimos 6). Sem histórico, faz uma conta simples: gasto até hoje ÷ dias passados × dias do mês.'},
+  baskets:{title:'Cestas',
+    what:'Uma cesta é um conjunto reutilizável de produtos.',
+    example:['Churrasco: carne, carvão, pão de alho, refrigerante.'],
+    app:'Ao adicionar à lista, o app desconta o que já há em casa: se a cesta pede 2 bandejas de ovos e você tem 40 ovos, entra 1 bandeja; se já tem o suficiente, o item é pulado. Itens opcionais podem ser deixados de fora. Se o produto já estava na lista, ganha o motivo “Cesta” sem duplicar.',
+    see:['list_reasons']},
+  consume_discard:{title:'Consumir × Acabou × Descartar',
+    what:'Três formas de tirar do estoque, com significados diferentes nos relatórios.',
+    example:['<b>Consumir</b> — você usou normalmente (tira um passo: 1 unidade, 1 ovo, 0,1 kg).','<b>Acabou</b> — zera o estoque, registrado como consumo.','<b>Descartar</b> — saiu por perda: banana estragou, iogurte venceu.'],
+    app:'O descarte é guardado à parte, com motivo e valor estimado (último preço pago), e soma no Desperdício do mês. O “−” da lista de estoque também conta como consumo.'},
+  local_data:{title:'Dados no aparelho e fila offline',
+    what:'Para abrir mais rápido, o app guarda uma cópia dos dados neste aparelho. A planilha do Google continua sendo a fonte principal.',
+    example:['Abre o app → mostra a cópia local (“Dados salvos há N min · atualizando…”) → sincroniza com o servidor.','Sem internet: Café 5 → 4. O ajuste (−1) fica guardado e é enviado sozinho quando a conexão volta, sem duplicar.'],
+    app:'A fila offline cobre <b>ajustes de estoque</b> (+, −, Zerou). Compras, lista e importações ainda precisam de conexão.',
+    warn:'A fila fica neste aparelho. Limpar os dados do navegador antes de reconectar perde os ajustes pendentes.',
+    see:['conflict','feature_flags']},
+  conflict:{title:'Alterado em outro aparelho',
+    what:'Outro aparelho salvou este produto depois que você abriu o formulário.',
+    example:['Você abriu “Café” e mudou a categoria; enquanto isso, outro aparelho mudou o nome para “Café Pilão”.'],
+    app:'<b>Manter as minhas</b>: salva a sua versão por cima da do outro aparelho. <b>Carregar a versão atual</b>: descarta a edição do formulário e mostra o que já está salvo.',
+    warn:'Ajustes de estoque (+/−) nunca entram em conflito: são somados. O campo “Atual” só é enviado se você o alterou no formulário.'},
+  free_sources:{title:'Fontes gratuitas (opcionais)',
+    what:'Você não precisa configurar nada disso para usar o app. São alternativas usadas quando a fonte normal não reconhece um código ou cupom.',
+    example:['<b>Cosmos (Bluesoft)</b> — produtos brasileiros por código de barras; exige token gratuito.','<b>UPCitemdb</b> — última tentativa, internacional, para códigos desconhecidos.','<b>OCR do Google Drive</b> — alternativa ao OCR do aparelho para fotos difíceis.','<b>Gemini</b> — alternativa opcional para interpretar cupons difíceis.'],
+    app:'Chaves e tokens ficam guardados no script, nunca na planilha nem no aparelho. O app continua funcionando sem eles.',
+    see:['gemini']},
+  gemini:{title:'Leitura por IA (Gemini) e privacidade',
+    what:'Usa o Google Gemini para ler cupons difíceis. Vem <b>desligado</b>.',
+    example:['Só é usado quando você toca em “Ler com IA” numa foto específica.'],
+    app:'A foto ou o texto do cupom é enviado ao Gemini, com a sua chave gratuita do Google AI Studio. A revisão continua obrigatória: nada é gravado sem você confirmar.',
+    warn:'No plano gratuito, o Google pode usar o conteúdo enviado para melhorar os produtos dele. Não use se o cupom tiver dados que você não quer compartilhar.',
+    see:['free_sources','receipt_import']},
+  /* ------------------------------ P2 ------------------------------ */
+  locations:{title:'Locais da casa',
+    what:'Local indica onde o produto fica guardado: Geladeira, Freezer, Despensa, Banheiro, Lavanderia…',
+    example:['Abra Estoque › Locais › Geladeira para ver só o que está lá e o que está acabando.'],
+    app:'A aba Locais agrupa os produtos pelo local do cadastro. Os botões + e − funcionam ali também.',
+    warn:'Não cria estoques separados: cada produto tem um único local. O mesmo produto em dois lugares conta como um só.'},
+  undo:{title:'Desfazer',
+    what:'Depois de um ajuste de estoque, consumo ou remoção da lista, aparece DESFAZER por alguns segundos.',
+    example:['Tocou − por engano → DESFAZER → o app registra +1 como CORREÇÃO.'],
+    app:'Desfazer cria uma operação inversa; o histórico não é apagado. Por isso pode aparecer uma movimentação de correção.'},
+  diagnostics:{title:'Diagnóstico',
+    what:'Verifica se o app está funcionando e onde pode estar lento.',
+    example:['P50: 0,8 s → tempo típico. P95: 2,1 s → tempo de uma execução lenta (só 5% demoram mais).'],
+    app:'Para o desempenho, o app guarda neste aparelho só os tempos das chamadas, nunca os seus dados. Meta: P50 < 1 s e P95 < 2,5 s.'},
+  feature_flags:{title:'Recursos',
+    what:'Liga ou desliga funcionalidades avançadas sem apagar dados.',
+    example:['Inteligência de preço, Home inteligente, OCR do Drive, Fila offline, Desfazer…'],
+    app:'Desligar oculta ou desativa a função; o histórico continua guardado e volta a aparecer ao religar. Vale para todos os aparelhos.'},
+  backup:{title:'Backup',
+    what:'Cria uma cópia da planilha inteira no seu Google Drive.',
+    example:['“Criar backup agora” faz uma cópia na hora. “Ativar backup semanal” agenda uma cópia por semana.'],
+    app:'A cópia é uma planilha independente no seu Drive (na pasta configurada, se houver). O app não passa a usá-la sozinho: ela serve para consultar ou recuperar dados.'},
+  import_history:{title:'Histórico de importações',
+    what:'Lista os cupons e notas importados (ou cancelados), com o que foi feito em cada um.',
+    example:['Abrindo uma importação: itens, produto associado, se somou tudo, só a diferença ou nada, associações e códigos aprendidos.'],
+    app:'Itens ignorados não aparecem no detalhe; itens “já registrados” aparecem, mas não somaram estoque.'},
+  camera:{title:'Câmera, QR e foto',
+    what:'A câmera ao vivo pode não funcionar dentro do Apps Script por limitação do navegador.',
+    example:['Isso não significa que você negou a câmera. Use <b>Tirar foto do código</b>, <b>Escolher imagem</b> ou <b>Digitar código</b>.','NFC-e: o QR tenta a consulta automática; se o portal bloquear, abra a nota no navegador e cole o texto da página.'],
+    app:'A câmera só é acionada quando você toca em escanear. Nenhuma foto é guardada.'}
+};
+
+/** Lista de chaves (para testes/diagnóstico). */
+function helpKeys(){return Object.keys(HELP_CONTENT);}
+/** HTML do conteúdo de uma entrada (puro). Textos do catálogo são do próprio app (HTML confiável); nada vem do usuário. */
+function helpHtml(key){
+  const entry=HELP_CONTENT[key];if(!entry)return '<p class="meta">Ajuda indisponível.</p>';
+  const list=items=>`<ul>${items.map(item=>`<li>${item}</li>`).join('')}</ul>`;
+  return [`<section><h3>O que é</h3><p>${entry.what}</p></section>`,
+    entry.example?.length?`<section class="help-example"><h3>Exemplo</h3>${entry.example.length===1?`<p>${entry.example[0]}</p>`:list(entry.example)}</section>`:'',
+    entry.app?`<section><h3>O que o app faz</h3><p>${entry.app}</p></section>`:'',
+    entry.warn?`<section class="help-warn"><h3>Atenção</h3><p>${entry.warn}</p></section>`:'',
+    entry.tech?.length?`<details class="help-tech"><summary>Ver detalhes técnicos</summary>${list(entry.tech)}</details>`:'',
+    entry.see?.length?`<div class="help-see"><span>Veja também:</span>${entry.see.filter(ref=>HELP_CONTENT[ref]).map(ref=>`<button type="button" class="chip" data-help="${ref}">${HELP_CONTENT[ref].title}</button>`).join('')}</div>`:''
+  ].join('');
+}
+/** Botão "?" padronizado para inserir em templates JS. */
+function helpButton(key,label){return `<button type="button" class="help-button" data-help="${key}" aria-label="Ajuda: ${String(label||HELP_CONTENT[key]?.title||'').replace(/"/g,'&quot;')}">?</button>`;}
+
+if(typeof module!=='undefined')module.exports={HELP_CONTENT,helpKeys,helpHtml,helpButton};
+
+/* ------------------------------ DOM (somente navegador) ------------------------------ */
+const HelpState={stack:[]};
+function openHelp(key,push){
+  if(!HELP_CONTENT[key])return;
+  if(push&&$('#helpDialog').open&&HelpState.stack.at(-1)!==key)HelpState.stack.push(HelpState.current);else if(!push)HelpState.stack=[];
+  HelpState.current=key;$('#helpTitle').textContent=HELP_CONTENT[key].title;$('#helpContent').innerHTML=helpHtml(key);$('#helpContent').scrollTop=0;
+  $('#helpBackButton').hidden=!HelpState.stack.length;openDialog('helpDialog');
+}
+if(typeof document!=='undefined'){
+  // Captura: o "?" pode estar dentro de <label>/<legend>/cartões com outras ações; abre a ajuda e não dispara mais nada.
+  document.addEventListener('click',event=>{
+    const button=event.target.closest('[data-help]');
+    if(button){event.preventDefault();event.stopPropagation();openHelp(button.dataset.help,Boolean(button.closest('#helpDialog')));return;}
+    const action=event.target.closest('[data-action]')?.dataset.action;
+    if(action==='help-back'&&HelpState.stack.length){const previous=HelpState.stack.pop();HelpState.current=previous;$('#helpTitle').textContent=HELP_CONTENT[previous].title;$('#helpContent').innerHTML=helpHtml(previous);$('#helpBackButton').hidden=!HelpState.stack.length;}
+  },true);
+}
+</script>

@@ -60,7 +60,7 @@ if(typeof module!=='undefined')module.exports={buildLocationIndex,filterLocation
     const hasLocal=index.some(entry=>entry.key!==NO_LOCATION_KEY),query=search.trim().toLocaleLowerCase('pt-BR');
     const visible=query?index.filter(entry=>entry.name.toLocaleLowerCase('pt-BR').includes(query)||[...entry.ending,...entry.available].some(p=>String(p.produto).toLocaleLowerCase('pt-BR').includes(query))):index;
     box.innerHTML=(hasLocal?'':`<p class="meta location-tip">Defina o <b>Local</b> no cadastro de cada produto (Despensa, Geladeira, Banheiro…) para ver o estoque por cômodo.</p>`)
-      +(visible.length?`<div class="location-grid">${visible.map(locationCardHtml).join('')}</div>`:emptyState('search_off','Nenhum local encontrado'));
+      +`<p class="meta location-tip">Produtos agrupados pelo local do cadastro. ${helpButton('locations','locais da casa')}</p>`+(visible.length?`<div class="location-grid">${visible.map(locationCardHtml).join('')}</div>`:emptyState('search_off','Nenhum local encontrado'));
   }
 
   function locationCardHtml(entry){

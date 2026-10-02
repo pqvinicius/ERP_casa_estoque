@@ -236,7 +236,7 @@ function syncStockTypeFields(form){
 async function resolveProductConflict(form,payload){
   const server_=await server('getProduct',payload.produto_id,opts({timeout:20000}));
   Store.upsertProduct(server_);Store.refreshViews('stock','home');
-  const keepMine=await confirmAction('Alterado em outro aparelho',`${server_.produto} foi editado em outro aparelho depois que você abriu este formulário. Manter as SUAS alterações (sobrescreve as do outro aparelho) ou carregar a versão atual?`,'Manter as minhas');
+  const keepMine=await confirmAction('Alterado em outro aparelho',`${server_.produto} foi editado em outro aparelho depois que você abriu este formulário. Manter as SUAS alterações (sobrescreve as do outro aparelho) ou carregar a versão atual?`,'Manter as minhas',{cancelLabel:'Carregar a versão atual',help:'conflict'});
   if(!keepMine){openProduct(server_);toast('Carregada a versão mais recente. Revise e salve de novo, se precisar.');return null;}
   return runMutation(form.querySelector('[type=submit]'),'saveProduct',[{...payload,force:true}]);
 }
