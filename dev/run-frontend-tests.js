@@ -86,9 +86,9 @@ test('preço por unidade: 12 rolos R$ 22,90 → R$ 1,91/un; 5 kg R$ 24,90 → R$
   assert(core.parsePackageInput('12', 'un').amount === 12 && core.parsePackageInput('500g', 'kg').amount === 0.5, 'entrada digitada');
 });
 test('chave NFC-e: DV módulo 11 e extração de texto com grupos de 4', () => {
-  const key = '31260923960651000129650010025860731988250691';
+  const key = '31260911222333000181650010025860731988250690';
   assert(core.nfceKeyIsValid(key) && !core.nfceKeyIsValid(key.slice(0, 43) + '2'), 'DV');
-  assert(core.extractNfceKey('Consulte pela Chave de Acesso\n3126 0923 9606 5100 0129 6500 1002 5860 7319 8825 0691\nProtocolo 1') === key, 'extração com espaços');
+  assert(core.extractNfceKey('Consulte pela Chave de Acesso\n3126 0911 2223 3300 0181 6500 1002 5860 7319 8825 0690\nProtocolo 1') === key, 'extração com espaços');
   assert(core.extractNfceKey('TOTAL 12345678901234567890123456789012345678901234') === '', 'número aleatório aceito');
 });
 test('reconciliação: já registrado não soma, diferença soma, saldo consumido na ordem', () => {
@@ -134,8 +134,8 @@ test('Home inteligente: no máximo 5 avisos, 1 por produto, mais urgentes primei
 test('alias por mercado tem prioridade (100%) sobre o alias geral; resumo da revisão', () => {
   const refs = {products: [{produto_id: 'A', produto: 'Café Pilão'}, {produto_id: 'B', produto: 'Café Melitta'}], barcodes: [], aliases: [
     {texto_normalizado: core.normalizeProductText('CAF TRAD 500G'), produto_id: 'B', mercado_key: ''},
-    {texto_normalizado: core.normalizeProductText('CAF TRAD 500G'), produto_id: 'A', mercado_key: 'CNPJ:23960651000129'}]};
-  const inMarket = core.matchProduct({description: 'CAF TRAD 500G'}, {...refs, marketKey: core.marketKeyOf({cnpj: '23.960.651/0001-29'})});
+    {texto_normalizado: core.normalizeProductText('CAF TRAD 500G'), produto_id: 'A', mercado_key: 'CNPJ:11222333000181'}]};
+  const inMarket = core.matchProduct({description: 'CAF TRAD 500G'}, {...refs, marketKey: core.marketKeyOf({cnpj: '11.222.333/0001-81'})});
   const elsewhere = core.matchProduct({description: 'CAF TRAD 500G'}, {...refs, marketKey: 'CNPJ:11111111000111'});
   assert(inMarket.product_id === 'A' && inMarket.confidence === 1 && /neste mercado/.test(inMarket.reason) && elsewhere.product_id === 'B' && elsewhere.confidence === 0.99, JSON.stringify({inMarket, elsewhere}));
   assert(core.marketKeyOf({mercado_id: 'MRC_1'}) === 'MKT:MRC_1' && core.marketKeyOf({}) === '', 'chave do mercado');

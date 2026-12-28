@@ -396,7 +396,7 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     await page.click('#productDialog [data-close-dialog=productDialog]');
   });
   await test('T34. NFC-e sem resposta do servidor: abrir no navegador + colar texto → revisão → GTIN aprendido', async () => {
-    const url = 'https://portalsped.fazenda.mg.gov.br/portalnfce/sistema/qrcode.xhtml?p=31260923960651000129650010025860731988250691|2|1|1|ABC';
+    const url = 'https://portalsped.fazenda.mg.gov.br/portalnfce/sistema/qrcode.xhtml?p=31260911222333000181650010025860731988250690|2|1|1|ABC';
     await page.evaluate(u => handleNfceQr(u), url);
     await page.waitForSelector('[data-action=nfce-open-paste]', {timeout: 8000});
     assert(await page.getAttribute('#nfceActions a[data-nfce-portal]', 'href') === url, 'link do portal ausente');
@@ -404,7 +404,7 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert(await page.isVisible('#nfcePastePortalLink'), 'passo "abrir portal" oculto');
     await page.click('[data-action=nfce-paste-parse]');
     assert(/Cole o conteúdo/.test(await page.textContent('#nfcePasteError')), 'validação de campo vazio');
-    await page.fill('#nfcePasteText', 'SUPERMERCADO BOM PRECO LTDA\nCNPJ: 23.960.651/0001-29\nFEIJAO CARIOCA 1KG (Código: 7896006744115)\nQtde total de ítens: 2.0000 UN: UN Valor total R$: R$ 15,80\nValor a pagar R$: 15,80');
+    await page.fill('#nfcePasteText', 'SUPERMERCADO BOM PRECO LTDA\nCNPJ: 11.222.333/0001-81\nFEIJAO CARIOCA 1KG (Código: 7896006744115)\nQtde total de ítens: 2.0000 UN: UN Valor total R$: R$ 15,80\nValor a pagar R$: 15,80');
     await page.click('[data-action=nfce-paste-parse]'); await page.waitForSelector('#ocrReviewDialog[open]', {timeout: 8000});
     assert(/texto colado/.test(await page.textContent('#ocrReviewSource')) && /Código 7896006744115/.test(await page.textContent('#ocrReviewItems')), 'revisão sem origem/código');
     const target = await page.evaluate(() => { const p = State.data.products[0]; const select = document.querySelector('[data-review-item="0"] [data-review-field=produto_id]'); select.value = p.produto_id; select.dispatchEvent(new Event('change', {bubbles: true})); return p.produto_id; });
@@ -449,7 +449,7 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     const [a, b, c] = names, today = new Date().toISOString().slice(0, 10);
     const first = backend.confirmImportedPurchase({tipo: 'MANUAL', data: today, items: [{description: a, produto_id: productId(a), quantity: 1, unit_price: 10, total_price: 10}, {description: b, produto_id: productId(b), quantity: 1, unit_price: 5, total_price: 5}]});
     const before = [a, b, c].map(stockOf);
-    const key = '31260923960651000129650010025860731988250993';
+    const key = '31260911222333000181650010025860731988250991';
     await page.evaluate(({a, b, c, today, key}) => ImportPipeline.start({source: 'NFCE', establishment: 'MERCADO', date: today, total: 21, items: [{description: a, quantity: 1, unit_price: 10, total_price: 10}, {description: b, quantity: 2, unit_price: 5, total_price: 10}, {description: c, quantity: 1, unit_price: 1, total_price: 1}]}, {tipo: 'NFCE', texto_raw: 'x', origem: 'teste', chave: key}), {a, b, c, today, key});
     await page.waitForSelector('#ocrReviewDialog[open]');
     assert(await page.inputValue('#ocrSession') === first.sessao_compra_id, 'compra registrada não sugerida: ' + await page.evaluate(() => JSON.stringify({ctx: State.importDraft.match_context && State.importDraft.match_context.sessions.slice(0, 2), items: State.importDraft.items.map(i => [i.description, i.produto_id, i.match && i.match.level]), date: State.importDraft.date})));
@@ -467,7 +467,7 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
   });
   await test('T39. mesma NFC-e de novo: aviso de nota já importada e nada é somado', async () => {
     const names = await page.evaluate(() => State.data.products.slice(0, 3).map(p => p.produto)), before = names.map(stockOf), today = new Date().toISOString().slice(0, 10);
-    await page.evaluate(({names, today}) => ImportPipeline.start({source: 'NFCE', establishment: 'MERCADO', date: today, total: 21, items: [{description: names[0], quantity: 1, unit_price: 10, total_price: 10}, {description: names[1], quantity: 2, unit_price: 5, total_price: 10}, {description: names[2], quantity: 1, unit_price: 1, total_price: 1}]}, {tipo: 'NFCE', texto_raw: 'x', origem: 'teste', chave: '31260923960651000129650010025860731988250993'}), {names, today});
+    await page.evaluate(({names, today}) => ImportPipeline.start({source: 'NFCE', establishment: 'MERCADO', date: today, total: 21, items: [{description: names[0], quantity: 1, unit_price: 10, total_price: 10}, {description: names[1], quantity: 2, unit_price: 5, total_price: 10}, {description: names[2], quantity: 1, unit_price: 1, total_price: 1}]}, {tipo: 'NFCE', texto_raw: 'x', origem: 'teste', chave: '31260911222333000181650010025860731988250991'}), {names, today});
     await page.waitForSelector('#ocrReviewDialog[open]');
     assert(await page.$eval('#ocrReconcile', el => el.classList.contains('warn')) && /já foi importada/.test(await page.textContent('#ocrReconcileInfo')), 'aviso de duplicada ausente: ' + await page.evaluate(() => JSON.stringify({dup: State.importDraft.match_context && State.importDraft.match_context.duplicate, chave: State.importDraft.chave})) + JSON.stringify(backend.readTable_('IMPORTACOES').slice(-3).map(r => [r.status, r.chave_acesso, r.sessao_compra_id])));
     assert((await page.$$eval('[data-review-treat]:checked', els => els.map(e => e.value))).every(v => v === 'SKIP'), 'itens já registrados não vieram como SKIP');
@@ -495,7 +495,7 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
   });
   await test('T42. Price Intelligence nos detalhes, orçamento por categoria na Home e contexto da compra', async () => {
     const name = await page.evaluate(() => State.data.products[0].produto), id = productId(name), day = d => new Date(Date.now() - d * 86400000).toISOString().slice(0, 10);
-    [[100, 10], [70, 11], [40, 12], [10, 13], [1, 9]].forEach(([d, price]) => backend.confirmImportedPurchase({tipo: 'MANUAL', data: day(d), estabelecimento: 'Bahamas', items: [{description: name, produto_id: id, quantity: 1, unit_price: price, total_price: price}]}));
+    [[100, 10], [70, 11], [40, 12], [10, 13], [1, 9]].forEach(([d, price]) => backend.confirmImportedPurchase({tipo: 'MANUAL', data: day(d), estabelecimento: 'Alfa', items: [{description: name, produto_id: id, quantity: 1, unit_price: price, total_price: price}]}));
     await page.evaluate(i => showProductDetails(i), id); await page.waitForSelector('#detailsDialog[open] .price-intel', {timeout: 8000});
     const card = await page.$eval('#detailsContent .price-intel', el => el.innerText);
     assert(/Mediana 6 meses/.test(card) && /Faixa histórica: (BAIXO|NORMAL|ALTO)/.test(card) && /\d+ preço\(s\) em 6 meses/.test(card) && /vs compra anterior/.test(card), card);

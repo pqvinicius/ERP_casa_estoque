@@ -30,7 +30,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.2.3 | 7 | 2026-09-29 | Não | Sim | Cadastro: obrigatórios marcados e autocomplete anti-duplicação |
 | 3.2.2 | 7 | 2026-09-29 | `migrateToLatestVersion()` (recomendado) | Sim | Preço por kg / L / unidade |
 | 3.2.1 | 6 | 2026-09-29 | Não (bootstrap automático) | Sim | Hotfix: boot resiliente a parcial ausente |
-| 3.2.0 | 6 | 2026-09-29 | `migrateToLatestVersion()` | Sim | [PR #1](https://github.com/pqvinicius/ERP_casa_estoque/pull/1) · `RELATORIO_V3.2.md` |
+| 3.2.0 | 6 | 2026-09-29 | `migrateToLatestVersion()` | Sim | `RELATORIO_V3.2.md` |
 | 3.0.1 | — | anterior | `migrateToLatestVersion()` | Sim | `HOTFIX_CANCEL_RESET.md` (histórico) |
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 

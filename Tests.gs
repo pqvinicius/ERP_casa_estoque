@@ -281,17 +281,17 @@ function importSuite_(test) {
   test('N2. QR comum não é NFC-e', function () { var info = parseNfceQr('https://example.com/promo'); assert_(!info.is_nfce, 'QR comum classificado como NFC-e.'); });
   test('N3. URL não permitida não é consultada', function () { assert_(fetchNfcePublic('https://example.com/?p=43240912345678000190650010000123451123456789').status === 'NOT_ALLOWED' && fetchNfcePublic('https://sefaz.example.com/x').status === 'NOT_ALLOWED' && !isAllowedNfceUrl_('javascript:alert(1)'), 'URL fora de *.gov.br foi aceita.'); });
   test('N5. layout MG por texto (Qtde total de ítens 1.0000 · Valor total R$)', function () {
-    var parsed = parseNfceText_('SUPERMERCADO BH LTDA\nCNPJ: 23.960.651/0001-29\nARROZ TIO JOAO 5KG (Código: 7896006744115)\nQtde total de ítens: 1.0000\nUN: UN\nValor total R$: R$ 24,90\nBANANA PRATA KG (Código: 123)\nQtde total de ítens: 0.5320 UN: KG Valor total R$: R$ 4,25\nValor a pagar R$: 29,15\nData de Emissão: 20/09/2026 10:15:00');
-    assert_(parsed.items.length === 2 && parsed.items[0].description === 'ARROZ TIO JOAO 5KG' && parsed.items[0].quantity === 1 && parsed.items[0].total_price === 24.9 && Math.abs(parsed.items[1].quantity - 0.532) < 1e-9 && parsed.total === 29.15 && parsed.date === '2026-09-20' && parsed.cnpj === '23960651000129', JSON.stringify(parsed));
+    var parsed = parseNfceText_('SUPERMERCADO BH LTDA\nCNPJ: 11.222.333/0001-81\nARROZ TIO JOAO 5KG (Código: 7896006744115)\nQtde total de ítens: 1.0000\nUN: UN\nValor total R$: R$ 24,90\nBANANA PRATA KG (Código: 123)\nQtde total de ítens: 0.5320 UN: KG Valor total R$: R$ 4,25\nValor a pagar R$: 29,15\nData de Emissão: 20/09/2026 10:15:00');
+    assert_(parsed.items.length === 2 && parsed.items[0].description === 'ARROZ TIO JOAO 5KG' && parsed.items[0].quantity === 1 && parsed.items[0].total_price === 24.9 && Math.abs(parsed.items[1].quantity - 0.532) < 1e-9 && parsed.total === 29.15 && parsed.date === '2026-09-20' && parsed.cnpj === '11222333000181', JSON.stringify(parsed));
   });
   test('N6. falha de certificado repete sem validação; permissão ausente é explicada', function () {
     var original = UrlFetchApp.fetch, calls = [];
     try {
       UrlFetchApp.fetch = function (url, options) { calls.push(options.validateHttpsCertificates); if (options.validateHttpsCertificates) throw new Error('SSL handshake failed: certificate'); return {getResponseCode: function () { return 200; }, getContentText: function () { return 'ARROZ 5KG (Código: 1) Qtde.:1 UN: UN Vl. Unit.: 24,90 Vl. Total 24,90'; }}; };
-      var ok = fetchNfcePublic('https://portalsped.fazenda.mg.gov.br/portalnfce/sistema/qrcode.xhtml?p=31260923960651000129650010025860731988250691|2|1|1|X');
+      var ok = fetchNfcePublic('https://portalsped.fazenda.mg.gov.br/portalnfce/sistema/qrcode.xhtml?p=31260911222333000181650010025860731988250690|2|1|1|X');
       assert_(ok.status === 'OK' && ok.purchase.items.length === 1 && calls.join(',') === 'true,false', 'retry sem validação: ' + ok.status + ' ' + calls.join(','));
       UrlFetchApp.fetch = function () { throw new Error('Você não tem permissão para chamar UrlFetchApp.fetch. Permissões necessárias: https://www.googleapis.com/auth/script.external_request'); };
-      var denied = fetchNfcePublic('https://portalsped.fazenda.mg.gov.br/x?p=31260923960651000129650010025860731988250691');
+      var denied = fetchNfcePublic('https://portalsped.fazenda.mg.gov.br/x?p=31260911222333000181650010025860731988250690');
       assert_(denied.status === 'UNAVAILABLE' && /Conectar-se a um serviço externo/.test(denied.message), denied.message);
     } finally { UrlFetchApp.fetch = original; }
   });
@@ -361,7 +361,7 @@ function fallbackSuite_(test) {
     assert_(again.barcodes_aprendidos === 0 && countOf_(TABLES.BARCODES) === 2, 'código duplicado em PRODUTO_BARCODES');
   });
   test('F4. texto colado da página da NFC-e (MG) e HTML colado', function () {
-    var pasted = parseNfceText('SUPERMERCADO BOM PRECO LTDA\nCNPJ: 23.960.651/0001-29\nARROZ TIO JOAO 5KG (Código: 7896006744115)\nQtde total de ítens: 1.0000 UN: UN Valor total R$: R$ 24,90\nValor a pagar R$: 24,90\nChave de acesso: 3126 0923 9606 5100 0129 6500 1002 5860 7319 8825 0691');
+    var pasted = parseNfceText('SUPERMERCADO BOM PRECO LTDA\nCNPJ: 11.222.333/0001-81\nARROZ TIO JOAO 5KG (Código: 7896006744115)\nQtde total de ítens: 1.0000 UN: UN Valor total R$: R$ 24,90\nValor a pagar R$: 24,90\nChave de acesso: 3126 0911 2223 3300 0181 6500 1002 5860 7319 8825 0690');
     assert_(pasted.status === 'OK' && pasted.purchase.items.length === 1 && pasted.purchase.items[0].barcode === '7896006744115' && pasted.purchase.establishment === 'SUPERMERCADO BOM PRECO LTDA' && pasted.chave.length === 44, JSON.stringify(pasted.purchase));
     var html = parseNfceText('<table><tr id="Item + 1"><td><span class="txtTit">LEITE 1L</span><span class="Rqtd">Qtde.:2</span><span class="RvlUnit">Vl. Unit.: 4,50</span></td><td><span class="valor">9,00</span></td></tr></table>');
     assert_(html.status === 'OK' && html.purchase.items[0].total_price === 9, JSON.stringify(html));
@@ -389,11 +389,11 @@ function fallbackSuite_(test) {
       failed = false; try { saveIntegrationSettings({gemini_enabled: true}); } catch (error) { failed = /chave/.test(error.message); } assert_(failed, 'IA ativada sem chave');
       saveIntegrationSettings({gemini_key: 'AIzaSyTESTKEY_1234567890abcdef', gemini_enabled: true});
       var sent = null;
-      UrlFetchApp.fetch = function (url, options) { sent = {url: url, key: options.headers['x-goog-api-key'], body: JSON.parse(options.payload)}; return fakeResponse_(200, {candidates: [{content: {parts: [{text: JSON.stringify({estabelecimento: 'MERCADO X', cnpj: '23.960.651/0001-29', data: '2026-09-20', total: '34,90', itens: [{descricao: 'ARROZ 5KG', codigo: '7896006744115', quantidade: 1, valor_total: 24.9}, {descricao: 'DESCONTO', valor_total: 0}, {descricao: 'CAFE', codigo: '123', quantidade: -3, preco_unitario: 5, valor_total: 10}]})}]}}]}); };
+      UrlFetchApp.fetch = function (url, options) { sent = {url: url, key: options.headers['x-goog-api-key'], body: JSON.parse(options.payload)}; return fakeResponse_(200, {candidates: [{content: {parts: [{text: JSON.stringify({estabelecimento: 'MERCADO X', cnpj: '11.222.333/0001-81', data: '2026-09-20', total: '34,90', itens: [{descricao: 'ARROZ 5KG', codigo: '7896006744115', quantidade: 1, valor_total: 24.9}, {descricao: 'DESCONTO', valor_total: 0}, {descricao: 'CAFE', codigo: '123', quantidade: -3, preco_unitario: 5, valor_total: 10}]})}]}}]}); };
       var out = extractReceiptWithAi({data: Utilities.base64Encode(Utilities.newBlob('imagem').getBytes()), mimeType: 'image/jpeg'});
       assert_(/generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-flash-lite-latest:generateContent/.test(sent.url) && sent.key === 'AIzaSyTESTKEY_1234567890abcdef' && sent.body.contents[0].parts[1].inline_data.mime_type === 'image/jpeg', JSON.stringify(sent && sent.url));
       var p = out.purchase;
-      assert_(p.items.length === 2 && p.items[0].barcode === '7896006744115' && p.items[1].quantity === 2 && p.items[1].barcode === '' && p.cnpj === '23960651000129' && p.total === 34.9 && p.items[0].confidence < 0.9, JSON.stringify(p));
+      assert_(p.items.length === 2 && p.items[0].barcode === '7896006744115' && p.items[1].quantity === 2 && p.items[1].barcode === '' && p.cnpj === '11222333000181' && p.total === 34.9 && p.items[0].confidence < 0.9, JSON.stringify(p));
       assert_(getIntegrationStatus().gemini.used === 1 && JSON.stringify(getIntegrationStatus()).indexOf('AIzaSy') < 0, 'cota/segredo');
       UrlFetchApp.fetch = function () { return fakeResponse_(429, {error: {message: 'quota'}}); };
       failed = false; try { extractReceiptWithAi({text: 'ARROZ 24,90'}); } catch (error) { failed = /esgotada/.test(error.message); } assert_(failed, '429 sem mensagem clara');
@@ -405,7 +405,7 @@ function reconcileSuite_(test) {
   var arroz = saveProduct({produto: 'Arroz', categoria_id: 'CAT005', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 5}).product;
   var cafe = saveProduct({produto: 'Café', categoria_id: 'CAT005', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 5}).product;
   var leite = saveProduct({produto: 'Leite', categoria_id: 'CAT003', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 5}).product;
-  var key = '31260923960651000129650010025860731988250691', sessionId = '';
+  var key = '31260911222333000181650010025860731988250690', sessionId = '';
   test('R1. compra registrada aparece no contexto com itens agregados', function () {
     var first = confirmImportedPurchase({tipo: 'MANUAL', estabelecimento: 'Mercado BH', total: 44.9, items: [
       {description: 'Arroz', produto_id: arroz.produto_id, quantity: 1, unit_price: 24.9, total_price: 24.9},
@@ -534,15 +534,15 @@ function insightsSuite_(test) {
   var cafe = saveProduct({produto: 'Café', categoria_id: 'CAT005', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 2, unidade_comparacao: 'kg', conteudo_padrao: 0.5}).product;
   var carne = saveProduct({produto: 'Picanha', categoria_id: 'CAT002', estoque_atual: 0, estoque_minimo: 0, estoque_ideal: 1}).product;
   test('I1. detalhes trazem Price Intelligence (R$/kg, medianas, faixa) e preço por mercado com amostra', function () {
-    [[170, 'Bahamas', 21], [120, 'Bahamas', 22], [80, 'EPA', 23], [40, 'Bahamas', 21.6], [3, 'EPA', 19.9]].forEach(function (e) { buyDaysAgo_(e[0], e[1], [{description: 'Café 500g', produto_id: cafe.produto_id, quantity: 1, unit_price: e[2], total_price: e[2]}]); });
+    [[170, 'Alfa', 21], [120, 'Alfa', 22], [80, 'Beta', 23], [40, 'Alfa', 21.6], [3, 'Beta', 19.9]].forEach(function (e) { buyDaysAgo_(e[0], e[1], [{description: 'Café 500g', produto_id: cafe.produto_id, quantity: 1, unit_price: e[2], total_price: e[2]}]); });
     var details = getProductDetails(cafe.produto_id), intel = details.intel;
     assert_(intel && intel.por_unidade && intel.unidade === 'kg' && intel.referencia === 39.8 && intel.ultimo_pago === 19.9, 'referência: ' + JSON.stringify(intel));
     assert_(intel.mediana_6m === 43.2 && intel.faixa === 'BAIXO' && intel.vs_mediana_pct === -7.87 && intel.observacoes_6m === 5, 'mediana/faixa: ' + JSON.stringify(intel));
-    var markets = details.market_prices, bahamas = markets.filter(function (m) { return m.mercado === 'Bahamas'; })[0], epa = markets.filter(function (m) { return m.mercado === 'EPA'; })[0];
-    assert_(bahamas && bahamas.observacoes_6m === 3 && bahamas.confiavel && bahamas.mediana_6m === 43.2 && epa && !epa.confiavel && epa.observacoes_6m === 2, 'mercados: ' + JSON.stringify(markets));
+    var markets = details.market_prices, alfa = markets.filter(function (m) { return m.mercado === 'Alfa'; })[0], beta = markets.filter(function (m) { return m.mercado === 'Beta'; })[0];
+    assert_(alfa && alfa.observacoes_6m === 3 && alfa.confiavel && alfa.mediana_6m === 43.2 && beta && !beta.confiavel && beta.observacoes_6m === 2, 'mercados: ' + JSON.stringify(markets));
   });
   test('I2. orçamento por categoria: salvar, ler no boot com gasto do mês, 0 remove', function () {
-    buyDaysAgo_(0, 'Bahamas', [{description: 'Picanha', produto_id: carne.produto_id, quantity: 1, unit_price: 90, total_price: 90}]);
+    buyDaysAgo_(0, 'Alfa', [{description: 'Picanha', produto_id: carne.produto_id, quantity: 1, unit_price: 90, total_price: 90}]);
     var saved = saveCategoryBudgets({CAT002: 120, CAT005: '200'});
     assert_(saved.category_budgets.length === 2, 'budgets salvos: ' + JSON.stringify(saved.category_budgets));
     var boot = getAppData(), meat = boot.category_budgets.filter(function (b) { return b.categoria_id === 'CAT002'; })[0];
@@ -563,9 +563,9 @@ function insightsSuite_(test) {
     assert_(linear.metodo === 'LINEAR' && linear.valor === 961, JSON.stringify(linear));
   });
   test('I4. compra fora do padrão: contexto com ticket mediano e categoria acima da mediana', function () {
-    [30, 20, 10].forEach(function (d) { buyDaysAgo_(d, 'Bahamas', [{description: 'Picanha', produto_id: carne.produto_id, quantity: 1, unit_price: 100, total_price: 100}]); });
+    [30, 20, 10].forEach(function (d) { buyDaysAgo_(d, 'Alfa', [{description: 'Picanha', produto_id: carne.produto_id, quantity: 1, unit_price: 100, total_price: 100}]); });
     rebuildStats();
-    var result = buyDaysAgo_(0, 'Bahamas', [{description: 'Picanha', produto_id: carne.produto_id, quantity: 3, unit_price: 100, total_price: 300}]);
+    var result = buyDaysAgo_(0, 'Alfa', [{description: 'Picanha', produto_id: carne.produto_id, quantity: 3, unit_price: 100, total_price: 300}]);
     var ctx = result.contexto;
     assert_(ctx && ctx.suficiente && ctx.fora_do_padrao && ctx.variacao_pct >= 100 && ctx.categorias.length === 1 && ctx.categorias[0].categoria_id === 'CAT002', JSON.stringify(ctx));
   });
@@ -576,14 +576,14 @@ function basketSuite_(test) {
   var a = make('Arroz'), b = make('Feijão'), c = make('Óleo'), d = make('Sal');
   test('C1. cesta comum só com produtos em todos os mercados; cobertura e faltantes informados', function () {
     var item = function (p, price) { return {description: p.produto, produto_id: p.produto_id, quantity: 1, unit_price: price, total_price: price}; };
-    buyDaysAgo_(20, 'Bahamas', [item(a, 25), item(b, 8), item(c, 7)]);
-    buyDaysAgo_(10, 'EPA', [item(a, 27), item(b, 9), item(c, 6.5), item(d, 3)]);
+    buyDaysAgo_(20, 'Alfa', [item(a, 25), item(b, 8), item(c, 7)]);
+    buyDaysAgo_(10, 'Beta', [item(a, 27), item(b, 9), item(c, 6.5), item(d, 3)]);
     buyDaysAgo_(400, 'Antigo', [item(a, 10)]);
     var result = compareBasket({items: [{produto_id: a.produto_id, quantidade: 2}, {produto_id: b.produto_id, quantidade: 1}, {produto_id: c.produto_id, quantidade: 1}, {produto_id: d.produto_id, quantidade: 1}]});
-    var bahamas = result.mercados.filter(function (m) { return m.mercado === 'Bahamas'; })[0], epa = result.mercados.filter(function (m) { return m.mercado === 'EPA'; })[0];
+    var alfa = result.mercados.filter(function (m) { return m.mercado === 'Alfa'; })[0], beta = result.mercados.filter(function (m) { return m.mercado === 'Beta'; })[0];
     assert_(result.mercados.length === 2 && !result.mercados.some(function (m) { return m.mercado === 'Antigo'; }), 'mercado com preço velho (> 6 meses) entrou: ' + JSON.stringify(result.mercados.map(function (m) { return m.mercado; })));
-    assert_(epa.cobertos === 4 && epa.estimativa === 72.5 && bahamas.cobertos === 3 && bahamas.estimativa === 65 && bahamas.sem_historico.join() === 'Sal', 'estimativas: ' + JSON.stringify(result.mercados));
-    assert_(result.cesta_comum.suficiente && result.cesta_comum.produtos === 3 && result.cesta_comum.ranking[0].mercado === 'Bahamas' && result.cesta_comum.ranking[0].cesta_comum === 65 && result.cesta_comum.economia === 4.5, 'cesta comum: ' + JSON.stringify(result.cesta_comum));
+    assert_(beta.cobertos === 4 && beta.estimativa === 72.5 && alfa.cobertos === 3 && alfa.estimativa === 65 && alfa.sem_historico.join() === 'Sal', 'estimativas: ' + JSON.stringify(result.mercados));
+    assert_(result.cesta_comum.suficiente && result.cesta_comum.produtos === 3 && result.cesta_comum.ranking[0].mercado === 'Alfa' && result.cesta_comum.ranking[0].cesta_comum === 65 && result.cesta_comum.economia === 4.5, 'cesta comum: ' + JSON.stringify(result.cesta_comum));
   });
   test('C2. poucos produtos em comum: sem ranking (não afirma qual é mais barato)', function () {
     var result = compareBasket({items: [{produto_id: a.produto_id, quantidade: 1}, {produto_id: d.produto_id, quantidade: 1}]});
@@ -702,10 +702,10 @@ function undoImportSuite_(test) {
   });
   test('D3. alias por mercado (CNPJ) + resumo da importação no histórico e nos detalhes', function () {
     var draft = saveImportDraft({tipo: 'NFCE', itens_detectados: 2, texto_raw: 'CAF PIL TRAD 500G'});
-    var result = confirmImportedPurchase({importacao_id: draft.importacao_id, tipo: 'NFCE', cnpj: '23.960.651/0001-29', estabelecimento: 'Bahamas', items: [{description: 'CAF PIL TRAD 500G', produto_id: cafe.produto_id, quantity: 1, unit_price: 19.9, total_price: 19.9, barcode: '7896089012345'}, {description: 'SACOLA', ignorar: true, quantity: 1, total_price: 0.1}]});
+    var result = confirmImportedPurchase({importacao_id: draft.importacao_id, tipo: 'NFCE', cnpj: '11.222.333/0001-81', estabelecimento: 'Alfa', items: [{description: 'CAF PIL TRAD 500G', produto_id: cafe.produto_id, quantity: 1, unit_price: 19.9, total_price: 19.9, barcode: '7896089012345'}, {description: 'SACOLA', ignorar: true, quantity: 1, total_price: 0.1}]});
     var scoped = readTable_(TABLES.ALIASES).filter(function (a) { return a.texto_normalizado === normalizeProductText_('CAF PIL TRAD 500G'); });
-    assert_(scoped.length === 2 && scoped.some(function (a) { return a.mercado_key === 'CNPJ:23960651000129'; }) && scoped.some(function (a) { return !a.mercado_key; }), 'aliases: ' + JSON.stringify(scoped.map(function (a) { return a.mercado_key; })));
-    assert_(getImportReferenceData().aliases.some(function (a) { return a.mercado_key === 'CNPJ:23960651000129'; }), 'referência sem mercado_key');
+    assert_(scoped.length === 2 && scoped.some(function (a) { return a.mercado_key === 'CNPJ:11222333000181'; }) && scoped.some(function (a) { return !a.mercado_key; }), 'aliases: ' + JSON.stringify(scoped.map(function (a) { return a.mercado_key; })));
+    assert_(getImportReferenceData().aliases.some(function (a) { return a.mercado_key === 'CNPJ:11222333000181'; }), 'referência sem mercado_key');
     var history = getImportHistory(10), row = history.filter(function (h) { return h.importacao_id === draft.importacao_id; })[0];
     assert_(row && row.status === 'IMPORTADO' && row.itens_detectados === 2 && row.aliases === 1 && row.ignorados === 1, 'histórico: ' + JSON.stringify(row));
     var details = getImportDetails(draft.importacao_id);
