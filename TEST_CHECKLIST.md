@@ -1,4 +1,4 @@
-# Checklist pós-deploy (v4.7.0)
+# Checklist pós-deploy (v4.8.0)
 
 Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) e no dispositivo indicado.
 
@@ -6,7 +6,7 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 
 1. `migrateToLatestVersion()` → `ok: true`, `avisos: []`.
 2. `healthCheck()` → `ok: true`, `contagens.orfaos = 0`.
-3. `runRegressionTests()` → `failed: 0` (94 casos, planilhas temporárias; tokens e cotas reais são preservados).
+3. `runRegressionTests()` → `failed: 0` (95 casos, planilhas temporárias; tokens e cotas reais são preservados).
 
 4. No projeto DEV: executar `setEnvironmentDev` → o selo **DEV** aparece no topo. No real: executar `setEnvironmentProd` → sem selo.
 6. Depois da migração, as abas `PRODUCT_STATS`, `MONTHLY_STATS`, `CATEGORY_STATS` e `MARKET_STATS` existem; após abrir o app, têm linhas (se houver compras). *Diagnóstico* mostra "estatísticas: atualizadas hoje".
@@ -53,6 +53,13 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 - Revisão de cupom: o **?** em *Como tratar este item?* e em *O que vai acontecer* abre o tópico certo.
 - Conflito entre aparelhos: os botões são **Manter as minhas** e **Carregar a versão atual**, mais o link *Entenda as opções*.
 - No celular (360 px), a ajuda rola dentro do diálogo, sem rolagem horizontal.
+
+## 2.5 Acesso e self-hosting (v4.8)
+
+- **Somente eu:** abra a URL numa janela anônima com **outra** conta Google → o Google nega o acesso, sem mostrar dado nenhum.
+- **Família:** envie com `npm run push:familia`, publique uma nova versão e compartilhe a planilha com uma segunda conta como Editor. Essa conta abre o app depois de autorizar.
+- **Família sem compartilhar:** uma terceira conta, sem acesso à planilha → página "Você ainda não tem acesso", com o e-mail dela.
+- **Instalação do zero** num diretório limpo: `npm run login`, `npm run create`, `npm run push` → `setupApp` no editor → nova implantação → o app abre.
 
 ## 3. Modo mercado
 

@@ -5,11 +5,12 @@ Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, h
 - **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
 - **Backend:** Google Apps Script (V8), arquivos `.gs`.
 - **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 4.7.0` · `SCHEMA_VERSION 16`.
+- **Versão:** `APP_VERSION 4.8.0` · `SCHEMA_VERSION 16`.
+- **Licença:** [MIT](LICENSE) · **Instale a sua cópia:** [Self-hosting](#3-self-hosting-instale-a-sua-cópia) · **Contribuir:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · **Segurança:** [`SECURITY.md`](SECURITY.md).
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
 - **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
 
-> Este projeto é **Apps Script**: não há build nem servidor próprio. Os arquivos deste repositório são copiados (ou enviados via `clasp`) para o projeto de script vinculado à planilha. A pasta `dev/` contém apenas ferramentas de teste locais em Node e **não** vai para o Apps Script (`.claspignore`).
+> Este projeto é **Apps Script**: não há build nem servidor próprio. Os arquivos deste repositório são enviados via `clasp` (ou copiados) para o projeto de script vinculado à sua planilha. `dev/` (ferramentas locais em Node), `.github/` e a documentação **não** vão para o Apps Script (`.claspignore`).
 
 ---
 
@@ -43,6 +44,7 @@ Regras: domínio não chama `SpreadsheetApp` diretamente; abas derivadas (`*_STA
 | `Units.gs` | Embalagem e preço por unidade (R$/kg, R$/L, R$/un): leitura do tamanho no texto e cálculo |
 | `Barcodes.gs` | `PRODUTO_BARCODES`: vários códigos por produto, código ativo único, dígito verificador GS1, aprendizado de GTIN na importação |
 | `ProductLookup.gs` | Dados do produto por código em cascata gratuita: Open Food Facts (família) → Cosmos (token gratuito) → UPCitemdb |
+| `Access.gs` | Quem pode abrir o app: página explicativa para contas sem acesso à planilha (modo família) |
 | `Environment.gs` | Ambiente DEV/PROD (`APP_ENV`) e feature flags (`featureEnabled_`) |
 | `StockUnits.gs` | **Unidade de estoque** (v4.4): perfil do produto (UNIDADE/CONTAGEM/ESTIMADA/MEDIDA), conversão compra ↔ estoque, arredondamento, preço por unidade de estoque |
 | `Integrations.gs` | Fontes opcionais de fallback: segredos em Script Properties, status público e cotas diárias |
@@ -138,37 +140,71 @@ IDs são UUIDs estáveis; número de linha nunca é identificador. **Nenhuma ima
 
 ---
 
-## 3. Instalação (planilha nova)
+## 3. Self-hosting (instale a sua cópia)
 
-1. Crie uma planilha Google Sheets vazia e abra **Extensões → Apps Script**.
-2. Crie cada arquivo com o **mesmo nome** deste repositório (o editor omite a extensão): todos os `.gs` e todos os `.html` listados na seção 1.
-3. Em **Configurações do projeto**, marque "Mostrar arquivo de manifesto" e substitua `appsscript.json` pelo deste repositório.
-4. Execute `setupApp()` e autorize (Planilhas, Drive para backup e OCR do Drive, e **conexão com serviço externo** para NFC-e e consulta de códigos). O manifesto já ativa o serviço avançado **Drive API** (usado pelo OCR do Drive).
-5. Opcional: `seedDemoData()` (somente sem produtos).
-6. Execute `healthCheck()` e confirme `ok: true`.
-7. Opcional: `runRegressionTests()` (usa planilhas temporárias e envia-as para a lixeira).
+Cada pessoa hospeda **a própria cópia**, de graça, na própria conta Google: a planilha é o banco de dados, o Apps Script é o servidor. Não existe servidor central e o projeto não recebe nenhum dado seu.
 
-Com `clasp`: `clasp push` já respeita o `.claspignore` (ignora `dev/` e `*.md`).
+**Você precisa de:** uma conta Google (gratuita). Para o caminho recomendado, também **Node.js 20+** e o `git`.
 
-## 4. Atualização de uma instalação existente (migração)
+### Caminho A — com `clasp` (recomendado, ~10 min)
 
-1. Substitua/crie os arquivos: novos desde a 3.2.0 → `Units.gs`, `Barcodes.gs`, `Nfce.gs`, `ProductLookup.gs`, `Integrations.gs`, `DriveOcr.gs`, `AiExtract.gs`, `Scripts_Perf`, `Scripts_Stock`, `Scripts_Diagnostics`, `Scripts_Integrations`, `Scripts_ImportCore`, `Scripts_Camera`, `Scripts_Review`. Atualize também o `appsscript.json` (ou ative **Serviços → Drive API** no editor).
-2. Execute **`migrateToLatestVersion()`** uma vez. Ela é idempotente e **não semeia dados**:
-   - cria `PRODUTO_BARCODES` e colunas novas (`ALIASES_PRODUTOS.confidence`, `IMPORTACOES.estabelecimento/cnpj`, `CONFIG.SCHEMA_VERSION`), preservando linhas e colunas existentes;
-   - **remove os checkboxes aplicados a ~1000 linhas vazias** e limpa as linhas residuais (causa dos falsos "registro sem ID");
-   - migra `PRODUTOS.barcode` para `PRODUTO_BARCODES`;
-   - completa `confidence`/`texto_normalizado` dos aliases;
-   - grava `APP_VERSION`/`SCHEMA_VERSION` e invalida caches;
-   - devolve o `healthCheck()` + relatório `migracao`.
-3. Confirme `ok: true` e `avisos: []`.
-4. **Implantar → Gerenciar implantações → Editar → Nova versão** (salvar o projeto não atualiza uma implantação versionada).
-5. Abra o Web App, vá em **Configurações › Diagnóstico › Executar**.
+O [`clasp`](https://github.com/google/clasp) é a ferramenta oficial do Google para enviar código ao Apps Script. Os scripts abaixo usam o `clasp` 3 via `npx` (nada a instalar globalmente).
 
-## 5. Publicação
+1. Ative a **API do Google Apps Script** na sua conta: <https://script.google.com/home/usersettings>.
+2. Baixe o código e entre na pasta:
+   ```bash
+   git clone <URL deste repositório> casa && cd casa
+   ```
+3. Entre com a sua conta Google: `npm run login`.
+4. Crie a **sua** planilha + projeto de script vinculado: `npm run create`. Isso grava `.clasp.json` (fica fora do git) e preserva o `appsscript.json` do repositório.
+5. Envie o código: `npm run push` (só você acessa) ou `npm run push:familia` (ver *Quem pode abrir o app*). Antes de enviar, ele roda a verificação estática e os testes; se algo falhar, nada é enviado.
+6. Abra a planilha criada (o `clasp` mostra o link ao final do passo 4; ela também aparece no seu Google Drive) › **Extensões › Apps Script**. Execute **`setupApp`** e autorize: Planilhas, Drive (backup e OCR do Drive) e **conexão com serviço externo** (NFC-e e consulta de códigos).
+7. **Implantar › Nova implantação › Aplicativo da Web**. Confira *Executar como* e *Quem pode acessar* (devem refletir o modo escolhido no passo 5) e copie a URL.
+8. Abra a URL no celular e adicione à tela inicial (Android/Chrome: ⋮ › *Adicionar à tela inicial*; iPhone/Safari: Compartilhar › *Adicionar à Tela de Início*).
 
-**Implantar → Nova implantação → Aplicativo da Web**, "Executar como: eu". Para uso doméstico, restrinja o acesso a contas autenticadas; não publique anonimamente dados pessoais.
+Opcional: `seedDemoData()` cria dados de exemplo (só numa planilha sem produtos); `healthCheck()` deve devolver `ok: true`.
 
-Adicionar à tela inicial: Android/Chrome ⋮ › *Adicionar à tela inicial*; iPhone/Safari › Compartilhar › *Adicionar à Tela de Início*.
+### Caminho B — sem instalar nada (manual)
+
+1. Crie uma planilha vazia no Google Sheets › **Extensões › Apps Script**.
+2. Crie cada arquivo com o **mesmo nome** deste repositório (o editor omite a extensão): todos os `.gs` e `.html` da raiz. `dev/`, `.github/` e os `.md` **não** vão para o Apps Script.
+3. Em **Configurações do projeto**, marque "Mostrar arquivo de manifesto `appsscript.json`" e substitua o conteúdo pelo deste repositório.
+4. Siga os passos 6 a 8 do caminho A.
+
+São mais de 60 arquivos: o caminho A evita erros de cópia e torna as atualizações um comando.
+
+### Quem pode abrir o app
+
+O controle de acesso é feito pelo próprio Google, na implantação. **O padrão do repositório é o mais seguro.**
+
+| Modo | Implantação | Quem entra | Como ativar |
+|---|---|---|---|
+| **Somente eu** (padrão) | Executar como: *eu* · Acesso: *somente eu* | Só a sua conta Google | `npm run push` |
+| **Família** | Executar como: *usuário que acessa o app* · Acesso: *qualquer pessoa com Conta do Google* | Cada pessoa com a própria conta, **somente se a planilha foi compartilhada com ela como Editor** | `npm run push:familia` (ou grave `familia` no arquivo `.webapp-mode` para virar o seu padrão) |
+
+No **modo família**:
+- compartilhe a planilha (Compartilhar › e-mail da pessoa › **Editor**) e envie a URL do app;
+- no primeiro acesso, cada pessoa autoriza o app com a própria conta. Como o projeto é seu e não passou pela verificação do Google, aparece o aviso "O Google não verificou este app": é esperado, siga em *Avançado › Acessar*;
+- quem abrir a URL sem acesso à planilha vê uma página explicando o que fazer, sem nenhum dado;
+- editores da planilha também conseguem abrir o projeto de script e ver os tokens das Fontes gratuitas (ver [`SECURITY.md`](SECURITY.md)).
+
+> ⚠️ **Nunca** publique com *Executar como: eu* + *Qualquer pessoa*: o app roda com as suas permissões para qualquer conta que tenha a URL, e o código não tem como saber quem está acessando.
+
+No caminho manual, o modo família é configurado trocando a seção `webapp` do `appsscript.json` por `{"executeAs": "USER_ACCESSING", "access": "ANYONE"}` antes de implantar.
+
+## 4. Atualizar uma instalação
+
+1. Baixe a versão nova: `git pull` (ou baixe os arquivos de novo no caminho manual). Leia no [`CHANGELOG.md`](CHANGELOG.md) se a versão exige migração.
+2. Envie: `npm run push` (ou `npm run push:familia`).
+3. **Implantar › Gerenciar implantações › Editar (lápis) › Versão: Nova versão › Implantar.** Salvar ou enviar o código não atualiza uma implantação versionada.
+4. A migração de schema roda **automaticamente no primeiro acesso** após a atualização. Para rodar à mão, use `migrateToLatestVersion()` no editor (idempotente; não semeia dados). Confira `ok: true` e `avisos: []`.
+5. No app: **Configurações › Diagnóstico › Executar**.
+
+Instalações anteriores à 3.2.0: rode `migrateToLatestVersion()` uma vez (cria `PRODUTO_BARCODES` e colunas novas, remove checkboxes residuais, migra `PRODUTOS.barcode`) e ative **Serviços › Drive API** se o manifesto não foi atualizado.
+
+## 5. Ambientes de teste (DEV) e produção
+
+Para testar versões novas sem tocar nos dados reais, crie uma **segunda** instalação (planilha + projeto) e marque-a como DEV: no editor, execute `setEnvironmentDev` (o app mostra o selo **DEV**). Na real, `setEnvironmentProd`. Com `clasp`, guarde o `.clasp.json` de cada uma como `.clasp.dev.json` e `.clasp.prod.json` e use `dev/clasp-env.sh dev|prod [push|deploy]` (aceita `WEBAPP_MODE=eu|familia`).
 
 ---
 
@@ -288,7 +324,7 @@ Embalagem comprada ≠ unidade de consumo. No cadastro, *Como você controla o e
 
 | Comando | O que valida |
 |---|---|
-| `runRegressionTests()` (editor do Apps Script) | 94 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente, estatísticas materializadas, inteligência de preço, orçamento por categoria, projeção, comparador de cesta, consumo, lista 2.0, naturezas de movimentação, descarte, cestas, desfazer, histórico de importações, alias por mercado, sync incremental, concorrência, idempotência e unidade de estoque. Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
+| `runRegressionTests()` (editor do Apps Script) | 95 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente, estatísticas materializadas, inteligência de preço, orçamento por categoria, projeção, comparador de cesta, consumo, lista 2.0, naturezas de movimentação, descarte, cestas, desfazer, histórico de importações, alias por mercado, sync incremental, concorrência, idempotência, unidade de estoque e acesso (modo família). Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
 | `runPerformanceBenchmark()` (editor do Apps Script) | P50/P95/máx **somente dos endpoints** (estoque, mercado, configurações, cancelamento, healthCheck, boot) em planilha temporária com volume realista |
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido e **governança da documentação** (versão e contagem real de testes em README, CHANGELOG, ROADMAP e checklist) |
 | `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
@@ -327,6 +363,10 @@ Use **duas planilhas, dois projetos Apps Script e o mesmo código**:
 - **OCR do Drive: "Ative o serviço avançado Drive API"**: no editor, **Serviços → + → Drive API** (ou copie o `appsscript.json`), rode `migrateToLatestVersion()` e autorize.
 - **Código sem dados**: cadastre o token gratuito do Cosmos (cosmos.bluesoft.com.br) em *Configurações › Fontes gratuitas*; o uso do dia aparece ao lado.
 - **Diagnóstico de lentidão**: Configurações › Diagnóstico mostra P50/P95 reais e as etapas do último ajuste.
+- **"Você ainda não tem acesso"** (modo família): a planilha não foi compartilhada com a conta que abriu o app, ou a pessoa está logada em outra conta Google. Compartilhe como **Editor** com o e-mail mostrado na página.
+- **Família não consegue abrir depois de uma atualização**: o envio foi feito no modo "somente eu". Envie de novo com `npm run push:familia` (ou grave `familia` em `.webapp-mode`) e publique uma nova versão.
+- **`npm run push` diz que o appsscript.json não é o do repositório**: o `clasp` trocou o manifesto. Restaure com `git checkout appsscript.json`.
+- **`npm run create` falha**: confira `npm run login` e se a API do Apps Script está ativa em <https://script.google.com/home/usersettings>.
 
 ## 11. Custos
 

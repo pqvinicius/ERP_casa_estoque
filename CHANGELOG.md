@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 4.8.0 | 16 | 2026-12-28 | Não | Sim (atenção ao modo de acesso) | Open source: licença MIT, self-hosting com `clasp`, acesso seguro por padrão e modo família |
 | 4.7.0 | 16 | 2026-10-02 | Não | Sim | Ajuda contextual (?) centralizada: 29 tópicos em um catálogo único |
 | 4.6.0 | 16 | 2026-10-01 | Não | Sim | Revisão de importação 2.0: tratamento por item em linguagem clara e impacto no estoque antes de confirmar |
 | 4.5.0 | 16 | 2026-10-01 | Não | Sim | Estoque › Locais: o que tem e o que está acabando em cada local da casa |
@@ -35,6 +36,39 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [4.8.0] — 2026-12-28 · schema 16
+
+Preparação para o projeto ser público e para qualquer pessoa hospedar a própria cópia.
+
+### Segurança (mudança de comportamento)
+- **Acesso padrão agora é "somente eu"** (`appsscript.json`: `executeAs USER_DEPLOYING` + `access MYSELF`). Antes era `access ANYONE` com o app rodando como o dono: qualquer conta Google com a URL lia e alterava os dados, e o backend não tinha como identificar quem acessava.
+- **Modo família**: `executeAs USER_ACCESSING` + `access ANYONE`. Cada pessoa entra com a própria conta e só acessa se a planilha foi compartilhada com ela como Editor. Ative com `npm run push:familia` ou com o arquivo `.webapp-mode` (fora do git).
+- **`Access.gs`**: quem abre o app sem acesso à planilha vê uma página explicando o que fazer, com o e-mail usado. Erros que não são de permissão seguem o fluxo normal e não bloqueiam o dono.
+
+### Adicionado
+- `LICENSE` (MIT), `SECURITY.md` (relato privado e modelo de ameaça), `CONTRIBUTING.md`, modelos de issue e de PR, e CI no GitHub Actions (`npm test`).
+- **Self-hosting com `clasp` 3** via `npm`, sem instalação global:
+  - `npm run login`;
+  - `npm run create`: cria a planilha e o script vinculado, preservando o manifesto do repositório;
+  - `npm run push` / `npm run push:familia`: roda a verificação e os testes antes de enviar e restaura o manifesto no final.
+  - Os scripts são em Node e funcionam em Windows, macOS e Linux.
+- `package.json` só com scripts (`npm test`, `npm run test:e2e`).
+- README: seções 3 a 5 reescritas (instalação pelos caminhos A e B, quem pode abrir o app, atualização, DEV/PROD) e novos itens de troubleshooting.
+
+### Alterado
+- Testes e exemplos não usam mais dados reais: uma chave de NFC-e real, o CNPJ do emitente e nomes de mercados reais foram trocados por valores sintéticos (`11.222.333/0001-81`, mercados "Alfa" e "Beta").
+- `dev/clasp-env.sh` usa o mesmo envio seguro (`WEBAPP_MODE=eu|familia`).
+- `.gitignore` cobre `.clasp*.json`, `.webapp-mode` e o backup temporário do manifesto.
+
+### Migração
+- Não há migração de dados.
+- **Atenção a quem já usa com outras pessoas:** antes de publicar a 4.8.0, escolha o modo. No modo família, compartilhe a planilha com cada pessoa como Editor e envie com `npm run push:familia`. Sem isso, só a sua conta abre o app.
+
+### Implantação
+- **Novo arquivo:** `Access.gs`.
+- **Atualizados:** `appsscript.json`, `code.gs`, `Config.gs` e `Tests.gs`.
+- **Nova implantação:** obrigatória. Confira *Executar como* e *Quem pode acessar* no diálogo de implantação.
 
 ## [4.7.0] — 2026-10-02 · schema 16
 
