@@ -475,6 +475,18 @@ function governanceSuite_(test) {
     resetPreferencesToDefaults();
     assert_(featureEnabled_('DRIVE_OCR'), 'reset de preferências não religou a flag');
   });
+  test('G4. acesso: conta sem permissão na planilha vê página explicativa; outros erros seguem o fluxo normal', function () {
+    var ok = {getId: function () { return 'X'; }};
+    assert_(spreadsheetAccessError_(function () { return ok; }) === '', 'acesso normal');
+    assert_(spreadsheetAccessError_(function () { throw new Error('You do not have permission to access the requested document.'); }) === 'NO_PERMISSION', 'sem permissão (en)');
+    assert_(spreadsheetAccessError_(function () { throw new Error('Você não tem permissão para acessar o documento solicitado.'); }) === 'NO_PERMISSION', 'sem permissão (pt)');
+    assert_(spreadsheetAccessError_(function () { return null; }) === 'NO_SPREADSHEET', 'script não vinculado');
+    assert_(spreadsheetAccessError_(function () { throw new Error('Service invoked too many times'); }) === '', 'erro comum não pode bloquear o dono');
+    var html = accessDeniedHtml_('NO_PERMISSION', 'a<b>@x.com');
+    assert_(/compartilhar a planilha/.test(html) && /a&lt;b&gt;@x\.com/.test(html) && !/<b>@x/.test(html), 'texto/escape da página');
+    assert_(/clasp create --type sheets/.test(accessDeniedHtml_('NO_SPREADSHEET', '')) && spreadsheetAccessError_() === '', 'instalação incompleta / planilha atual acessível');
+    var page = doGet(); assert_(page && typeof page.setTitle === 'function' && !(page.getContent && /não tem acesso/.test(page.getContent())), 'doGet do dono deveria servir o app');
+  });
   test('G2. ambiente DEV/PROD em Script Properties (restaura o valor real)', function () {
     var props = PropertiesService.getScriptProperties(), saved = props.getProperty('APP_ENV');
     try {

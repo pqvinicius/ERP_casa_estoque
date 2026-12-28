@@ -150,7 +150,8 @@ function createGas(options = {}) {
     },
     DriveApp: {getFileById: id => ({setTrashed() { delete spreadsheets[id]; }, makeCopy: name => ({getId: () => 'COPY', getName: () => name, getUrl: () => 'https://drive/copy'})}), getFolderById: () => ({})},
     ScriptApp: {getOAuthToken: () => 'TOKEN_MOCK', getProjectTriggers: () => [], newTrigger: () => ({timeBased: () => ({everyWeeks: () => ({atHour: () => ({create: () => ({getUniqueId: () => 'T1'})})})})}), deleteTrigger() {}},
-    HtmlService: {createTemplateFromFile: () => ({evaluate: () => ({setTitle() { return this; }, addMetaTag() { return this; }, setXFrameOptionsMode() { return this; }})}), createHtmlOutputFromFile: () => ({getContent: () => ''}), XFrameOptionsMode: {ALLOWALL: 'ALLOWALL'}},
+    HtmlService: {createTemplateFromFile: () => ({evaluate: () => ({setTitle() { return this; }, addMetaTag() { return this; }, setXFrameOptionsMode() { return this; }})}), createHtmlOutputFromFile: () => ({getContent: () => ''}), createHtmlOutput: html => ({getContent: () => html, setTitle() { return this; }, addMetaTag() { return this; }}), XFrameOptionsMode: {ALLOWALL: 'ALLOWALL'}},
+    Session: {getActiveUser: () => ({getEmail: () => ''})},
     UrlFetchApp: {fetch: options.urlFetch || (() => { throw new Error('UrlFetchApp indisponível no mock'); }), fetchAll(requests) { return requests.map(request => globals.UrlFetchApp.fetch(request.url, request)); }},
     console: options.quiet ? {log() {}, warn() {}, error() {}} : console
   };

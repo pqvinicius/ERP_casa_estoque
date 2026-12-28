@@ -3,6 +3,8 @@
  * Regras de negócio ficam nos módulos de domínio. Mutations devolvem DELTAS, nunca getAppData().
  */
 function doGet() {
+  var denied = spreadsheetAccessError_();
+  if (denied) return accessDeniedPage_(denied);
   return HtmlService.createTemplateFromFile('Index')
     .evaluate()
     .setTitle(APP.NAME)

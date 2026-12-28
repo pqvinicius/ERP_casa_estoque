@@ -1,3 +1,6 @@
 dev/screenshots/
 node_modules/
-.clasp.json
+.clasp*.json
+.clasprc.json
+.webapp-mode
+.appsscript.json.bak
