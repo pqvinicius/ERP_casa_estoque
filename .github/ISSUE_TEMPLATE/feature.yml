@@ -1,0 +1,18 @@
+name: Sugestão
+description: Uma ideia de melhoria.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Qual problema isso resolve?
+      placeholder: "Na minha casa, quando… eu preciso…"
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Como você imagina a solução?
+  - type: markdown
+    attributes:
+      value: "Princípios do projeto: gratuito (sem APIs pagas), dados só na sua conta Google, nada altera o estoque sem revisão."
