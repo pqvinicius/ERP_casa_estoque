@@ -803,6 +803,27 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert(/\| adjustStock \|/.test(report) && /\| readProducts \|/.test(report) && /INSUFICIENTE|OK|ACIMA/.test(report), report.slice(0, 300));
     await page.click('#settingsDialog [data-close-dialog=settingsDialog]');
   });
+  await test('T56. conteúdo começa logo abaixo do cabeçalho no computador; celular igual; telas longas rolam', async () => {
+    const problems = [], top = pg => pg.$eval('#mainContent', el => Math.round(el.getBoundingClientRect().top));
+    const desk = await openPage({width: 1366, height: 900});
+    await desk.click('[data-nav=stock]'); await desk.click('[data-stock-tab=locations]'); await desk.waitForTimeout(200);
+    if (await top(desk) >= 140) problems.push(`locais@1366: topo ${await top(desk)}px`);
+    for (const view of ['home', 'stock', 'list', 'market', 'history']) {
+      await desk.click(`[data-nav=${view}]`); await desk.waitForTimeout(200);
+      const t = await top(desk); if (t >= 140) problems.push(`${view}@1366: topo ${t}px`);
+    }
+    await desk.click('[data-nav=stock]'); await desk.click('[data-stock-tab=products]'); await desk.waitForTimeout(200);
+    await desk.evaluate(() => { const box = document.querySelector('#stockList'); for (let i = 0; i < 40; i++) box.insertAdjacentHTML('beforeend', '<div class="card" style="height:60px">fictício</div>'); });
+    if (!(await desk.evaluate(() => document.documentElement.scrollHeight > innerHeight))) problems.push('estoque longo não rola');
+    const sticky = await desk.evaluate(async () => { scrollTo(0, 800); await new Promise(r => setTimeout(r, 100)); const el = document.querySelector('[data-view=stock] .toolbar-card'); const t = el ? Math.round(el.getBoundingClientRect().top) : null; scrollTo(0, 0); return t; });
+    if (sticky === null || Math.abs(sticky - 88) > 2) problems.push(`barra de busca do Estoque não gruda em 88px: ${sticky}px`);
+    await desk.close();
+    const phone = await openPage({width: 390, height: 844}), phoneTops = [];
+    for (const view of ['home', 'stock', 'list', 'market', 'history']) { await phone.click(`[data-nav=${view}]`); await phone.waitForTimeout(200); phoneTops.push(await top(phone)); }
+    await phone.close();
+    if (phoneTops.some(t => t !== 76)) problems.push('celular mudou: ' + phoneTops.join(','));
+    assert(!problems.length, problems.join(' | '));
+  });
   await test('T47. local-first: reabrir pinta do IndexedDB e sincroniza só o que mudou (getChangesSince)', async () => {
     await page.evaluate(() => server('saveProduct', {produto: 'Produto offline', categoria_id: State.data.categories[0].categoria_id, estoque_atual: 1, estoque_minimo: 0, estoque_ideal: 2}).then(r => { Store.upsertProduct(r.product); Store.refreshViews(); }));
     await page.evaluate(() => LocalStore.saveNow());

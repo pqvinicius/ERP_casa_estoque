@@ -46,6 +46,7 @@ Correções encontradas na revisão das telas.
 
 ### Corrigido
 - Modo mercado: com o orçamento do mês estourado, o campo "Orçamento desta compra" vinha preenchido com o saldo negativo e o navegador bloqueava "Iniciar compra" sem explicar. Agora o campo fica vazio nesse caso, e a compra inicia sem orçamento (#23).
+- Computador: em telas com pouco conteúdo (Locais, Lista, Mercado), o conteúdo aparecia no meio da página, longe do cabeçalho. Agora começa logo abaixo dele, em todas as abas (#24).
 
 ### Migração
 - Não há.
