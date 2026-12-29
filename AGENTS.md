@@ -30,3 +30,10 @@ Uma alteração só está concluída quando:
 7. o README é atualizado se a arquitetura ou instalação mudar;
 8. o `CHANGELOG.md` recebe uma entrada da versão (o que mudou, migração e implantação necessárias) e `APP.VERSION`/`APP.SCHEMA_VERSION` são incrementados quando aplicável;
 9. `npm test` passa (domínio no mock e no servidor real, servidor HTTP, lógica do frontend) e, se a interface mudou, `npm run test:e2e`.
+
+## Agent skills
+
+This project is configured for the ship-it pipeline.
+Role config lives in docs/agents/ (tracker, labels, reviewer, notifier, validation, observability).
+Skills must read it instead of asking. Learned project rules are written back there.
+Conversation language: pt-BR (source of truth: docs/agents/language.md).
