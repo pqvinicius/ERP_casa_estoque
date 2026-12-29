@@ -250,7 +250,7 @@ test('ajuda: toda entrada tem título, "O que é", exemplos em lista e "Veja tam
 });
 
 test('ajuda: todo "?" da interface aponta para uma entrada existente e nenhuma entrada fica sem uso', () => {
-  const fs = require('fs'), path = require('path'), root = path.join(__dirname, '..');
+  const fs = require('fs'), path = require('path'), root = path.join(__dirname, '..', 'src', 'web');
   const files = fs.readdirSync(root).filter(f => /\.html$/.test(f) && f !== 'Scripts_Help.html');
   const used = new Set();
   files.forEach(f => {

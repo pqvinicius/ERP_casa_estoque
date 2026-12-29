@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 5.0.0 | 16 | 2026-12-29 | Não (dados da 4.8 entram pelo importador da 5.4) | Nova instalação | Servidor local: Node.js + SQLite no computador da Casa, acesso pela Tailscale |
 | 4.8.0 | 16 | 2026-12-28 | Não | Sim (atenção ao modo de acesso) | Open source: licença MIT, self-hosting com `clasp`, acesso seguro por padrão e modo família |
 | 4.7.0 | 16 | 2026-10-02 | Não | Sim | Ajuda contextual (?) centralizada: 29 tópicos em um catálogo único |
 | 4.6.0 | 16 | 2026-10-01 | Não | Sim | Revisão de importação 2.0: tratamento por item em linguagem clara e impacto no estoque antes de confirmar |
@@ -36,6 +37,41 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [5.0.0] — 2026-12-29 · schema 16
+
+O app deixa o Google Apps Script e passa a rodar no computador de cada Casa (ver `docs/adr/0001`). A lógica de negócio e os testes continuam os mesmos.
+
+### Adicionado
+- **Servidor local** (`src/server`, TypeScript rodando direto no Node 22, sem dependências):
+  - `npm start` serve o app em `127.0.0.1:8787`; os celulares acessam por `tailscale serve`;
+  - **SQLite** (`node:sqlite`) em `data/casa.sqlite`: uma tabela por aba e uma view por tabela para consultas em SQL; grava só as linhas alteradas, numa transação por chamada;
+  - **Morador** identificado pela Tailscale (`Tailscale-User-Login`); acesso no próprio computador = "Este computador";
+  - **Segurança:** Funnel recusado; proteção contra CSRF (`X-Casa-Request` + mesma origem); app não pode ser embutido em outra página; funções internas fechadas;
+  - **Segredos** (tokens Cosmos/Gemini) em `data/segredos.sqlite`, fora dos backups;
+  - **Backup** vira cópia consistente do banco em `data/backups/`; gatilho semanal executado pelo próprio servidor;
+  - **Fuso da Casa** (`CASA_TZ`, padrão America/Sao_Paulo) independente do fuso do computador;
+  - `npm run casa -- <função>` substitui o "Executar" do editor do Apps Script (healthCheck, migrateToLatestVersion, createBackup…).
+- **Testes:** a suíte do domínio agora roda também contra o servidor real (`dev/run-server-tests.ts`), junto com 6 casos do servidor HTTP. O E2E passou a testar o servidor real, sem o simulador do Apps Script.
+- `GLOSSARY.md` (Casa, Morador) e ADRs 0001–0003.
+
+### Alterado
+- Estrutura: `src/domain` (antigos `.gs`, agora `.js`), `src/web` (antigos `.html`), `src/server`.
+- Frontend: `server()` usa `fetch` (`POST api/<função>`), com o mesmo contrato de timeout, erros e fila offline.
+- Textos do app e da ajuda falam do servidor da Casa, não mais da planilha e do Google Drive.
+
+### Removido
+- **OCR do Google Drive** (sem equivalente local): continuam o OCR no aparelho e a leitura opcional por IA.
+- Página de acesso da conta Google (`Access.gs`), `doGet`/`include` e as ferramentas do `clasp`.
+
+### Corrigido
+- Salvar as configurações não redesenhava a Lista: desligar "Comparar mercados" só tinha efeito depois.
+
+### Migração
+- Esta é uma **instalação nova**. Os dados da versão Apps Script entram pelo importador de `.xlsx` (versão 5.4, ainda não disponível): até lá, continue usando a 4.8.
+
+### Implantação
+- Siga a seção **Instalação** do README (Node 22.18+, `npm start`, `tailscale serve --bg 8787`).
 
 ## [4.8.0] — 2026-12-28 · schema 16
 

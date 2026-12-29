@@ -1,7 +1,7 @@
 <script>
 /**
  * IndexedDB (v4.0): snapshot do estado para abrir o app na hora e sincronizar depois.
- * O banco é por origem (cada implantação do Apps Script tem a sua). Falhas de armazenamento nunca quebram o app.
+ * O banco é por origem (cada endereço do app tem o seu). Falhas de armazenamento nunca quebram o app.
  */
 const LocalStore={
   DB:'casa-estoque',VERSION:1,STORES:['snapshot','outbox'],db:null,timer:null,

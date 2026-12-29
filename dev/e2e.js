@@ -435,15 +435,6 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert(/Cosmos/.test(await page.textContent('#barcodeLookupStatus')) && /Limpeza/.test(await page.textContent('#barcodeLookupResult')), await page.textContent('#barcodeResultContent'));
     await page.click('#barcodeResultDialog [data-action=cancel-barcode-import]');
   });
-  await test('T37. OCR do Google Drive como fallback da foto (temporário excluído) → revisão', async () => {
-    await page.evaluate(async () => { const c = document.createElement('canvas'); c.width = 400; c.height = 300; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 400, 300); x.fillStyle = '#000'; x.font = '20px monospace'; x.fillText('ARROZ 5KG 24,90', 20, 60); const blob = await new Promise(r => c.toBlob(r, 'image/png')); await prepareReceiptImage(new File([blob], 'cupom.png', {type: 'image/png'})); });
-    await page.waitForSelector('#ocrPrepareDialog[open]');
-    assert(!(await page.isVisible('#ocrRunAiButton')), 'botão de IA visível com IA desligada');
-    await page.click('[data-action=ocr-run-drive]'); await page.waitForSelector('#ocrReviewDialog[open]', {timeout: 10000});
-    assert(/Google Drive/.test(await page.textContent('#ocrReviewSource')) && await page.evaluate(() => State.importDraft.items.some(i => /ARROZ/.test(i.description))), 'OCR do Drive não chegou à revisão');
-    assert(!(await page.isVisible('#reviewDriveOcrButton')), 'botão repetido');
-    await page.click('#ocrReviewDialog [data-action=cancel-import]');
-  });
   await test('T38. cupom lido depois da compra: sugere a compra registrada e não duplica o estoque', async () => {
     const names = await page.evaluate(() => State.data.products.slice(0, 3).map(p => p.produto));
     const [a, b, c] = names, today = new Date().toISOString().slice(0, 10);
@@ -479,19 +470,20 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     const out = await page.evaluate(() => ({eq: stockStatus({estoque_atual: 2, estoque_minimo: 2, estoque_ideal: 2}), below: stockStatus({estoque_atual: 1, estoque_minimo: 2, estoque_ideal: 2}), atIdeal: stockStatus({estoque_atual: 3, estoque_minimo: 2, estoque_ideal: 3}), near: stockStatus({estoque_atual: 3, estoque_minimo: 2, estoque_ideal: 6})}));
     assert(out.eq === 'healthy' && out.below === 'low' && out.atIdeal === 'healthy' && out.near === 'warning', JSON.stringify(out));
   });
-  await test('T41. governança: Recursos liga/desliga (OCR do Drive), selo de ambiente e desfecho das chamadas', async () => {
+  await test('T41. governança: Recursos liga/desliga (Comparar mercados), selo de ambiente e desfecho das chamadas', async () => {
     assert(await page.evaluate(() => document.querySelector('#envBadge').classList.contains('hidden') && State.data.env === 'PROD'), 'selo DEV visível em PROD');
+    await page.click('[data-nav=list]');
+    assert(await page.evaluate(() => !State.data.list.length || !document.querySelector('#compareBasketButton').classList.contains('hidden')), 'botão de comparar deveria aparecer com a flag ligada');
     await page.click('[data-action=open-settings]'); await page.waitForSelector('#settingsDialog[open]');
     await page.evaluate(() => { document.querySelector('.feature-flags').open = true; });
-    await page.uncheck('#featureFlags [name=FF_DRIVE_OCR]', {force: true});
-    await page.click('#saveSettingsButton'); await page.waitForFunction(() => State.data.config.FF_DRIVE_OCR === false, null, {timeout: 6000});
+    await page.uncheck('#featureFlags [name=FF_BASKET_COMPARE]', {force: true});
+    await page.click('#saveSettingsButton'); await page.waitForFunction(() => State.data.config.FF_BASKET_COMPARE === false, null, {timeout: 6000});
     await page.click('#settingsDialog [data-close-dialog=settingsDialog]');
-    await page.evaluate(async () => { const c = document.createElement('canvas'); c.width = 50; c.height = 50; const blob = await new Promise(r => c.toBlob(r, 'image/png')); await prepareReceiptImage(new File([blob], 'x.png', {type: 'image/png'})); });
-    assert(!(await page.isVisible('[data-action=ocr-run-drive]')), 'botão do Drive visível com a flag desligada');
-    await page.click('#ocrPrepareDialog [data-action=cancel-ocr]');
+    await page.click('[data-nav=list]');
+    assert(await page.evaluate(() => document.querySelector('#compareBasketButton').classList.contains('hidden')), 'botão de comparar visível com a flag desligada');
     const outcomes = await page.evaluate(() => Perf.outcomes());
     assert(outcomes.some(o => o.method === 'saveSettings' && o.success >= 1), 'desfecho não registrado: ' + JSON.stringify(outcomes.slice(0, 3)));
-    await page.evaluate(() => server('saveSettings', {FF_DRIVE_OCR: true}).then(r => { State.data.config = {...State.data.config, ...r.config}; }));
+    await page.evaluate(() => server('saveSettings', {FF_BASKET_COMPARE: true}).then(r => { State.data.config = {...State.data.config, ...r.config}; Store.refreshViews(); }));
   });
   await test('T42. Price Intelligence nos detalhes, orçamento por categoria na Home e contexto da compra', async () => {
     const name = await page.evaluate(() => State.data.products[0].produto), id = productId(name), day = d => new Date(Date.now() - d * 86400000).toISOString().slice(0, 10);

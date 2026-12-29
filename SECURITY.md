@@ -6,17 +6,20 @@
 
 ## Modelo de ameaça (o que você precisa saber ao hospedar)
 
-Cada instalação é **sua**: a planilha, o script e os dados ficam na sua conta Google. Não existe servidor central nem coleta de dados pelo projeto.
+Cada **Casa** roda a própria cópia no próprio computador. Não existe servidor central nem coleta de dados pelo projeto.
 
 | Tema | Como funciona | Seu cuidado |
 |---|---|---|
-| Quem abre o app | Definido pelo Google na implantação. Padrão do repositório: **somente a sua conta** (`MYSELF`). Modo família: cada pessoa entra com a própria conta e só acessa se a planilha foi compartilhada com ela. | **Nunca** publique com *Executar como: eu* + *Qualquer pessoa*: quem tiver a URL lê e altera seus dados. |
-| Modo família | O script roda com as permissões de quem acessa; o compartilhamento da planilha é o controle de acesso. | Compartilhe só com quem deve editar. Editores da planilha também podem abrir o projeto de script. |
-| Tokens (Cosmos, Gemini) | Guardados em *Propriedades do script*, nunca na planilha nem enviados ao navegador. | Qualquer **editor** do projeto de script consegue vê-los. Revogue o token se remover alguém. |
+| Quem acessa | O servidor escuta só em `127.0.0.1`. Os celulares chegam pelo `tailscale serve`, que autentica cada pessoa da sua tailnet e informa quem é (`Tailscale-User-Login`). Sem esses cabeçalhos, o acesso é do próprio computador. | Não exponha a porta na rede (não troque `CASA_HOST` para `0.0.0.0`). Convide para a tailnet só quem é da Casa. |
+| Internet pública | Requisições do **Tailscale Funnel** são recusadas. | Nunca use `tailscale funnel` com este app. |
+| Sites maliciosos (CSRF) | A API exige o cabeçalho `X-Casa-Request` (que força uma verificação do navegador que o servidor nunca libera) e, havendo `Origin`, a mesma origem do app. | — |
+| Outros programas no computador | Qualquer processo local consegue chamar `127.0.0.1:8787` como "Este computador". | Rode o servidor num computador em que você confia. |
+| Tokens (Cosmos, Gemini) | Ficam em `data/segredos.sqlite`, separado do banco e **fora dos backups**; nunca vão para o celular. | Proteja a pasta `data/`. Revogue o token no serviço se perder o computador. |
 | Leitura por IA (Gemini) | Desligada por padrão; só envia a foto/texto quando você toca em *Ler com IA*. | No plano gratuito, o Google pode usar o conteúdo enviado para melhorar seus produtos. |
-| Consultas externas | NFC-e (portal da SEFAZ), Open Food Facts, Cosmos e UPCitemdb recebem apenas o código consultado. | Nenhuma imagem é armazenada. |
+| Consultas externas | NFC-e (portal da SEFAZ), Open Food Facts, Cosmos e UPCitemdb recebem apenas o código consultado, a partir do seu computador. | Nenhuma imagem é armazenada. |
 | Dados no aparelho | Cópia local no IndexedDB do navegador para abrir rápido e para a fila offline. | Em aparelho compartilhado, limpe os dados do site ao sair. |
+| Dados no computador | `data/casa.sqlite` e os backups não são criptografados pelo app. | Use a criptografia de disco do sistema (BitLocker, FileVault, LUKS). |
 
 ## Versões suportadas
 
-Só a versão mais recente do branch `main` recebe correções.
+Só a versão mais recente do branch `main` recebe correções. A versão Apps Script (tag `v4.8-appscript`) não recebe mais atualizações.

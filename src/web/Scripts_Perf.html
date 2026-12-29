@@ -3,7 +3,7 @@
  * Baseline de performance real (gate de produção).
  * Amostras persistidas no localStorage DESTE aparelho (sem nenhuma escrita extra no servidor).
  * Por amostra: tempo percebido no cliente (c), tempo do servidor (s), etapas do servidor (st).
- * transporte = c − s (overhead do google.script.run + rede), usado para separar gargalo de código × plataforma.
+ * transporte = c − s (overhead do transporte HTTP + rede), usado para separar gargalo de código × plataforma.
  */
 const Perf={
   KEY:'casa.perf.v1',MAX:300,MIN_SAMPLES:20,data:null,timer:null,
@@ -21,8 +21,7 @@ const Perf={
     {op:'confirmImportedPurchase',label:'Confirmar importação',metric:'client'},
     {op:'lookupBarcodeInfo',label:'Consulta de código (fontes gratuitas)',metric:'client'},
     {op:'fetchNfcePublic',label:'Consulta NFC-e (portal)',metric:'client'},
-    {op:'ocr_local',label:'OCR local (Tesseract)',metric:'client'},
-    {op:'ocrImageWithDrive',label:'OCR do Drive',metric:'client'}
+    {op:'ocr_local',label:'OCR local (Tesseract)',metric:'client'}
   ],
   /** Desfecho de cada chamada ao servidor (sem dados pessoais): success | timeout | error | rollback. */
   outcome(method,kind){const data=this.load(),bucket=(data.__outcomes||(data.__outcomes={}))[method]||(data.__outcomes[method]={success:0,timeout:0,error:0,rollback:0});bucket[kind]=(bucket[kind]||0)+1;this.saveSoon();},
@@ -65,7 +64,7 @@ const Perf={
     const steps=this.stats('adjustStock').steps;
     lines.push('','## adjustStock por etapa (servidor)','','| Etapa | P50 | P95 | máx |','|---|---|---|---|');
     Object.entries(steps).forEach(([step,value])=>lines.push(`| ${step} | ${fmt(value.p50)} | ${fmt(value.p95)} | ${fmt(value.max)} |`));
-    const transport=this.stats('adjustStock').transport;lines.push(`| transporte (google.script.run) | ${fmt(transport.p50)} | ${fmt(transport.p95)} | ${fmt(transport.max)} |`);
+    const transport=this.stats('adjustStock').transport;lines.push(`| transporte (HTTP) | ${fmt(transport.p50)} | ${fmt(transport.p95)} | ${fmt(transport.max)} |`);
     lines.push('','## Desfecho das chamadas','','| Endpoint | total | sucesso | timeout | erro | rollback | falhas |','|---|---|---|---|---|---|---|');
     this.outcomes().forEach(row=>lines.push(`| ${row.method} | ${row.total} | ${row.success||0} | ${row.timeout||0} | ${row.error||0} | ${row.rollback||0} | ${row.failure_rate}% |`));
     return lines.join('\n');

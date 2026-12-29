@@ -14,8 +14,9 @@ const bool=value=>value===true||['true','1','sim','yes'].includes(String(value).
 const todayIso=()=>{const today=new Date();return `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;};
 
 /**
- * Chamada ao Apps Script com timeout obrigatório: nenhuma promessa fica pendente para sempre
- * (google.script.run pode não chamar nenhum handler em falhas de rede/serialização).
+ * Chamada ao servidor da Casa (POST api/<método>) com timeout obrigatório: nenhuma promessa fica pendente para sempre.
+ * Falha de rede rejeita com a mensagem do navegador ("Failed to fetch", "Load failed"), que a fila offline reconhece.
+ * O cabeçalho X-Casa-Request é exigido pelo servidor (proteção contra CSRF).
  */
 function server(method,...args){
   const options=args.length&&args[args.length-1]&&args[args.length-1].__options?args.pop():{};
@@ -25,8 +26,14 @@ function server(method,...args){
     const outcome=kind=>{try{if(typeof Perf!=='undefined'&&Perf.outcome)Perf.outcome(method,kind);}catch(error){}};
     const timer=setTimeout(()=>{if(settled)return;settled=true;outcome('timeout');reject(Object.assign(new Error('O servidor não respondeu a tempo. Verifique a conexão e tente novamente.'),{timeout:true}));},timeoutMs);
     const done=fn=>value=>{if(settled)return;settled=true;clearTimeout(timer);fn(value);};
+    const controller=typeof AbortController!=='undefined'?new AbortController():null;
+    setTimeout(()=>controller&&settled&&controller.abort(),timeoutMs+50);
+    const fail=done(error=>{const message=error?.message||String(error);outcome(/revertid|rollback/i.test(message)?'rollback':'error');reject(new Error(message));});
     try{
-      google.script.run.withSuccessHandler(done(value=>{outcome('success');resolve(value);})).withFailureHandler(done(error=>{const message=error?.message||String(error);outcome(/revertid|rollback/i.test(message)?'rollback':'error');reject(new Error(message));}))[method](...args);
+      fetch(`api/${method}`,{method:'POST',headers:{'Content-Type':'application/json','X-Casa-Request':'1'},body:JSON.stringify({args}),signal:controller?.signal})
+        .then(response=>response.json().catch(()=>({error:`Resposta inválida do servidor (HTTP ${response.status}).`})))
+        .then(body=>{if(body&&Object.prototype.hasOwnProperty.call(body,'error'))fail(new Error(body.error));else done(value=>{outcome('success');resolve(value);})(body?body.value:null);})
+        .catch(fail);
     }catch(error){done(reject)(error);}
   });
 }

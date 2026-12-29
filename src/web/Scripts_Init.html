@@ -1,7 +1,7 @@
 <script>
 /** Boot: snapshot local + uma chamada ao servidor (getChangesSince ou getAppData). ZXing e Tesseract NÃO são carregados aqui (lazy). A câmera NÃO é acionada. */
 
-/** Símbolo global → parcial que o define. Detecta arquivo ausente, vazio ou desatualizado no projeto Apps Script. */
+/** Símbolo global → parcial que o define. Detecta arquivo ausente, vazio ou desatualizado em src/web. */
 const REQUIRED_MODULES={Store:'Scripts_Core',stockProfile:'Scripts_StockUnits',helpButton:'Scripts_Help',renderAll:'Scripts_Render',priceIntelHtml:'Scripts_Insights',homeInsights:'Scripts_Planning',Perf:'Scripts_Perf',StockSync:'Scripts_Stock',runMutation:'Scripts_Actions',applyStockResult:'Scripts_Household',buildLocationIndex:'Scripts_Locations',applyFullResetResult:'Scripts_System',renderDiagnosticsSummary:'Scripts_Diagnostics',renderIntegrations:'Scripts_Integrations',parseReceiptText:'Scripts_ImportCore',ScannerService:'Scripts_Camera',LocalStore:'Scripts_LocalStore',mergeSyncPayload:'Scripts_SyncCore',handleScanResult:'Scripts_Scanner',runReceiptOcr:'Scripts_Ocr',ImportPipeline:'Scripts_Review'};
 function isDefined(name){try{return new Function(`return typeof ${name}!=='undefined'`)();}catch(error){return false;}}
 function missingPartials(){return [...new Set((window.__missingPartials||[]).concat(PERF_MISSING?['Scripts_Perf']:[],Object.entries(REQUIRED_MODULES).filter(([name])=>!isDefined(name)).map(([,file])=>file)))];}
@@ -23,7 +23,7 @@ function paintApp(){
  */
 async function boot(){
   const started=performance.now(),missing=missingPartials(),blocking=missing.filter(file=>file!=='Scripts_Perf');
-  if(blocking.length){document.getElementById('loadingScreen').innerHTML=`<div class="brand-mark"><span class="material-symbols-rounded">error</span></div><h2>Instalação incompleta</h2><p>Crie ou atualize no projeto Apps Script: <b>${blocking.join(', ')}</b>, confira os includes do <b>Index.html</b> e publique uma nova versão.</p><button class="button" onclick="location.reload()">Tentar novamente</button>`;return;}
+  if(blocking.length){document.getElementById('loadingScreen').innerHTML=`<div class="brand-mark"><span class="material-symbols-rounded">error</span></div><h2>Instalação incompleta</h2><p>Faltam arquivos do app em <b>src/web</b>: <b>${blocking.join(', ')}</b>. Baixe a versão completa do app de novo e reinicie o servidor.</p><button class="button" onclick="location.reload()">Tentar novamente</button>`;return;}
   let cached=null;
   try{cached=await LocalStore.loadSnapshot();}catch(error){cached=null;}
   try{await Outbox.load();}catch(error){}
@@ -34,7 +34,7 @@ async function boot(){
     const fresh=await call,serverPerf=fresh.perf;
     applyFreshData(fresh,cached);Perf.record(cached?'getChangesSince':'getAppData',performance.now()-started,serverPerf);
     paintApp();showSyncBanner('');LocalStore.saveSoon();
-    if(missing.length)toast(`Atualize no Apps Script: ${missing.join(', ')} (e o Index.html). Métricas desativadas.`,'error');
+    if(missing.length)toast(`Arquivos ausentes em src/web: ${missing.join(', ')}. Reinstale o app. Métricas desativadas.`,'error');
     if(!cached)requestAnimationFrame(()=>requestAnimationFrame(()=>Perf.record('boot',performance.now(),serverPerf)));
     if(typeof Outbox!=='undefined')Outbox.flush();
   }catch(error){

@@ -6,13 +6,15 @@
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const root = path.join(__dirname, '..'), problems = [];
-const files = fs.readdirSync(root).filter(f => /\.(gs|html)$/.test(f));
-const read = f => fs.readFileSync(path.join(root, f), 'utf8');
-const html = files.filter(f => f.endsWith('.html')), gs = files.filter(f => f.endsWith('.gs'));
+const domainDir = path.join(root, 'src', 'domain'), webDir = path.join(root, 'src', 'web');
+const gs = fs.readdirSync(domainDir).filter(f => f.endsWith('.js')), html = fs.readdirSync(webDir).filter(f => f.endsWith('.html'));
+const files = gs.concat(html);
+/** Lógica de domínio em src/domain, telas em src/web, documentação na raiz. */
+const read = f => fs.readFileSync(path.join(html.includes(f) ? webDir : gs.includes(f) ? domainDir : root, f), 'utf8');
 
 const index = read('Index.html');
 const includes = [...index.matchAll(/include\('([^']+)'\)/g)].map(m => m[1]);
-includes.forEach(name => { if (!fs.existsSync(path.join(root, name + '.html'))) problems.push('include ausente: ' + name); });
+includes.forEach(name => { if (!fs.existsSync(path.join(webDir, name + '.html'))) problems.push('include ausente: ' + name); });
 html.filter(f => f !== 'Index.html').forEach(f => { if (!includes.includes(f.replace('.html', ''))) problems.push('parcial não incluído no Index: ' + f); });
 
 const scripts = {}, markup = {};
@@ -22,7 +24,7 @@ gs.forEach(f => { try { new vm.Script(read(f), {filename: f}); } catch (e) { pro
 
 const gsSource = gs.map(read).join('\n');
 const gsFunctions = [...gsSource.matchAll(/^function\s+([A-Za-z0-9_$]+)\s*\(/gm)].map(m => m[1]);
-const dupGs = gsFunctions.filter((n, i) => gsFunctions.indexOf(n) !== i); if (dupGs.length) problems.push('funções .gs duplicadas: ' + [...new Set(dupGs)].join(', '));
+const dupGs = gsFunctions.filter((n, i) => gsFunctions.indexOf(n) !== i); if (dupGs.length) problems.push('funções de domínio duplicadas: ' + [...new Set(dupGs)].join(', '));
 const publicGs = new Set(gsFunctions.filter(n => !n.endsWith('_')));
 const allJs = Object.values(scripts).join('\n');
 const serverCalls = new Set([...allJs.matchAll(/server\('([A-Za-z0-9_]+)'/g)].map(m => m[1]).concat([...allJs.matchAll(/runMutation\([^,]+,'([A-Za-z0-9_]+)'/g)].map(m => m[1])));
@@ -53,8 +55,8 @@ if (appDataCalls !== 1 || !/server\('getAppData'/.test(scripts['Scripts_Init.htm
 if (/googleapis\.com\/v1\/images|vision\.googleapis|amazonaws|azure|openai|api\.anthropic/i.test(allJs + gsSource)) problems.push('Referência a API paga.');
 
 // Governança: documentação alinhada com APP.VERSION e com a contagem REAL de testes (fonte única: o código).
-const appVersion = (read('Config.gs').match(/VERSION: '([^']+)'/) || [])[1];
-const gasTests = (read('Tests.gs').match(/\btest\('/g) || []).length;
+const appVersion = (read('Config.js').match(/VERSION: '([^']+)'/) || [])[1];
+const gasTests = (read('Tests.js').match(/\btest\('/g) || []).length;
 const e2eTests = (fs.readFileSync(path.join(__dirname, 'e2e.js'), 'utf8').match(/await test\('/g) || []).length;
 const frontTests = (fs.readFileSync(path.join(__dirname, 'run-frontend-tests.js'), 'utf8').match(/^test\('/gm) || []).length;
 const docRules = [
@@ -69,6 +71,6 @@ if (firstRow !== appVersion) problems.push(`CHANGELOG: primeira linha da tabela 
 files.concat(['README.md','AGENTS.md']).forEach(f => { const text = read(f); if (/Ã[\u0080-¿]|â€|�/.test(text)) problems.push('texto corrompido (mojibake) em ' + f); });
 
 console.log(`Versão ${appVersion} · testes: ${gasTests} backend, ${frontTests} frontend, ${e2eTests} E2E`);
-console.log(`Arquivos: ${gs.length} .gs, ${html.length} .html · endpoints chamados: ${serverCalls.size} · data-actions: ${actions.size} · IDs: ${referenced.size}`);
+console.log(`Arquivos: ${gs.length} de domínio (.js), ${html.length} de interface (.html) · endpoints chamados: ${serverCalls.size} · data-actions: ${actions.size} · IDs: ${referenced.size}`);
 if (problems.length) { console.log('PROBLEMAS:\n- ' + problems.join('\n- ')); process.exit(1); }
 console.log('Verificação estática: OK');

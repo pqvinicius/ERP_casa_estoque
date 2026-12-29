@@ -161,14 +161,13 @@ const confidenceBadge=(confidence,level)=>`<span class="confidence ${level}">${M
 
 function renderImportReview(){
   const draft=State.importDraft;if(!draft)return;
-  const sourceLabel={DRIVE:'Foto do cupom (OCR do Google Drive)',AI:'Foto do cupom (IA Gemini — confira com atenção)',NFCE_PASTE:'NFC-e (texto colado da página)'}[draft.engine]||{OCR:'Foto do cupom (OCR local)',NFCE:'NFC-e (consulta pública gratuita)',MANUAL:'Lançamento manual',BARCODE:'Código de barras'}[draft.tipo]||draft.tipo;
+  const sourceLabel={AI:'Foto do cupom (IA Gemini — confira com atenção)',NFCE_PASTE:'NFC-e (texto colado da página)'}[draft.engine]||{OCR:'Foto do cupom (OCR local)',NFCE:'NFC-e (consulta pública gratuita)',MANUAL:'Lançamento manual',BARCODE:'Código de barras'}[draft.tipo]||draft.tipo;
   $('#ocrReviewTitle').textContent=draft.items.length?`${draft.items.length} ${draft.items.length===1?'item encontrado':'itens encontrados'}`:'Nenhum item reconhecido';
   $('#ocrReviewSource').textContent=`${sourceLabel}${draft.ocr_confidence?` · confiança do OCR ${Math.round(draft.ocr_confidence)}%`:''}. Revise tudo: nada foi gravado ainda.`;
   $('#ocrEstablishment').value=draft.establishment||'';$('#ocrCnpj').value=draft.cnpj||'';$('#ocrDate').value=draft.date||todayIso();$('#ocrTotal').value=number(draft.total).toFixed(2);
   $('#ocrMarket').innerHTML='<option value="">Não associar</option>'+State.data.markets.map(m=>`<option value="${esc(m.mercado_id)}">${esc(m.mercado)}</option>`).join('');$('#ocrMarket').value=draft.mercado_id||'';
   const hasPhoto=draft.tipo==='OCR'&&typeof Ocr!=='undefined'&&Boolean(Ocr.bitmap);
   $('#retryOcrButton').classList.toggle('hidden',draft.tipo!=='OCR');
-  $('#reviewDriveOcrButton').classList.toggle('hidden',!hasPhoto||draft.engine==='DRIVE'||!feature('DRIVE_OCR'));
   $('#reviewAiOcrButton').classList.toggle('hidden',!hasPhoto||draft.engine==='AI'||!State.data.integrations?.gemini?.enabled||!feature('AI_OCR'));
   renderReconcile(draft);renderReviewSummary(draft);
   $('#ocrReviewItems').innerHTML=draft.items.map(reviewItemHtml).join('')||emptyState('find_in_page','Nenhum item reconhecido','Adicione itens manualmente, refaça a foto ou use a imagem original.');

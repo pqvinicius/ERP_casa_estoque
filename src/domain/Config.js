@@ -1,6 +1,6 @@
 var APP = Object.freeze({
   NAME: 'Casa — Estoque e Compras',
-  VERSION: '4.8.0',
+  VERSION: '5.0.0',
   SCHEMA_VERSION: '16',
   LOCK_TIMEOUT_MS: 20000,
   FAST_LOCK_TIMEOUT_MS: 10000,
@@ -88,7 +88,6 @@ var DEFAULT_CATEGORIES = Object.freeze([
  * Fonte única dos defaults; o frontend usa feature(NOME) e o backend featureEnabled_(NOME).
  */
 var FEATURE_FLAGS = Object.freeze({
-  FF_DRIVE_OCR: {default: true, label: 'OCR do Google Drive', description: 'Botão de OCR do Drive na foto do cupom'},
   FF_AI_OCR: {default: true, label: 'Leitura por IA', description: 'Botão "Ler com IA" (exige chave do Gemini)'},
   FF_PRICE_INTEL: {default: true, label: 'Inteligência de preço', description: 'Faixa de preço, medianas e comparação por mercado'},
   FF_CATEGORY_BUDGET: {default: true, label: 'Orçamento por categoria', description: 'Limites por categoria e projeção do mês'},

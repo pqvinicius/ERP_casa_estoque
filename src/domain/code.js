@@ -2,22 +2,6 @@
  * Fachada fina de endpoints públicos (google.script.run).
  * Regras de negócio ficam nos módulos de domínio. Mutations devolvem DELTAS, nunca getAppData().
  */
-function doGet() {
-  var denied = spreadsheetAccessError_();
-  if (denied) return accessDeniedPage_(denied);
-  return HtmlService.createTemplateFromFile('Index')
-    .evaluate()
-    .setTitle(APP.NAME)
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
-}
-
-/** Parcial ausente não derruba a página: o boot lista o que falta copiar para o projeto. */
-function include(filename) {
-  try { return HtmlService.createHtmlOutputFromFile(filename).getContent(); }
-  catch (error) { return '<script>(window.__missingPartials=window.__missingPartials||[]).push(' + JSON.stringify(String(filename)) + ');</script>'; }
-}
-
 /** Executa a mutation dentro do lock com perfil por etapa. */
 function mutation_(operation, callback, timeoutMs) {
   var perf = perf_(operation);
@@ -173,7 +157,6 @@ function parseNfceText(content) { return parsePastedNfce_(content); }
 
 /* ------------------------------ Fallbacks gratuitos (opcionais) ------------------------------ */
 
-function ocrImageWithDrive(payload) { return ocrImageWithDrive_(payload); }
 function extractReceiptWithAi(payload) { return extractReceiptWithAi_(payload); }
 function getIntegrationStatus() { return integrationStatus_(); }
 function saveIntegrationSettings(payload) { return saveIntegrationSettings_(payload); }
@@ -208,7 +191,7 @@ function publicEndpointMap_() {
     recordBarcodeScan: typeof recordBarcodeScan === 'function', completeBarcodeImport: typeof completeBarcodeImport === 'function',
     getImportReferenceData: typeof getImportReferenceData === 'function', getImportHistory: typeof getImportHistory === 'function', getImportDetails: typeof getImportDetails === 'function', restoreListItem: typeof restoreListItem === 'function', getImportMatchContext: typeof getImportMatchContext === 'function', saveImportDraft: typeof saveImportDraft === 'function', cancelImport: typeof cancelImport === 'function',
     confirmImportedPurchase: typeof confirmImportedPurchase === 'function', parseNfceQr: typeof parseNfceQr === 'function', fetchNfcePublic: typeof fetchNfcePublic === 'function', parseNfceText: typeof parseNfceText === 'function',
-    ocrImageWithDrive: typeof ocrImageWithDrive === 'function', extractReceiptWithAi: typeof extractReceiptWithAi === 'function', getIntegrationStatus: typeof getIntegrationStatus === 'function', saveIntegrationSettings: typeof saveIntegrationSettings === 'function',
+    extractReceiptWithAi: typeof extractReceiptWithAi === 'function', getIntegrationStatus: typeof getIntegrationStatus === 'function', saveIntegrationSettings: typeof saveIntegrationSettings === 'function',
     getDiagnostics: typeof getDiagnostics === 'function', createBackup: typeof createBackup === 'function', createWeeklyBackupTrigger: typeof createWeeklyBackupTrigger === 'function',
     migrateToLatestVersion: typeof migrateToLatestVersion === 'function', healthCheck: typeof healthCheck === 'function'
   };

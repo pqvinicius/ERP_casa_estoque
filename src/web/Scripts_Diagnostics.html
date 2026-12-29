@@ -37,13 +37,13 @@ function renderDiagnosticsSummary(){
   const loaded=name=>window[name]?'<b class="ok">Carregado</b>':'<span class="muted">Não carregado (lazy)</span>';
   const rows=[
     ['Secure Context',yes(camera?.secureContext)],['MediaDevices',yes(camera?.mediaDevices)],['getUserMedia',yes(camera?.getUserMedia)],
-    ['Iframe (Apps Script)',yes(camera?.inIframe)],['Permissions Policy (camera)',yes(camera?.policy)],['Permissão do navegador',esc(camera?.permission||'')],
+    ['Dentro de iframe',yes(camera?.inIframe)],['Permissions Policy (camera)',yes(camera?.policy)],['Permissão do navegador',esc(camera?.permission||'')],
     ['Live Camera',`<b>${esc(camera?.status||'')}</b>${camera?.probed?' (testada)':' (sem acionar a câmera)'}${camera?.exceptionName?`<br><small>${esc(camera.exceptionName)}: ${esc(camera.exceptionMessage)}</small>`:''}`],
     ['BarcodeDetector nativo',yes(camera?.barcodeDetector)],['ZXing',loaded('ZXingBrowser')],['Tesseract',loaded('Tesseract')],
     ['Navegador / plataforma',esc(`${camera?.browser||''} · ${camera?.platform||''}`)],
     ['Cache (CacheService)',serverInfo?.cache?Object.entries(serverInfo.cache).map(([key,value])=>`${esc(key)}: ${esc(value)}`).join(' · '):esc(serverInfo?.error||'')],
     ['Ambiente',`<b>${esc(serverInfo?.env||State.data.env||'PROD')}</b>`],['APP_VERSION',esc(serverInfo?.app_version||State.data.version||'')],['SCHEMA_VERSION',esc(serverInfo?.schema_version||State.data.schema_version||'')],
-    ['CONFIG (planilha)',esc(serverInfo?`${serverInfo.config_app_version} / ${serverInfo.config_schema_version}`:'')]
+    ['CONFIG (banco)',esc(serverInfo?`${serverInfo.config_app_version} / ${serverInfo.config_schema_version}`:'')]
   ];
   const serverPerf=serverInfo?.performance||{};
   const serverRows=Object.entries(serverPerf).filter(([,value])=>value.amostras).map(([op,value])=>`<div class="manage-row"><span>${esc(op)}</span><small>P50 ${value.p50_ms} ms · P95 ${value.p95_ms} ms (${value.amostras})</small></div>`).join('');
@@ -61,7 +61,7 @@ function renderPerfGate(){
     return `<tr><td>${esc(gate.label)}<br><small class="muted">${esc(meta||'referência')}</small></td><td>${stats.n}</td><td>${fmt(stats.client.p50)}<br><small class="muted">${fmt(stats.client.p95)}</small></td><td>${fmt(stats.server.p50)}<br><small class="muted">${fmt(stats.server.p95)}</small></td><td class="${badge[status]}"><b>${status==='INSUFICIENTE'?`${stats.n}/${Perf.MIN_SAMPLES}`:status}</b></td></tr>`;}).join('');
   const adjust=Perf.stats('adjustStock'),order=['lockWait','readProducts','findProduct','writeStock','syncSmartList','writeMovement','unlockFlush'];
   const steps=order.filter(step=>adjust.steps[step]).map(step=>[step,adjust.steps[step]]).concat(Object.entries(adjust.steps).filter(([step])=>!order.includes(step)));
-  const stepRows=steps.map(([step,value])=>`<tr><td>${esc(step)}</td><td>${fmt(value.p50)}</td><td>${fmt(value.p95)}</td><td>${fmt(value.max)}</td></tr>`).join('')+(adjust.n?`<tr><td><b>transporte</b> <small class="muted">(google.script.run)</small></td><td>${fmt(adjust.transport.p50)}</td><td>${fmt(adjust.transport.p95)}</td><td>${fmt(adjust.transport.max)}</td></tr>`:'');
+  const stepRows=steps.map(([step,value])=>`<tr><td>${esc(step)}</td><td>${fmt(value.p50)}</td><td>${fmt(value.p95)}</td><td>${fmt(value.max)}</td></tr>`).join('')+(adjust.n?`<tr><td><b>transporte</b> <small class="muted">(HTTP)</small></td><td>${fmt(adjust.transport.p50)}</td><td>${fmt(adjust.transport.p95)}</td><td>${fmt(adjust.transport.max)}</td></tr>`:'');
   return `<div class="section-heading"><div><span class="section-kicker">Gate v3.2</span><h3>Baseline de performance</h3></div></div>
     <p class="meta">Medições reais deste aparelho (guardadas localmente, sem custo no servidor). Cada célula: P50 em cima, P95 embaixo. Status exige ≥ ${Perf.MIN_SAMPLES} amostras.</p>
     <div class="table-scroll"><table class="perf-table"><thead><tr><th>Operação</th><th>n</th><th>Cliente</th><th>Servidor</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>
