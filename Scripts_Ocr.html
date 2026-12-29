@@ -1,0 +1,126 @@
+<script>
+/**
+ * OCR 100% no navegador com Tesseract.js (Web Worker), carregado SOMENTE quando o usuário escolhe uma foto.
+ * A imagem nunca sai do aparelho: apenas o texto extraído segue para a revisão.
+ */
+const TESSERACT_URL='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+const Ocr={worker:null,cancelled:false,runId:0,bitmap:null,rotation:0,file:null,lastText:''};
+
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-action]');if(!button)return;
+  const action=button.dataset.action;
+  try{
+    if(action==='open-ocr'){closeDialog('cameraMenuDialog');$('#ocrImageInput').click();}
+    if(action==='open-ocr-gallery'){closeDialog('cameraMenuDialog');$('#ocrGalleryInput').click();}
+    if(action==='ocr-rotate'){Ocr.rotation=(Ocr.rotation+number(button.dataset.degrees)+360)%360;drawOcrPreview();}
+    if(action==='ocr-run'){closeDialog('ocrPrepareDialog');await runReceiptOcr();}
+    if(action==='ocr-run-drive'){closeDialog('ocrPrepareDialog');await runCloudOcr('drive');}
+    if(action==='ocr-run-ai'){closeDialog('ocrPrepareDialog');await runCloudOcr('ai');}
+    if(action==='review-drive-ocr'||action==='review-ai-ocr'){await ImportPipeline.cancel({silent:true});await runCloudOcr(action==='review-ai-ocr'?'ai':'drive');}
+    if(action==='cancel-ocr')await cancelOcr();
+    if(action==='retry-ocr'){if(!Ocr.bitmap){$('#ocrImageInput').click();return;}await ImportPipeline.cancel({silent:true});$('#ocrMode').value='original';openDialog('ocrPrepareDialog');drawOcrPreview();}
+  }catch(error){toast(error.message,'error');}
+});
+$('#ocrMode').addEventListener('change',drawOcrPreview);$('#ocrCrop').addEventListener('change',drawOcrPreview);
+['ocrImageInput','ocrGalleryInput'].forEach(id=>$(`#${id}`).addEventListener('change',async event=>{const file=event.target.files?.[0];event.target.value='';if(file)await prepareReceiptImage(file);}));
+$('#ocrProgressDialog').addEventListener('cancel',event=>{event.preventDefault();cancelOcr().catch(console.error);});
+$('#ocrPrepareDialog').addEventListener('cancel',event=>{event.preventDefault();cancelOcr().catch(console.error);});
+
+async function prepareReceiptImage(file){
+  try{Ocr.bitmap?.close?.();Ocr.bitmap=await createImageBitmap(file);}catch(error){toast('Não foi possível abrir a imagem selecionada.','error');return;}
+  Ocr.file={name:file.name||'foto',size:file.size};Ocr.rotation=0;$('#ocrMode').value='enhanced';$('#ocrCrop').checked=true;
+  const aiEnabled=Boolean(State.data?.integrations?.gemini?.enabled)&&feature('AI_OCR');$('[data-action=ocr-run-drive]').classList.toggle('hidden',!feature('DRIVE_OCR'));$('#ocrRunAiButton').classList.toggle('hidden',!aiEnabled);$('#ocrAiNote').classList.toggle('hidden',!aiEnabled);
+  openDialog('ocrPrepareDialog');drawOcrPreview();
+}
+
+function drawOcrPreview(){if(!Ocr.bitmap)return;const canvas=preprocessReceipt(Ocr.bitmap,{rotation:Ocr.rotation,mode:$('#ocrMode').value,crop:$('#ocrCrop').checked,max:900}),preview=$('#ocrPreviewCanvas');preview.width=canvas.width;preview.height=canvas.height;preview.getContext('2d').drawImage(canvas,0,0);}
+
+/**
+ * Pré-processamento em Canvas: resize → rotação → cinza → contraste (auto-níveis) → limiar de Otsu → recorte.
+ * mode: enhanced | contrast | original.
+ */
+function preprocessReceipt(bitmap,options){
+  const max=options.max||2000,scale=Math.min(1,max/Math.max(bitmap.width,bitmap.height)),width=Math.round(bitmap.width*scale),height=Math.round(bitmap.height*scale),turned=options.rotation%180!==0;
+  let canvas=document.createElement('canvas');canvas.width=turned?height:width;canvas.height=turned?width:height;
+  let context=canvas.getContext('2d',{willReadFrequently:true});context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);
+  context.translate(canvas.width/2,canvas.height/2);context.rotate(options.rotation*Math.PI/180);context.drawImage(bitmap,-width/2,-height/2,width,height);context.setTransform(1,0,0,1,0,0);
+  if(options.mode==='original')return canvas;
+  const image=context.getImageData(0,0,canvas.width,canvas.height),pixels=image.data,gray=new Uint8ClampedArray(pixels.length/4),histogram=new Array(256).fill(0);
+  for(let i=0,p=0;i<pixels.length;i+=4,p++){gray[p]=pixels[i]*.299+pixels[i+1]*.587+pixels[i+2]*.114;histogram[gray[p]]++;}
+  const total=gray.length;let low=0,high=255,acc=0;
+  for(let v=0;v<256;v++){acc+=histogram[v];if(acc>total*0.02){low=v;break;}}acc=0;
+  for(let v=255;v>=0;v--){acc+=histogram[v];if(acc>total*0.02){high=v;break;}}
+  const range=Math.max(1,high-low),stretched=new Array(256).fill(0);
+  for(let p=0;p<total;p++){gray[p]=Math.max(0,Math.min(255,(gray[p]-low)*255/range));stretched[gray[p]]++;}
+  let threshold=null;
+  if(options.mode==='enhanced'){let sum=0,sumB=0,weightB=0,best=0;for(let v=0;v<256;v++)sum+=v*stretched[v];threshold=128;for(let v=0;v<256;v++){weightB+=stretched[v];if(!weightB)continue;const weightF=total-weightB;if(!weightF)break;sumB+=v*stretched[v];const mB=sumB/weightB,mF=(sum-sumB)/weightF,between=weightB*weightF*(mB-mF)*(mB-mF);if(between>best){best=between;threshold=v;}}}
+  for(let i=0,p=0;i<pixels.length;i+=4,p++){const value=threshold==null?gray[p]:(gray[p]>threshold?255:0);pixels[i]=pixels[i+1]=pixels[i+2]=value;pixels[i+3]=255;}
+  context.putImageData(image,0,0);
+  if(!options.crop)return canvas;
+  let top=canvas.height,left=canvas.width,bottom=0,right=0;
+  for(let y=0;y<canvas.height;y+=2)for(let x=0;x<canvas.width;x+=2){if(pixels[(y*canvas.width+x)*4]<100){if(x<left)left=x;if(x>right)right=x;if(y<top)top=y;if(y>bottom)bottom=y;}}
+  if(right-left<canvas.width*0.2||bottom-top<canvas.height*0.2)return canvas;
+  const margin=12,cropped=document.createElement('canvas');left=Math.max(0,left-margin);top=Math.max(0,top-margin);right=Math.min(canvas.width,right+margin);bottom=Math.min(canvas.height,bottom+margin);
+  cropped.width=right-left;cropped.height=bottom-top;cropped.getContext('2d').drawImage(canvas,left,top,cropped.width,cropped.height,0,0,cropped.width,cropped.height);return cropped;
+}
+
+async function runReceiptOcr(){
+  const runId=++Ocr.runId,isCancelled=()=>Ocr.cancelled||runId!==Ocr.runId;Ocr.cancelled=false;
+  openDialog('ocrProgressDialog');updateOcrProgress('Preparando imagem',0.02);const ocrStarted=performance.now();
+  try{
+    const canvas=preprocessReceipt(Ocr.bitmap,{rotation:Ocr.rotation,mode:$('#ocrMode').value,crop:$('#ocrCrop').checked,max:2000});if(isCancelled())return;
+    updateOcrProgress('Carregando OCR',0.06);await loadScriptOnce(TESSERACT_URL,'Tesseract');if(isCancelled())return;
+    if(!Ocr.worker){
+      const worker=await Tesseract.createWorker('por',1,{logger:message=>{if(isCancelled())return;if(message.status==='recognizing text')updateOcrProgress('Lendo cupom',0.2+number(message.progress)*0.65);else if(/load|initializ/i.test(message.status||''))updateOcrProgress('Carregando OCR',0.06+number(message.progress)*0.12);}});
+      if(isCancelled()){await worker.terminate();return;}Ocr.worker=worker;
+      try{await worker.setParameters({tessedit_pageseg_mode:'6',preserve_interword_spaces:'1'});}catch(error){}
+    }
+    updateOcrProgress('Lendo cupom',0.2);
+    const result=await Ocr.worker.recognize(canvas,{rotateAuto:true});if(isCancelled())return;
+    Ocr.lastText=result.data.text||'';Perf.record('ocr_local',performance.now()-ocrStarted);
+    updateOcrProgress('Interpretando',0.88);const parsed=parseReceiptText(Ocr.lastText,{source:'OCR'});
+    updateOcrProgress('Associando produtos',0.94);
+    closeDialog('ocrProgressDialog');
+    await ImportPipeline.start(parsed,{tipo:'OCR',texto_raw:Ocr.lastText,origem:Ocr.file?.name||'foto',ocr_confidence:result.data.confidence});
+  }catch(error){
+    closeDialog('ocrProgressDialog');if(isCancelled())return;
+    server('saveImportDraft',{tipo:'OCR',status:'ERRO',origem:Ocr.file?.name||'foto',erro:error.message,itens_detectados:0}).catch(()=>{});
+    toast(`OCR não concluído: ${error.message}`,'error');
+  }
+}
+
+/**
+ * Fallbacks na nuvem, acionados só por clique: 'drive' (OCR gratuito do Google Drive, arquivo temporário excluído)
+ * ou 'ai' (Gemini gratuito, opcional). A imagem vai reduzida em JPEG; nada é salvo na planilha além do texto.
+ */
+async function runCloudOcr(engine){
+  if(!Ocr.bitmap){$('#ocrImageInput').click();return;}
+  const runId=++Ocr.runId,isCancelled=()=>Ocr.cancelled||runId!==Ocr.runId,label=engine==='ai'?'IA (Gemini)':'Google Drive',origin=engine==='ai'?'Gemini (IA)':'Google Drive OCR';Ocr.cancelled=false;
+  openDialog('ocrProgressDialog');updateOcrProgress('Preparando imagem',0.05);
+  try{
+    const mode=$('#ocrMode').value==='enhanced'?'contrast':$('#ocrMode').value,canvas=preprocessReceipt(Ocr.bitmap,{rotation:Ocr.rotation,mode:engine==='ai'?'original':mode,crop:$('#ocrCrop').checked,max:engine==='ai'?1600:2200});
+    const data=canvas.toDataURL('image/jpeg',0.85).split(',')[1];if(isCancelled())return;
+    updateOcrProgress(`Lendo com ${label}`,0.3);
+    const started=performance.now(),method=engine==='ai'?'extractReceiptWithAi':'ocrImageWithDrive',result=await server(method,{data,mimeType:'image/jpeg'},opts({timeout:120000}));
+    if(isCancelled())return;Perf.record(method,performance.now()-started);
+    updateOcrProgress('Interpretando',0.9);
+    let parsed;
+    if(engine==='ai'){parsed=fromNfceStructured(result.purchase);Ocr.lastText=parsed.items.map(item=>`${item.description} ${item.quantity} x ${item.unit_price} ${item.total_price}`).join('\n');}
+    else{Ocr.lastText=result.text||'';parsed=parseReceiptText(Ocr.lastText,{source:'OCR'});}
+    if(engine==='ai'&&State.data.integrations?.gemini)State.data.integrations.gemini.used=number(State.data.integrations.gemini.used)+1;
+    closeDialog('ocrProgressDialog');
+    await ImportPipeline.start(parsed,{tipo:'OCR',texto_raw:Ocr.lastText,origem:origin,engine:engine==='ai'?'AI':'DRIVE'});
+  }catch(error){
+    closeDialog('ocrProgressDialog');if(isCancelled())return;
+    server('saveImportDraft',{tipo:'OCR',status:'ERRO',origem:origin,erro:error.message,itens_detectados:0}).catch(()=>{});
+    toast(`${label}: ${error.message}`,'error');
+  }
+}
+
+/** Cancela OCR em andamento: encerra o worker (libera memória) e fecha diálogos. */
+async function cancelOcr(){
+  Ocr.cancelled=true;Ocr.runId++;closeDialog('ocrProgressDialog');closeDialog('ocrPrepareDialog');
+  if(Ocr.worker){const worker=Ocr.worker;Ocr.worker=null;try{await worker.terminate();}catch(error){}}
+}
+function updateOcrProgress(phase,progress){$('#ocrPhase').textContent=phase;$('#ocrProgressText').textContent=`${Math.round(progress*100)}%`;$('#ocrProgressBar').style.width=`${Math.round(progress*100)}%`;}
+</script>

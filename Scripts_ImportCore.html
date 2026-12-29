@@ -1,0 +1,262 @@
+<script>
+/**
+ * Lógica PURA do pipeline de importação (sem DOM, sem rede): parser de cupom PT-BR, normalização,
+ * matching (barcode → alias → nome → marca+nome → similaridade) e interpretação local do QR da NFC-e.
+ * Sem IA e sem API: Jaro-Winkler, Levenshtein e similaridade de tokens.
+ * Mantida em arquivo próprio para ser testável fora do navegador (dev/run-frontend-tests.js).
+ */
+const MATCH_THRESHOLDS=Object.freeze({strong:0.93,suggestion:0.80});
+
+function parseBrNumber(value){
+  let text=String(value??'').replace(/R\$/gi,'').replace(/\s/g,'').replace(/[Oo](?=\d)/g,'0').replace(/(\d)[Oo]/g,(match,digit)=>`${digit}0`);
+  if(!text)return 0;
+  if(text.includes(','))text=text.replace(/\./g,'').replace(',','.');
+  else if(/^\d{1,3}(\.\d{3})+$/.test(text))text=text.replace(/\./g,'');
+  const parsed=Number(text);return Number.isFinite(parsed)?parsed:0;
+}
+const roundMoney=value=>Math.round((Number(value)||0)*100+Number.EPSILON)/100;
+
+/** Mesmo algoritmo de normalizeProductText_() no backend (Imports.gs). O texto original é sempre preservado à parte. */
+function normalizeProductText(value){
+  return String(value||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,' ')
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:kg|g|gr|mg|l|lt|ml|un|und|unid|pct|pc|cx|dz)\b/g,' ')
+    .replace(/\b(?:trad|tradicional|produto|item)\b/g,' ')
+    .replace(/[^a-z0-9\s]/g,' ').replace(/\s+/g,' ').trim();
+}
+
+function normalizeBarcode(value){const code=String(value||'').replace(/\s+/g,'').replace(/^'/,'');return /^[0-9-]+$/.test(code)?code.replace(/-/g,''):code;}
+function isValidGs1(code){if(!/^\d{8}$|^\d{12,14}$/.test(code))return false;const digits=code.split('').map(Number),check=digits.pop();let sum=0;digits.reverse().forEach((digit,index)=>{sum+=digit*(index%2===0?3:1);});return (10-(sum%10))%10===check;}
+function isGs1Format(format,code){return ['EAN_13','EAN_8','UPC_A'].includes(format)||(!format&&/^\d{8}$|^\d{12,13}$/.test(code));}
+function inferBarcodeFormat(code){code=normalizeBarcode(code);if(/^\d{13}$/.test(code))return 'EAN_13';if(/^\d{12}$/.test(code))return 'UPC_A';if(/^\d{8}$/.test(code))return 'EAN_8';if(/^\d{6}$/.test(code))return 'UPC_E';return /^https?:/i.test(code)?'QR_CODE':'CODE_128';}
+
+/* ------------------------------ Similaridade ------------------------------ */
+function jaroWinkler(a,b){
+  if(a===b)return a?1:0;if(!a||!b)return 0;
+  const range=Math.max(0,Math.floor(Math.max(a.length,b.length)/2)-1),aMatch=new Array(a.length).fill(false),bMatch=new Array(b.length).fill(false);let matches=0;
+  for(let i=0;i<a.length;i++){for(let j=Math.max(0,i-range);j<Math.min(b.length,i+range+1);j++){if(bMatch[j]||a[i]!==b[j])continue;aMatch[i]=bMatch[j]=true;matches++;break;}}
+  if(!matches)return 0;let k=0,transpositions=0;
+  for(let i=0;i<a.length;i++){if(!aMatch[i])continue;while(!bMatch[k])k++;if(a[i]!==b[k])transpositions++;k++;}
+  const jaro=(matches/a.length+matches/b.length+(matches-transpositions/2)/matches)/3;let prefix=0;
+  while(prefix<Math.min(4,a.length,b.length)&&a[prefix]===b[prefix])prefix++;
+  return jaro+prefix*0.1*(1-jaro);
+}
+function levenshteinSimilarity(a,b){
+  if(!a&&!b)return 1;if(!a||!b)return 0;let previous=Array.from({length:b.length+1},(_,j)=>j);
+  for(let i=1;i<=a.length;i++){const current=[i];for(let j=1;j<=b.length;j++)current[j]=Math.min(previous[j]+1,current[j-1]+1,previous[j-1]+(a[i-1]===b[j-1]?0:1));previous=current;}
+  return 1-previous[b.length]/Math.max(a.length,b.length);
+}
+const tokensOf=value=>String(value||'').split(' ').filter(token=>token.length>1||/\d/.test(token));
+function tokenMatches(left,right){return left===right||(left.length>=3&&right.length>=3&&(left.startsWith(right)||right.startsWith(left)))||(left.length>=4&&right.length>=4&&jaroWinkler(left,right)>=0.92);}
+/** Dice sobre tokens com correspondência aproximada (abreviações e erros de OCR). */
+function tokenSimilarity(a,b){
+  const left=tokensOf(a),right=tokensOf(b);if(!left.length||!right.length)return 0;const used=new Set();let hits=0;
+  left.forEach(token=>{const index=right.findIndex((candidate,position)=>!used.has(position)&&tokenMatches(token,candidate));if(index>=0){used.add(index);hits++;}});
+  return 2*hits/(left.length+right.length);
+}
+/** Score em [0,1]. Produto contido integralmente na descrição recebe no mínimo 0.80 (sugestão), nunca "forte" sozinho. */
+function similarityScore(description,candidate){
+  const a=normalizeProductText(description),b=normalizeProductText(candidate);if(!a||!b)return 0;if(a===b)return 1;
+  let score=0.45*tokenSimilarity(a,b)+0.35*jaroWinkler(a,b)+0.20*levenshteinSimilarity(a,b);
+  const descTokens=tokensOf(a),candTokens=tokensOf(b),contained=candTokens.length&&candTokens.every(token=>descTokens.some(other=>tokenMatches(token,other)));
+  if(contained)score=Math.max(score,Math.min(0.92,0.80+0.12*(candTokens.length/Math.max(descTokens.length,1))));
+  return Math.max(0,Math.min(1,score));
+}
+function matchLevel(confidence){return confidence>=MATCH_THRESHOLDS.strong?'strong':confidence>=MATCH_THRESHOLDS.suggestion?'suggestion':'none';}
+
+/**
+ * Ordem: 1) barcode exato 2) alias exato 3) nome exato 4) marca+nome 5) similaridade textual.
+ * Nunca confirma nada: o resultado alimenta a tela de revisão.
+ */
+function matchProduct(item,refs){
+  refs=refs||{products:[],barcodes:[],aliases:[]};const products=refs.products||[],byId=id=>products.find(product=>String(product.produto_id)===String(id));
+  const result=(id,confidence,reason)=>({product_id:id&&byId(id)?String(id):'',confidence,reason,level:id&&byId(id)?matchLevel(confidence):'none',candidates:[]});
+  const code=normalizeBarcode(item.barcode||'');
+  if(code){const hit=(refs.barcodes||[]).find(entry=>normalizeBarcode(entry.barcode)===code);if(hit&&byId(hit.produto_id))return result(hit.produto_id,1,'código de barras');}
+  const normalized=normalizeProductText(item.description);if(!normalized)return result('',0,'descrição vazia');
+  const marketAlias=refs.marketKey?(refs.aliases||[]).find(entry=>entry.mercado_key===refs.marketKey&&entry.texto_normalizado===normalized&&byId(entry.produto_id)):null;if(marketAlias)return result(marketAlias.produto_id,1,'aprendido neste mercado');
+  const alias=(refs.aliases||[]).find(entry=>!entry.mercado_key&&entry.texto_normalizado===normalized&&byId(entry.produto_id))||(refs.aliases||[]).find(entry=>entry.texto_normalizado===normalized&&byId(entry.produto_id));if(alias)return result(alias.produto_id,0.99,'alias aprendido');
+  const exact=products.find(product=>normalizeProductText(product.produto)===normalized);if(exact)return result(exact.produto_id,0.97,'nome exato');
+  const branded=products.find(product=>product.marca&&[`${product.marca} ${product.produto}`,`${product.produto} ${product.marca}`].some(text=>normalizeProductText(text)===normalized));if(branded)return result(branded.produto_id,0.95,'marca + nome');
+  const scored=products.map(product=>{
+    const byName=similarityScore(normalized,product.produto),byBrand=product.marca?similarityScore(normalized,`${product.produto} ${product.marca}`):0;
+    return {product_id:String(product.produto_id),confidence:Math.max(byName,byBrand),reason:byBrand>byName?'similaridade (marca + nome)':'similaridade textual'};
+  });
+  (refs.aliases||[]).forEach(entry=>{if(!byId(entry.produto_id))return;const confidence=similarityScore(normalized,entry.texto_normalizado)*0.97;const current=scored.find(item=>item.product_id===String(entry.produto_id));if(current&&confidence>current.confidence){current.confidence=confidence;current.reason='similaridade com alias';}});
+  scored.sort((a,b)=>b.confidence-a.confidence);
+  const best=scored[0];if(!best)return result('',0,'nenhum produto cadastrado');
+  const output=result(best.confidence>=MATCH_THRESHOLDS.suggestion?best.product_id:'',Math.round(best.confidence*1000)/1000,best.confidence>=MATCH_THRESHOLDS.suggestion?best.reason:'baixa confiança');
+  output.candidates=scored.slice(0,3).map(entry=>({product_id:entry.product_id,confidence:Math.round(entry.confidence*1000)/1000}));
+  if(!output.product_id){output.suggested_id=best.product_id;}
+  return output;
+}
+
+/** Chave do mercado para aliases por mercado (mesma regra de importMarketKey_ no backend). */
+function marketKeyOf(draft){const cnpj=String(draft?.cnpj||'').replace(/\D/g,'');return cnpj.length===14?`CNPJ:${cnpj}`:draft?.mercado_id?`MKT:${draft.mercado_id}`:'';}
+
+/** Resumo da revisão: alta confiança (associado forte), revisar (associado sem ser forte) e não identificado. */
+function reviewSummary(items){
+  const active=(items||[]).filter(item=>!item.ignorar);
+  const strong=active.filter(item=>item.produto_id&&item.match?.level==='strong').length,unmatched=active.filter(item=>!item.produto_id).length;
+  return {total:active.length,alta_confianca:strong,revisar:active.length-strong-unmatched,nao_identificado:unmatched,ignorados:(items||[]).length-active.length};
+}
+
+function matchMarket(establishment,markets){
+  const normalized=normalizeProductText(establishment);if(!normalized)return '';
+  let best={id:'',score:0};(markets||[]).forEach(market=>{const score=similarityScore(normalized,market.mercado);if(score>best.score)best={id:String(market.mercado_id),score};});
+  return best.score>=MATCH_THRESHOLDS.suggestion?best.id:'';
+}
+
+/* ------------------------------ Parser de cupom PT-BR ------------------------------ */
+const PRICE_RE='(?:R\\$\\s*)?(\\d{1,3}(?:\\.\\d{3})+,\\d{2}|\\d+\\s?,\\s?\\d{2}|\\d+\\.\\d{2})';
+const QTY_RE='(\\d+(?:[.,]\\d{1,3})?)';
+const UNIT_RE='(?:UN|UND|UNID|KG|G|L|LT|ML|PC|PCT|CX|FD|DZ|PT|BD)?';
+const RECEIPT_SKIP=/\b(?:sub\s?total|total|troco|dinheiro|cart[aã]o|cr[eé]dito|d[eé]bito|pix|tribut|impostos?|lei\s*12\.?741|desconto|acr[eé]scimo|operador|caixa|pdv|cupom|nota fiscal|documento auxiliar|danfe|chave de acesso|consulte|consumidor|cpf|cnpj|i\.?e\.?:|endere[cç]o|fone|telefone|qtd\.?\s*total|valor pago|valor\s*a\s*pagar|a\s*pagar|forma de pagamento|extrato|protocolo|emiss[aã]o|via\s+(?:do|da)|obrigado|volte sempre|www\.|http|c[oó]digo\s+descri)/i;
+const ITEM_FULL=new RegExp(`^(?:(\\d{1,4})\\s+)?(?:(\\d{8,14})\\s+)?(.+?)\\s+${QTY_RE}\\s*${UNIT_RE}\\s*[xX*]\\s*${PRICE_RE}\\s+(?:[A-Z]{1,2}\\d{0,2}\\s+)?${PRICE_RE}\\s*[A-Z]?$`,'i');
+const ITEM_QTY_LINE=new RegExp(`^${QTY_RE}\\s*${UNIT_RE}\\s*[xX*]\\s*${PRICE_RE}\\s+(?:[A-Z]{1,2}\\d{0,2}\\s+)?${PRICE_RE}\\s*[A-Z]?$`,'i');
+const ITEM_HEAD=/^(\d{1,4})\s+(?:(\d{8,14})\s+)?([A-Za-zÀ-ÿ].{2,})$/;
+const ITEM_SIMPLE=new RegExp(`^(?:(\\d{1,4})\\s+)?(?:(\\d{8,14})\\s+)?([A-Za-zÀ-ÿ].{2,}?)\\s+${PRICE_RE}\\s*[A-Z]?$`,'i');
+
+function cleanReceiptLine(line){return String(line||'').replace(/[|¦]/g,' ').replace(/([\d,])[Oo]/g,(match,before)=>`${before}0`).replace(/[Oo](?=[\d,]\d)/g,'0').replace(/(\d)\s*,\s*(\d{2})\b/g,'$1,$2').replace(/\s+/g,' ').trim();}
+function receiptItem(raw,description,quantity,unitPrice,totalPrice,barcode,baseConfidence){
+  const qty=parseBrNumber(quantity)||1,unit=parseBrNumber(unitPrice),total=parseBrNumber(totalPrice);
+  const consistent=unit>0&&total>0&&Math.abs(qty*unit-total)<=Math.max(0.02,total*0.01);
+  const code=normalizeBarcode(barcode||'');
+  return {raw_text:raw,description:String(description||'').replace(/\s+/g,' ').trim(),quantity:qty,unit_price:unit||(total&&qty?roundMoney(total/qty):0),total_price:total||roundMoney(qty*unit),barcode:code&&isValidGs1(code)?code:'',confidence:baseConfidence==null?(consistent?0.95:0.7):baseConfidence};
+}
+
+/** ParsedPurchase: {source, establishment, cnpj, date, time, total, items:[{raw_text, description, quantity, unit_price, total_price, confidence, barcode}]} */
+function parseReceiptText(text,options={}){
+  const lines=String(text||'').split(/\r?\n/).map(cleanReceiptLine).filter(Boolean),joined=lines.join('\n'),items=[];
+  const cnpj=((joined.match(/\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/)||[])[0]||'').replace(/\D/g,'');
+  let date='',time='';
+  for(const match of joined.matchAll(/\b(\d{2})[\/.-](\d{2})[\/.-](\d{2,4})\b/g)){const day=Number(match[1]),month=Number(match[2]),year=match[3].length===2?2000+Number(match[3]):Number(match[3]);if(day>=1&&day<=31&&month>=1&&month<=12&&year>=2000&&year<=2100){date=`${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;break;}}
+  const clock=joined.match(/\b([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?\b/);if(clock)time=clock[0];
+  let total=0,payable=0;
+  lines.forEach(line=>{
+    const prices=line.match(new RegExp(PRICE_RE,'gi'));if(!prices)return;const value=parseBrNumber(prices[prices.length-1]);
+    if(/valor\s*a\s*pagar|total\s*a\s*pagar/i.test(line))payable=value;else if(/^(?:valor\s*)?total\b|\btotal\s*(?:r\$|geral|da compra)/i.test(line)&&!/sub\s?total|tribut|imposto|qtd/i.test(line))total=value;
+  });
+  let head=null;
+  lines.forEach(line=>{
+    if(RECEIPT_SKIP.test(line)){head=null;return;}
+    let match=line.match(ITEM_FULL);
+    if(match&&/[A-Za-zÀ-ÿ]{2}/.test(match[3])){items.push(receiptItem(line,match[3],match[4],match[5],match[6],match[2]));head=null;return;}
+    match=line.match(ITEM_QTY_LINE);
+    if(match&&head){items.push(receiptItem(`${head.raw}\n${line}`,head.description,match[1],match[2],match[3],head.barcode));head=null;return;}
+    match=line.match(ITEM_HEAD);
+    if(match&&!new RegExp(`${PRICE_RE}\\s*[A-Z]?$`,'i').test(line)){head={raw:line,description:match[3],barcode:match[2]||''};return;}
+    match=line.match(ITEM_SIMPLE);
+    if(match&&!/^\d/.test(match[3])){items.push(receiptItem(line,match[3],1,match[4],match[4],match[2],0.6));head=null;return;}
+    head=null;
+  });
+  const header=lines.slice(0,6).find(line=>/[A-Za-zÀ-ÿ]{3}/.test(line)&&!RECEIPT_SKIP.test(line)&&!/\d{2}\/\d{2}\/\d{2,4}|\d+,\d{2}\s*$/.test(line)&&!ITEM_FULL.test(line))||'';
+  const sum=roundMoney(items.reduce((acc,item)=>acc+item.total_price,0));
+  return {source:options.source||'OCR',establishment:header,cnpj,date,time,total:payable||total||sum,items_total:sum,items};
+}
+
+/** Converte o resultado estruturado do servidor (página/texto da NFC-e ou leitura por IA) em ParsedPurchase. */
+function fromNfceStructured(purchase){
+  purchase=purchase||{};
+  return {source:purchase.source||'NFCE',establishment:purchase.establishment||'',cnpj:purchase.cnpj||'',date:purchase.date||'',time:purchase.time||'',total:Number(purchase.total)||0,
+    items:(purchase.items||[]).map(item=>({raw_text:item.raw_text||item.description,description:item.description,quantity:Number(item.quantity)||1,unit_price:Number(item.unit_price)||0,total_price:Number(item.total_price)||0,barcode:item.barcode||'',confidence:Number(item.confidence)||0.99}))};
+}
+
+const NFCE_UF={'11':'RO','12':'AC','13':'AM','14':'RR','15':'PA','16':'AP','17':'TO','21':'MA','22':'PI','23':'CE','24':'RN','25':'PB','26':'PE','27':'AL','28':'SE','29':'BA','31':'MG','32':'ES','33':'RJ','35':'SP','41':'PR','42':'SC','43':'RS','50':'MS','51':'MT','52':'GO','53':'DF'};
+/** Interpretação local do QR (sem rede). Mesmas regras de parseNfceQr_() no backend. */
+function parseNfceQr(raw){
+  raw=String(raw||'').trim();const url=/^https?:\/\//i.test(raw)?raw:'',params={};let key='';
+  if(url){(url.split('?')[1]||'').split('#')[0].split('&').forEach(pair=>{if(!pair)return;const [name,...rest]=pair.split('=');try{params[decodeURIComponent(name).toLowerCase()]=decodeURIComponent(rest.join('=').replace(/\+/g,' '));}catch(error){}});key=(String(params.p||params.chnfe||params.chave||'').match(/\d{44}/)||[])[0]||'';}
+  if(!key)key=(raw.replace(/\s+/g,'').match(/\d{44}/)||[])[0]||'';
+  const info={is_nfce:false,url,chave:key,parametros:params};
+  if(key){Object.assign(info,{uf:NFCE_UF[key.slice(0,2)]||'',ano_mes:`20${key.slice(2,4)}-${key.slice(4,6)}`,cnpj:key.slice(6,20),modelo:key.slice(20,22),serie:key.slice(22,25),numero:String(Number(key.slice(25,34)))});info.is_nfce=info.modelo==='65'||info.modelo==='59'||(!!url&&/nfce|sefaz|fazenda/i.test(url));}
+  if(!key&&url&&/nfce|sefaz|fazenda/i.test(url))info.is_nfce=true;
+  return info;
+}
+
+/* ------------------------------ Embalagem e preço por unidade ------------------------------ */
+/** Mesmo algoritmo de parsePackageSize_() no backend (Units.gs). Retorna {amount, unit:'kg'|'L'|'un'} ou null. */
+function toBaseUnit(amount,unit){amount=Number(amount);unit=String(unit||'').toLowerCase();if(!(amount>0))return null;if(unit==='g'||unit==='gr')return {amount:amount/1000,unit:'kg'};if(unit==='mg')return {amount:amount/1000000,unit:'kg'};if(unit==='kg')return {amount,unit:'kg'};if(unit==='ml')return {amount:amount/1000,unit:'L'};if(unit==='l'||unit==='lt')return {amount,unit:'L'};if(unit==='un')return {amount,unit:'un'};return null;}
+function parsePackageSize(text){
+  const value=String(text||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,' ').trim().replace(/,/g,'.');if(!value)return null;
+  const multi=value.match(/(\d+)\s*x\s*(\d+(?:\.\d+)?)\s*(kg|gr|g|mg|ml|lt|l)\b/);if(multi){const inner=toBaseUnit(multi[2],multi[3]);if(inner)return {amount:Math.round(inner.amount*Number(multi[1])*10000)/10000,unit:inner.unit};}
+  const measure=value.match(/(\d+(?:\.\d+)?)\s*(kg|gr|g|mg|ml|lt|l)\b/);if(measure)return toBaseUnit(measure[1],measure[2]);
+  const count=value.match(/\bl\s*(\d+)\s*p\s*\d+\b/)||value.match(/\b(\d+)\s*(?:un|und|unid|unidades|rolos?|rl|folhas|saches?|capsulas|caps)\b/)||value.match(/\bc\s*\/\s*(\d+)\b/)||value.match(/\b(?:cx|pct|pc|fd|leve)\s*(\d+)\b/);
+  if(count&&Number(count[1])>0)return {amount:Number(count[1]),unit:'un'};
+  return null;
+}
+/** Texto digitado na revisão ("5 kg", "500g", "12") → base; número puro assume a unidade do produto. */
+function parsePackageInput(text,productUnit){const size=parsePackageSize(text);if(size)return size;const amount=Number(String(text||'').replace(',','.').trim());return amount>0&&productUnit?{amount,unit:productUnit}:null;}
+/** Exibição amigável: 0,5 kg → "500 g"; 12 un → "12 un". */
+function formatPackage(amount,unit){amount=Number(amount);if(!(amount>0)||!unit)return '';const fmt=value=>Number(value.toFixed(3)).toLocaleString('pt-BR');if(unit==='kg'&&amount<1)return `${fmt(amount*1000)} g`;if(unit==='L'&&amount<1)return `${fmt(amount*1000)} ml`;return `${fmt(amount)} ${unit}`;}
+/** Campos do formulário (quantidade + unidade exibida) a partir da unidade base. */
+function packageFormValues(amount,unit){amount=Number(amount);if(!(amount>0)||!unit)return {amount:'',unit:''};if(unit==='kg'&&amount<1)return {amount:Math.round(amount*1000*1000)/1000,unit:'g'};if(unit==='L'&&amount<1)return {amount:Math.round(amount*1000*1000)/1000,unit:'ml'};return {amount,unit};}
+function unitPriceOf(total,quantity,content){total=Number(total);quantity=Number(quantity);content=Number(content);return total>0&&quantity>0&&content>0?Math.round(total/(quantity*content)*100)/100:null;}
+function formatUnitPrice(value,unit){if(!(Number(value)>0)||!unit)return '';return `${Number(value).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}/${unit}`;}
+
+/** Chave de acesso de NF-e/NFC-e: 44 dígitos com dígito verificador módulo 11. */
+function nfceKeyIsValid(key){
+  if(!/^\d{44}$/.test(String(key||'')))return false;
+  let sum=0,weight=2;for(let i=42;i>=0;i--){sum+=Number(key[i])*weight;weight=weight===9?2:weight+1;}
+  const rest=sum%11;return (rest<2?0:11-rest)===Number(key[43]);
+}
+/** Procura a chave em QR/URL/texto do cupom (aceita grupos de 4 dígitos separados por espaço). Só devolve chave com DV válido. */
+function extractNfceKey(text){
+  const source=String(text||''),candidates=[];
+  (source.match(/\d[\d .]{42,70}\d/g)||[]).forEach(chunk=>{const digits=chunk.replace(/\D/g,'');if(digits.length===44)candidates.push(digits);});
+  (source.replace(/\s+/g,'').match(/\d{44}/g)||[]).forEach(digits=>candidates.push(digits));
+  return candidates.find(nfceKeyIsValid)||'';
+}
+/**
+ * Distribui o que já está registrado numa compra entre os itens da revisão (na ordem) e sugere a ação:
+ * SKIP (tudo já registrado), DIFF (parte registrada: somar só a diferença) ou ALL (nada registrado).
+ */
+function allocateAgainstSession(items,sessionItems){
+  const remaining={};(sessionItems||[]).forEach(entry=>{remaining[entry.produto_id]=(remaining[entry.produto_id]||0)+(Number(entry.quantidade)||0);});
+  return (items||[]).map(item=>{
+    if(item.ignorar||!item.produto_id)return {already:0,action:'ALL'};
+    const quantity=Number(item.quantity)||0,already=Math.min(Math.max(0,remaining[item.produto_id]||0),quantity);
+    remaining[item.produto_id]=(remaining[item.produto_id]||0)-already;
+    return {already,action:already<=0?'ALL':already>=quantity?'SKIP':'DIFF'};
+  });
+}
+/**
+ * Efeito de UM item no estoque (em unidade de compra), igual a reconcileImportItems_() no backend:
+ *   IGNORED  → fora da compra e do estoque;
+ *   SKIP     → já registrado: +0 (o item fica no resumo da importação e ensina o alias);
+ *   DIFF     → só o que excede o já registrado;
+ *   NEW      → item que não estava registrado: soma tudo;
+ *   REPEAT   → "somar tudo" num item que JÁ tinha quantidade registrada (soma de novo: risco de duplicar).
+ * linked = a importação está vinculada a uma compra existente. item.already vem de allocateAgainstSession().
+ */
+function importItemEffect(item,linked){
+  if(item.ignorar)return {status:'IGNORED',quantity:0,already:0};
+  const quantity=Number(item.quantity)||0,already=linked?Math.min(Math.max(0,Number(item.already)||0),quantity):0,action=linked?String(item.acao||'ALL'):'ALL';
+  if(action==='SKIP')return {status:'SKIP',quantity:0,already};
+  if(action==='DIFF')return {status:'DIFF',quantity:Math.max(0,Math.round((quantity-already)*1000)/1000),already};
+  return {status:linked&&already>0?'REPEAT':'NEW',quantity,already};
+}
+/**
+ * Resumo do que a confirmação VAI fazer: contagem por situação e o que entra no estoque POR PRODUTO
+ * (somar quantidades de produtos diferentes não faz sentido: 2 kg + 3 ovos).
+ */
+function importImpactSummary(items,linked){
+  const counts={NEW:0,DIFF:0,SKIP:0,REPEAT:0,IGNORED:0,UNMATCHED:0},byProduct={},effects=(items||[]).map(item=>importItemEffect(item,linked));
+  effects.forEach((effect,index)=>{
+    const item=items[index];counts[effect.status]++;if(effect.status!=='IGNORED'&&!item.produto_id)counts.UNMATCHED++;
+    if(effect.quantity>0&&item.produto_id){const entry=byProduct[item.produto_id]||(byProduct[item.produto_id]={produto_id:String(item.produto_id),quantity:0,items:[]});entry.quantity=Math.round((entry.quantity+effect.quantity)*1000)/1000;entry.items.push(index);}
+  });
+  return {total:(items||[]).length,counts,effects,stock:Object.values(byProduct),changes:Object.keys(byProduct).length};
+}
+/** Semelhança entre o cupom em revisão e uma compra registrada: produtos em comum, data, mercado e total. */
+function scoreSessionMatch(draft,session){
+  const ids=new Set((draft.items||[]).filter(item=>!item.ignorar&&item.produto_id).map(item=>String(item.produto_id))),sessionIds=new Set((session.items||[]).map(item=>String(item.produto_id)));
+  const common=[...ids].filter(id=>sessionIds.has(id)).length,overlap=ids.size?common/ids.size:0;
+  const day=value=>Date.parse(`${String(value||'').slice(0,10)}T12:00:00`),d1=day(draft.date),d2=day(session.data);
+  const days=Number.isFinite(d1)&&Number.isFinite(d2)?Math.abs(d1-d2)/86400000:99;
+  const total=Number(draft.total)||0,sessionTotal=Number(session.valor_total)||0,diff=total&&sessionTotal?Math.abs(total-sessionTotal)/Math.max(total,sessionTotal):1;
+  const sameMarket=Boolean(draft.mercado_id)&&String(draft.mercado_id)===String(session.mercado_id);
+  const score=overlap*0.6+(days<=1?0.25:days<=3?0.1:0)+(sameMarket?0.1:0)+(diff<=0.02?0.15:diff<=0.1?0.05:0);
+  return {score:Math.round(score*100)/100,common,overlap,days,suggested:score>=0.55&&overlap>=0.4};
+}
+if(typeof module!=='undefined')module.exports={MATCH_THRESHOLDS,parseBrNumber,normalizeProductText,normalizeBarcode,isValidGs1,inferBarcodeFormat,jaroWinkler,levenshteinSimilarity,tokenSimilarity,similarityScore,matchProduct,matchMarket,parseReceiptText,fromNfceStructured,parseNfceQr,parsePackageSize,parsePackageInput,formatPackage,packageFormValues,unitPriceOf,formatUnitPrice,toBaseUnit,marketKeyOf,reviewSummary,nfceKeyIsValid,extractNfceKey,allocateAgainstSession,scoreSessionMatch,importItemEffect,importImpactSummary};
+</script>

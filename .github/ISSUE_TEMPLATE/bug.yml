@@ -1,0 +1,32 @@
+name: Problema (bug)
+description: Algo não funciona como deveria.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "**Não cole dados pessoais** (chaves de NFC-e, CPF, endereços, tokens). Para falhas de segurança, use o relato privado (aba Security)."
+  - type: input
+    id: version
+    attributes:
+      label: Versão
+      description: Configurações › Diagnóstico (APP_VERSION)
+      placeholder: "4.8.0"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: O que você fez e o que aconteceu
+      placeholder: "1. Abri o modo mercado… 2. Toquei em Finalizar… Esperava X, aconteceu Y."
+    validations:
+      required: true
+  - type: dropdown
+    id: device
+    attributes:
+      label: Onde
+      options: [Celular Android, iPhone, Computador, Editor do Apps Script]
+  - type: textarea
+    id: health
+    attributes:
+      label: Resultado do healthCheck() ou mensagem de erro (opcional)
+      render: text

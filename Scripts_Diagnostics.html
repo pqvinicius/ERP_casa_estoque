@@ -1,0 +1,87 @@
+<script>
+/**
+ * Configurações > Diagnóstico. Nunca aciona a câmera por conta própria:
+ * o teste de câmera ao vivo só roda no clique em "Testar câmera ao vivo".
+ */
+const Diagnostics={report:null,server:null,camera:null};
+
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-action]');if(!button)return;
+  try{
+    if(button.dataset.action==='run-diagnostics')await runDiagnostics(button);
+    if(button.dataset.action==='probe-camera')await probeCameraDiagnostics(button);
+    if(button.dataset.action==='copy-perf-report')await copyPerfReport();
+    if(button.dataset.action==='clear-perf'){const ok=await confirmAction('Zerar amostras de desempenho?','Apaga somente as medições guardadas neste aparelho.','Zerar');if(ok){Perf.clear();$('#settingsDiagnostics').innerHTML=renderDiagnosticsSummary();toast('Amostras zeradas');}}
+  }catch(error){toast(error.message,'error');}
+});
+
+async function runDiagnostics(button){
+  setButtonLoading(button,true);
+  try{
+    const [camera,server_]=await Promise.all([diagnoseCameraCapability({probe:false}),server('getDiagnostics',opts({timeout:30000})).catch(error=>({error:error.message}))]);
+    Diagnostics.camera=camera;Diagnostics.server=server_;
+  }finally{setButtonLoading(button,false);}
+  $('#settingsDiagnostics').innerHTML=renderDiagnosticsSummary();
+}
+
+async function probeCameraDiagnostics(button){
+  setButtonLoading(button,true);
+  try{const report=await diagnoseCameraCapability({probe:true});report.stream?.getTracks().forEach(track=>track.stop());delete report.stream;Diagnostics.camera=report;}
+  finally{setButtonLoading(button,false);}
+  $('#settingsDiagnostics').innerHTML=renderDiagnosticsSummary();
+}
+
+function renderDiagnosticsSummary(){
+  const camera=Diagnostics.camera,serverInfo=Diagnostics.server;if(!camera&&!serverInfo)return `<p class="meta">Toque em “Executar” para verificar câmera, bibliotecas, cache e versões.</p><div class="diagnostics">${renderPerfGate()}</div>`;
+  const yes=value=>value===true?'<b class="ok">Sim</b>':value===false?'<b class="bad">Não</b>':'<span class="muted">Indeterminado</span>';
+  const loaded=name=>window[name]?'<b class="ok">Carregado</b>':'<span class="muted">Não carregado (lazy)</span>';
+  const rows=[
+    ['Secure Context',yes(camera?.secureContext)],['MediaDevices',yes(camera?.mediaDevices)],['getUserMedia',yes(camera?.getUserMedia)],
+    ['Iframe (Apps Script)',yes(camera?.inIframe)],['Permissions Policy (camera)',yes(camera?.policy)],['Permissão do navegador',esc(camera?.permission||'')],
+    ['Live Camera',`<b>${esc(camera?.status||'')}</b>${camera?.probed?' (testada)':' (sem acionar a câmera)'}${camera?.exceptionName?`<br><small>${esc(camera.exceptionName)}: ${esc(camera.exceptionMessage)}</small>`:''}`],
+    ['BarcodeDetector nativo',yes(camera?.barcodeDetector)],['ZXing',loaded('ZXingBrowser')],['Tesseract',loaded('Tesseract')],
+    ['Navegador / plataforma',esc(`${camera?.browser||''} · ${camera?.platform||''}`)],
+    ['Cache (CacheService)',serverInfo?.cache?Object.entries(serverInfo.cache).map(([key,value])=>`${esc(key)}: ${esc(value)}`).join(' · '):esc(serverInfo?.error||'')],
+    ['Ambiente',`<b>${esc(serverInfo?.env||State.data.env||'PROD')}</b>`],['APP_VERSION',esc(serverInfo?.app_version||State.data.version||'')],['SCHEMA_VERSION',esc(serverInfo?.schema_version||State.data.schema_version||'')],
+    ['CONFIG (planilha)',esc(serverInfo?`${serverInfo.config_app_version} / ${serverInfo.config_schema_version}`:'')]
+  ];
+  const serverPerf=serverInfo?.performance||{};
+  const serverRows=Object.entries(serverPerf).filter(([,value])=>value.amostras).map(([op,value])=>`<div class="manage-row"><span>${esc(op)}</span><small>P50 ${value.p50_ms} ms · P95 ${value.p95_ms} ms (${value.amostras})</small></div>`).join('');
+  return `<div class="diagnostics">${rows.map(([label,value])=>`<div class="manage-row"><span>${esc(label)}</span><span>${value}</span></div>`).join('')}
+    <p class="meta">${esc(camera?.message||'')}</p>
+    <button class="button secondary full-width" data-action="probe-camera"><span class="material-symbols-rounded">videocam</span>Testar câmera ao vivo</button>
+    ${renderPerfGate()}
+    <div class="section-heading"><h3>Servidor (CacheService, volátil)</h3></div>${serverRows||'<p class="meta">Sem amostras no cache do servidor.</p>'}</div>`;
+}
+
+/** Gate v3.2: metas × medições reais acumuladas neste aparelho. */
+function renderPerfGate(){
+  const fmt=value=>value==null?'—':`${value} ms`,badge={OK:'ok',ACIMA:'bad',INSUFICIENTE:'muted',INFO:'muted'};
+  const rows=Perf.GATES.map(gate=>{const {stats,status}=Perf.evaluate(gate),meta=[gate.p50&&`P50<${gate.p50/1000}s`,gate.p95&&`P95<${gate.p95>=1000?gate.p95/1000+'s':gate.p95+'ms'}`].filter(Boolean).join(' · ');
+    return `<tr><td>${esc(gate.label)}<br><small class="muted">${esc(meta||'referência')}</small></td><td>${stats.n}</td><td>${fmt(stats.client.p50)}<br><small class="muted">${fmt(stats.client.p95)}</small></td><td>${fmt(stats.server.p50)}<br><small class="muted">${fmt(stats.server.p95)}</small></td><td class="${badge[status]}"><b>${status==='INSUFICIENTE'?`${stats.n}/${Perf.MIN_SAMPLES}`:status}</b></td></tr>`;}).join('');
+  const adjust=Perf.stats('adjustStock'),order=['lockWait','readProducts','findProduct','writeStock','syncSmartList','writeMovement','unlockFlush'];
+  const steps=order.filter(step=>adjust.steps[step]).map(step=>[step,adjust.steps[step]]).concat(Object.entries(adjust.steps).filter(([step])=>!order.includes(step)));
+  const stepRows=steps.map(([step,value])=>`<tr><td>${esc(step)}</td><td>${fmt(value.p50)}</td><td>${fmt(value.p95)}</td><td>${fmt(value.max)}</td></tr>`).join('')+(adjust.n?`<tr><td><b>transporte</b> <small class="muted">(google.script.run)</small></td><td>${fmt(adjust.transport.p50)}</td><td>${fmt(adjust.transport.p95)}</td><td>${fmt(adjust.transport.max)}</td></tr>`:'');
+  return `<div class="section-heading"><div><span class="section-kicker">Gate v3.2</span><h3>Baseline de performance</h3></div></div>
+    <p class="meta">Medições reais deste aparelho (guardadas localmente, sem custo no servidor). Cada célula: P50 em cima, P95 embaixo. Status exige ≥ ${Perf.MIN_SAMPLES} amostras.</p>
+    <div class="table-scroll"><table class="perf-table"><thead><tr><th>Operação</th><th>n</th><th>Cliente</th><th>Servidor</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${renderOutcomes()}
+    <div class="section-heading"><h3>adjustStock por etapa</h3></div>
+    ${stepRows?`<div class="table-scroll"><table class="perf-table"><thead><tr><th>Etapa</th><th>P50</th><th>P95</th><th>máx</th></tr></thead><tbody>${stepRows}</tbody></table></div>`:'<p class="meta">Sem amostras de adjustStock ainda.</p>'}
+    <div class="form-grid" style="margin-top:10px"><button class="button secondary" data-action="copy-perf-report"><span class="material-symbols-rounded">content_copy</span>Copiar relatório</button><button class="button danger ghost" data-action="clear-perf">Zerar amostras</button></div>
+    <textarea id="perfReportFallback" class="hidden" rows="8" readonly></textarea>`;
+}
+
+/** Taxa de sucesso/timeout/erro/rollback por endpoint (somente contagens, neste aparelho). */
+function renderOutcomes(){
+  const rows=Perf.outcomes?Perf.outcomes():[];
+  if(!rows.length)return '<div class="section-heading"><h3>Desfecho das chamadas</h3></div><p class="meta">Sem chamadas registradas ainda.</p>';
+  return `<div class="section-heading"><h3>Desfecho das chamadas</h3></div><div class="table-scroll"><table class="perf-table"><thead><tr><th>Endpoint</th><th>n</th><th>timeout</th><th>erro</th><th>rollback</th><th>falhas</th></tr></thead><tbody>${rows.slice(0,15).map(row=>`<tr><td>${esc(row.method)}</td><td>${row.total}</td><td>${row.timeout||0}</td><td>${row.error||0}</td><td>${row.rollback||0}</td><td class="${row.failure_rate>5?'outcome-bad':''}">${row.failure_rate}%</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+async function copyPerfReport(){
+  const text=Perf.report();
+  try{await navigator.clipboard.writeText(text);toast('Relatório copiado');}
+  catch(error){const box=$('#perfReportFallback');if(box){box.value=text;box.classList.remove('hidden');box.select();}toast('Copie o texto exibido abaixo.');}
+}
+</script>

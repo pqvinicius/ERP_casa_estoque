@@ -1,0 +1,342 @@
+<script>
+/**
+ * ImportPipeline: BARCODE | OCR | NFCE | MANUAL → ParsedPurchase → Normalize → Match → Review → Confirm → Persist.
+ * Nada altera estoque antes de "Confirmar importação". A persistência devolve deltas (sem getAppData).
+ */
+const ImportPipeline={
+  async references(){
+    if(!State.aliases){try{const data=await server('getImportReferenceData',opts({timeout:30000}));State.aliases=data.aliases||[];}catch(error){State.aliases=[];toast('Aliases indisponíveis; o matching seguirá por código e nome.','error');}}
+    return {products:State.data.products.map(product=>({produto_id:product.produto_id,produto:product.produto,marca:product.marca||''})),barcodes:State.data.barcodes||[],aliases:State.aliases};
+  },
+  normalize(parsed){
+    parsed.items=(parsed.items||[]).map((item,index)=>{
+      const quantity=Math.max(0,number(item.quantity)||1),unit=number(item.unit_price),total=number(item.total_price)||Math.round(quantity*unit*100)/100;
+      return {id:`I${Date.now().toString(36)}${index}`,raw_text:item.raw_text||item.description||'',description:String(item.description||'').trim(),quantity,unit_price:unit||(quantity?Math.round(total/quantity*100)/100:0),total_price:total,barcode:item.barcode||'',parse_confidence:number(item.confidence)||0.5,ignorar:false,remember_alias:true,embalagem:(size=>size?formatPackage(size.amount,size.unit):'')(parsePackageSize(item.description||item.raw_text))};
+    });
+    return parsed;
+  },
+  async match(parsed){
+    const refs=await this.references();
+    parsed.mercado_id=parsed.mercado_id||matchMarket(parsed.establishment,State.data.markets);
+    refs.marketKey=marketKeyOf(parsed);
+    parsed.items.forEach(item=>this.applyMatch(item,matchProduct(item,refs)));
+    return parsed;
+  },
+  applyMatch(item,match){item.match=match;item.confidence_match=match.confidence;item.produto_id=match.level==='strong'?match.product_id:'';item.suggestion_id=match.level==='suggestion'?match.product_id:(match.suggested_id||'');},
+  /** Entrada comum de todas as fontes. meta: {tipo, texto_raw, origem, importacao_id?} */
+  async start(parsed,meta){
+    parsed=this.normalize(parsed);await this.match(parsed);
+    const chave=meta.chave||parsed.chave||extractNfceKey(`${meta.origem||''}\n${meta.texto_raw||''}`);
+    const draftCall=meta.importacao_id||meta.tipo==='MANUAL'?Promise.resolve({importacao_id:meta.importacao_id||''}):server('saveImportDraft',{tipo:meta.tipo,status:'REVISAO',texto_raw:meta.texto_raw||'',origem:meta.origem||'',estabelecimento:parsed.establishment||'',cnpj:parsed.cnpj||'',chave,itens_detectados:parsed.items.length},opts({timeout:20000})).catch(error=>{console.warn('Rascunho não registrado',error);return {};});
+    const contextCall=server('getImportMatchContext',{chave},opts({timeout:20000})).catch(error=>{console.warn('Compras registradas indisponíveis',error);return null;});
+    const [draft,context]=await Promise.all([draftCall,contextCall]);
+    State.importDraft={...parsed,tipo:meta.tipo,engine:meta.engine||'',importacao_id:draft?.importacao_id||'',texto_raw:meta.texto_raw||'',ocr_confidence:meta.ocr_confidence,chave,match_context:context,sessao_compra_id:'',reconcile_reason:''};
+    this.suggestSession(State.importDraft);
+    renderImportReview();openDialog('ocrReviewDialog');
+  },
+  /** Mesma NFC-e já importada → a compra dela; senão, a compra registrada mais parecida (se forte o bastante). */
+  suggestSession(draft){
+    const context=draft.match_context;if(!context)return;
+    const duplicate=context.duplicate&&context.sessions.some(item=>item.sessao_compra_id===context.duplicate.sessao_compra_id)?context.duplicate.sessao_compra_id:'';
+    const best=context.sessions.map(session=>({session,match:scoreSessionMatch(draft,session)})).filter(entry=>entry.match.suggested).sort((a,b)=>b.match.score-a.match.score)[0];
+    draft.sessao_compra_id=duplicate||best?.session.sessao_compra_id||'';draft.reconcile_reason=duplicate?'duplicate':best?'suggested':'';
+    this.applySessionDefaults(draft);
+  },
+  selectedSession(draft){return draft?.sessao_compra_id?draft.match_context?.sessions.find(item=>item.sessao_compra_id===draft.sessao_compra_id)||null:null;},
+  /** Recalcula "já registrado" e a ação sugerida de cada item para a compra selecionada. */
+  applySessionDefaults(draft){
+    const session=this.selectedSession(draft),allocation=allocateAgainstSession(draft.items,session?.items);
+    draft.items.forEach((item,index)=>{item.already=session?allocation[index].already:0;item.acao=session?allocation[index].action:'ALL';});
+  },
+  /** Recalcula só o "já registrado" (sem trocar as escolhas do usuário) — quantidades, produtos ou itens ignorados mudaram. */
+  refreshAlready(draft){
+    const session=this.selectedSession(draft),allocation=allocateAgainstSession(draft.items,session?.items);
+    draft.items.forEach((item,index)=>{item.already=session?allocation[index].already:0;});
+  },
+  startManual(context={}){this.start({source:'MANUAL',establishment:'',cnpj:context.cnpj||'',date:todayIso(),total:0,items:[]},{tipo:'MANUAL',texto_raw:context.raw||''});},
+  async addItemByBarcode(code){
+    const draft=State.importDraft;if(!draft)return;const entry=(State.data.barcodes||[]).find(item=>item.barcode===code),product=entry?productById(entry.produto_id):null;
+    const item=this.normalize({items:[{description:product?product.produto:`Código ${code}`,quantity:1,unit_price:number(product?.ultimo_preco),barcode:code,confidence:1}]}).items[0];
+    this.applyMatch(item,matchProduct(item,await this.references()));item.remember_alias=false;draft.items.push(item);renderImportReview();openDialog('ocrReviewDialog');
+    if(!product)toast('Código não cadastrado: associe ou cadastre o produto na revisão.','error');
+  },
+  async cancel(options={}){
+    const id=State.importDraft?.importacao_id;State.importDraft=null;State.pendingOcrItem=null;closeDialog('ocrReviewDialog');
+    if(id)server('cancelImport',id).catch(error=>console.warn(error));
+    if(!options.silent)toast('Importação cancelada. Nenhum dado foi alterado.');
+  },
+  validate(draft){
+    const selected=draft.items.filter(item=>!item.ignorar);
+    if(!selected.length)return 'Selecione ao menos um item ou cancele a importação.';
+    const missing=selected.find(item=>!item.produto_id);if(missing)return `Associe um produto a "${missing.description||'item sem descrição'}", cadastre um novo ou escolha “Ignorar este item”.`;
+    const invalid=selected.find(item=>!(number(item.quantity)>0));if(invalid)return `Quantidade inválida em "${invalid.description}".`;
+    return '';
+  },
+  async confirm(button){
+    const draft=collectImportReview(),error=this.validate(draft);showFormError('ocrReviewError',error);if(error)return;
+    setButtonLoading(button,true);
+    try{
+      const impact=importImpactSummary(draft.items,Boolean(draft.sessao_compra_id));
+      if(impact.counts.REPEAT){const ok=await confirmAction('Somar de novo?',`${impact.counts.REPEAT} item(ns) já registrado(s) nesta compra serão somados OUTRA VEZ ao estoque (“Adicionar toda a quantidade do cupom”). Se já estavam no estoque, escolha “Já estava registrado” ou “Somar apenas o que falta”.`,'Somar mesmo assim');if(!ok)return;}
+      let allowDuplicate=false;
+      if(draft.match_context?.duplicate&&!draft.sessao_compra_id){allowDuplicate=await confirmAction('Nota já importada',`Esta NFC-e já foi importada em ${formatDate(draft.match_context.duplicate.data)}. Lançar como compra nova soma tudo de novo ao estoque.`,'Lançar mesmo assim');if(!allowDuplicate)return;}
+      const payload={sessao_compra_id:draft.sessao_compra_id||'',chave:draft.chave||'',permitir_duplicada:allowDuplicate,importacao_id:draft.importacao_id,tipo:draft.tipo,estabelecimento:draft.establishment,cnpj:draft.cnpj,data:draft.date,mercado_id:draft.mercado_id,total:number(draft.total),texto_raw:draft.importacao_id?'':String(draft.texto_raw||'').slice(0,45000),
+        items:draft.items.map(item=>({...reviewPackage(item),description:item.description,raw_text:item.raw_text,barcode:item.barcode||'',produto_id:item.produto_id,quantity:item.quantity,unit_price:item.unit_price,total_price:item.total_price,quantidade_estoque:number(item.quantidade_estoque)>0?number(item.quantidade_estoque):'',ignorar:item.ignorar,acao:draft.sessao_compra_id?item.acao||'ALL':'ALL',remember_alias:Boolean(item.remember_alias),confidence_match:item.confidence_match}))};
+      const started=performance.now(),result=await server('confirmImportedPurchase',payload,opts({timeout:60000}));
+      Perf.record('confirmImportedPurchase',performance.now()-started,result.perf);
+      applyImportDelta(result);State.importDraft=null;closeDialog('ocrReviewDialog');
+      toast(`${result.total_itens} ${result.total_itens===1?'item somado':'itens somados'} ao estoque${result.itens_ja_registrados?` · ${result.itens_ja_registrados} já registrado(s), não somado(s)`:''}${result.aliases_salvos?` · ${result.aliases_salvos} associação(ões) lembrada(s)`:''}${result.barcodes_aprendidos?` · ${result.barcodes_aprendidos} código(s) de barras aprendido(s)`:''}`);
+      showPurchaseSummary({contexto:result.contexto,mercado:result.compra_existente?`${result.mercado} (compra já registrada)`:result.mercado,valor_total:result.valor_total,total_itens:result.total_itens,saldo:0,maiores_itens:[],variacoes:[]});
+    }catch(err){showFormError('ocrReviewError',err.message);toast(err.message,'error');}
+    finally{setButtonLoading(button,false);}
+  }
+};
+
+/* ------------------------------ Histórico de importações ------------------------------ */
+const IMPORT_TYPE_LABELS={NFCE:'NFC-e',OCR:'Foto do cupom',MANUAL:'Manual'};
+async function renderImportHistory(){
+  const box=$('#importHistory');box.innerHTML='<p class="meta"><span class="spinner"></span> Carregando importações…</p>';
+  try{
+    const rows=await server('getImportHistory',30,opts({timeout:20000}));
+    box.innerHTML=`<p class="meta">Cupons e notas importados. ${helpButton('import_history','histórico de importações')}</p>`+(rows.length?rows.map(r=>`<button class="history-card full-width" data-action="import-details" data-id="${esc(r.importacao_id)}"><div class="row"><div class="product-copy"><b>${esc(IMPORT_TYPE_LABELS[r.tipo]||r.tipo)}${r.estabelecimento?` — ${esc(r.estabelecimento)}`:''}</b><span class="meta">${formatDate(r.data)} · ${r.itens_detectados} itens · ${r.itens_associados} lançados${r.ja_registrados?` · ${r.ja_registrados} já registrados`:''}${r.aliases?` · ${r.aliases} associação(ões)`:''}${r.barcodes?` · ${r.barcodes} código(s)`:''}${r.erro?` · ${esc(r.erro)}`:''}</span></div><span class="status-pill ${esc(r.status.toLowerCase())}">${esc({IMPORTADO:'Importado',CANCELADO:'Cancelado',ERRO:'Erro',REVISAO:'Em revisão'}[r.status]||r.status)}</span></div></button>`).join(''):emptyState('receipt_long','Nenhuma importação ainda','Cupons, NFC-e e lançamentos manuais aparecem aqui.'));
+  }catch(error){box.innerHTML=`<p class="meta">${esc(error.message)}</p>`;}
+}
+async function showImportDetails(id){
+  setBusy(true);
+  try{
+    const d=await server('getImportDetails',id,opts({timeout:20000})),imp=d.importacao;
+    $('#detailsTitle').textContent=`${IMPORT_TYPE_LABELS[imp.tipo]||imp.tipo}${imp.estabelecimento?` — ${imp.estabelecimento}`:''}`;
+    const actions={ALL:'somado',DIFF:'só a diferença',SKIP:'já registrado'};
+    $('#detailsContent').innerHTML=`${d.compra?`<div class="estimate-card"><small>${formatDate(d.compra.data)} · ${esc(d.compra.mercado)}${d.compra_existente?' (associada a compra existente)':''}</small><b>${money(d.compra.valor_total)}</b><small>${d.compra.total_itens} itens na compra</small></div>`:''}
+      ${d.itens.length?`<div class="section-heading"><h3>Itens</h3></div>${d.itens.map(i=>`<div class="manage-row"><span>${esc(i.descricao)}<br><small class="muted">→ ${esc(i.produto)}${d.compra_existente?` · ${esc(actions[i.acao]||i.acao)}`:''}</small></span><b>${number(i.quantidade)} · ${money(i.valor)}</b></div>`).join('')}`:`<p class="meta">${d.resumo_disponivel?'Sem itens.':'Resumo detalhado indisponível (importação anterior à versão 3.10).'}</p>`}
+      ${d.aliases_criados.length?`<p class="meta"><b>Associações aprendidas:</b> ${esc(d.aliases_criados.join(' · '))}</p>`:''}
+      ${d.codigos_aprendidos.length?`<p class="meta"><b>Códigos aprendidos:</b> ${esc(d.codigos_aprendidos.join(', '))}</p>`:''}
+      ${d.texto_original?`<details class="raw-text"><summary>Texto original</summary><pre>${esc(d.texto_original)}</pre></details>`:''}`;
+    openDialog('detailsDialog');
+  }catch(error){toast(error.message,'error');}finally{setBusy(false);}
+}
+
+function applyImportDelta(result){
+  const delta=result.delta||{};
+  (delta.products||[]).forEach(product=>{Store.upsertProduct(product);if(StockSync.queues[product.produto_id]&&!StockSync.queues[product.produto_id].inFlight)StockSync.queues[product.produto_id].confirmed=number(product.estoque_atual);});
+  (delta.list||[]).forEach(Store.applyListDelta);
+  if(delta.session){
+    if(result.compra_existente)State.data.sessions=State.data.sessions.map(item=>String(item.sessao_compra_id)===String(delta.session.sessao_compra_id)?delta.session:item);else Store.upsertSession(delta.session);
+    if(number(delta.spending_added)>0)Store.addSpending({...delta.session,valor_total:delta.spending_added});
+  }
+  if(delta.aliases)State.aliases=delta.aliases;
+  if(delta.barcodes?.length){const learned=new Set(delta.barcodes.map(item=>item.barcode));State.data.barcodes=(State.data.barcodes||[]).filter(item=>!learned.has(item.barcode)).concat(delta.barcodes);}
+  Store.refreshViews();
+}
+
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-action]');if(!button)return;const action=button.dataset.action,index=number(button.dataset.index);
+  try{
+    if(action==='manual-import'){closeDialog('cameraMenuDialog');ImportPipeline.startManual();}
+    if(action==='cancel-import')await ImportPipeline.cancel();
+    if(action==='confirm-import')await ImportPipeline.confirm(button);
+    if(action==='review-add-item'){collectImportReview();State.importDraft.items.push(ImportPipeline.normalize({items:[{description:'',quantity:1,unit_price:0,confidence:1}]}).items[0]);State.importDraft.items.at(-1).match={level:'none',confidence:0,reason:'manual'};renderImportReview();}
+    if(action==='review-accept-suggestion'){collectImportReview();const item=State.importDraft.items[index];item.produto_id=item.suggestion_id;renderImportReview();}
+    if(action==='import-details')await showImportDetails(button.dataset.id);
+    if(action==='review-only-pending'){collectImportReview();State.importDraft.onlyPending=!State.importDraft.onlyPending;renderReviewSummary(State.importDraft);}
+    if(action==='review-remove-item'){collectImportReview();State.importDraft.items.splice(index,1);renderImportReview();}
+    if(action==='ocr-new-product'){collectImportReview();State.pendingOcrItem=index;const item=State.importDraft.items[index];closeDialog('ocrReviewDialog');openProduct();$('#productForm [name=produto]').value=titleCase(item.description);if(item.barcode){$('#productForm [name=barcode]').value=item.barcode;}}
+  }catch(error){toast(error.message,'error');}
+});
+document.addEventListener('input',event=>{if(event.target.closest('#ocrReviewDialog')){if(event.target.matches('[data-review-field=quantity],[data-review-field=unit_price]'))syncReviewItemTotal(event.target.closest('[data-review-item]'));if(event.target.matches('[data-review-field=quantity]'))syncReviewCard(event.target.closest('[data-review-item]'),true);if(event.target.matches('[data-review-field=quantidade_estoque]'))event.target.dataset.touched=event.target.value===''?'':'1';updateReviewTotals();}});
+document.addEventListener('change',event=>{
+  if(event.target.id==='ocrSession'){const draft=collectImportReview();if(!draft)return;draft.sessao_compra_id=event.target.value;draft.reconcile_reason='manual';ImportPipeline.applySessionDefaults(draft);renderImportReview();return;}
+  if(event.target.matches('[name=ocrLink]')){const draft=collectImportReview();if(!draft)return;draft.sessao_compra_id=event.target.value==='existing'?$('#ocrSession').value:'';draft.reconcile_reason='manual';ImportPipeline.applySessionDefaults(draft);renderImportReview();return;}
+  if(event.target.matches('[data-review-field=produto_id]')){
+    const card=event.target.closest('[data-review-item]'),draft=collectImportReview(),item=draft?.items[number(card.dataset.reviewItem)];
+    if(item&&draft.sessao_compra_id){ImportPipeline.refreshAlready(draft);item.acao=item.already<=0?'ALL':item.already>=number(item.quantity)?'SKIP':'DIFF';}
+    card.classList.toggle('unmatched',!event.target.value);syncReviewCard(card,true);
+  }
+  if(event.target.matches('[data-review-treat]'))syncReviewCard(event.target.closest('[data-review-item]'),true);
+});
+$('#ocrReviewDialog').addEventListener('cancel',event=>{event.preventDefault();ImportPipeline.cancel().catch(error=>toast(error.message,'error'));});
+
+const titleCase=value=>String(value||'').toLocaleLowerCase('pt-BR').replace(/(^|\s)\S/g,letter=>letter.toLocaleUpperCase('pt-BR'));
+const confidenceBadge=(confidence,level)=>`<span class="confidence ${level}">${Math.round(number(confidence)*100)}%</span>`;
+
+function renderImportReview(){
+  const draft=State.importDraft;if(!draft)return;
+  const sourceLabel={DRIVE:'Foto do cupom (OCR do Google Drive)',AI:'Foto do cupom (IA Gemini — confira com atenção)',NFCE_PASTE:'NFC-e (texto colado da página)'}[draft.engine]||{OCR:'Foto do cupom (OCR local)',NFCE:'NFC-e (consulta pública gratuita)',MANUAL:'Lançamento manual',BARCODE:'Código de barras'}[draft.tipo]||draft.tipo;
+  $('#ocrReviewTitle').textContent=draft.items.length?`${draft.items.length} ${draft.items.length===1?'item encontrado':'itens encontrados'}`:'Nenhum item reconhecido';
+  $('#ocrReviewSource').textContent=`${sourceLabel}${draft.ocr_confidence?` · confiança do OCR ${Math.round(draft.ocr_confidence)}%`:''}. Revise tudo: nada foi gravado ainda.`;
+  $('#ocrEstablishment').value=draft.establishment||'';$('#ocrCnpj').value=draft.cnpj||'';$('#ocrDate').value=draft.date||todayIso();$('#ocrTotal').value=number(draft.total).toFixed(2);
+  $('#ocrMarket').innerHTML='<option value="">Não associar</option>'+State.data.markets.map(m=>`<option value="${esc(m.mercado_id)}">${esc(m.mercado)}</option>`).join('');$('#ocrMarket').value=draft.mercado_id||'';
+  const hasPhoto=draft.tipo==='OCR'&&typeof Ocr!=='undefined'&&Boolean(Ocr.bitmap);
+  $('#retryOcrButton').classList.toggle('hidden',draft.tipo!=='OCR');
+  $('#reviewDriveOcrButton').classList.toggle('hidden',!hasPhoto||draft.engine==='DRIVE'||!feature('DRIVE_OCR'));
+  $('#reviewAiOcrButton').classList.toggle('hidden',!hasPhoto||draft.engine==='AI'||!State.data.integrations?.gemini?.enabled||!feature('AI_OCR'));
+  renderReconcile(draft);renderReviewSummary(draft);
+  $('#ocrReviewItems').innerHTML=draft.items.map(reviewItemHtml).join('')||emptyState('find_in_page','Nenhum item reconhecido','Adicione itens manualmente, refaça a foto ou use a imagem original.');
+  showFormError('ocrReviewError','');updateReviewTotals();
+}
+
+function reviewItemHtml(item,index){
+  const product=item.produto_id?productById(item.produto_id):null,suggestion=!item.produto_id&&item.suggestion_id&&item.match?.level==='suggestion'?productById(item.suggestion_id):null;
+  const options='<option value="">— Produto não associado —</option>'+State.data.products.map(p=>`<option value="${esc(p.produto_id)}" ${String(p.produto_id)===String(item.produto_id)?'selected':''}>${esc(p.produto)}</option>`).join('');
+  const level=item.match?.level||'none',status=product?`${confidenceBadge(item.confidence_match,level)} ${esc(item.match?.reason||'associado')}`:suggestion?`${confidenceBadge(item.confidence_match,'suggestion')} Sugestão: <b>${esc(suggestion.produto)}</b> <button type="button" class="text-button" data-action="review-accept-suggestion" data-index="${index}">Associar</button>`:`${confidenceBadge(item.confidence_match||0,'none')} Sem associação automática`;
+  return `<article class="ocr-item ${item.produto_id&&item.match?.level==='strong'&&!item.ignorar?'confident':''} ${item.ignorar?'ignored':''} ${item.produto_id?'':'unmatched'} ${item.acao==='SKIP'&&State.importDraft?.sessao_compra_id?'already':''}" data-review-item="${index}">
+    <div class="row"><small class="meta" title="${esc(item.raw_text)}">${esc(String(item.raw_text||'').split('\n')[0].slice(0,80))}${item.barcode?`<br><span class="review-code">Código ${esc(item.barcode)}${item.produto_id?' · vinculado ao produto ao confirmar':''}</span>`:''}</small><button type="button" class="icon-button small" data-action="review-remove-item" data-index="${index}" aria-label="Remover item"><span class="material-symbols-rounded">delete</span></button></div>
+    <div class="review-impact" data-review-impact>${reviewImpactHtml(item,importItemEffect(item,Boolean(State.importDraft?.sessao_compra_id)))}</div>
+    <label class="field"><span>Descrição</span><input data-review-field="description" value="${esc(item.description)}"></label>
+    <label class="field"><span>Produto associado</span><select data-review-field="produto_id">${options}</select></label>
+    <div class="ocr-match">${status}</div><div data-review-treat-box>${reviewTreatHtml(item)}</div>
+    <div class="form-grid three"><label class="field"><span>Qtd.</span><input data-review-field="quantity" type="number" min="0" step="0.001" value="${number(item.quantity)}"></label><label class="field"><span>Unitário</span><input data-review-field="unit_price" type="number" min="0" step="0.01" value="${number(item.unit_price)}"></label><label class="field"><span>Total</span><input data-review-field="total_price" type="number" min="0" step="0.01" value="${number(item.total_price)}"></label></div>
+    <div class="review-stock" data-review-stock>${reviewStockHtml(item,importItemEffect(item,Boolean(State.importDraft?.sessao_compra_id)))}</div>
+    <div class="form-grid"><label class="field"><span>Embalagem</span><input data-review-field="embalagem" value="${esc(item.embalagem||'')}" placeholder="ex.: 5 kg, 500 g, 12"></label><div class="field"><span>Preço por unidade</span><small class="meta" data-unit-price></small></div></div>
+    <div class="row wrap"><label class="meta"><input data-review-field="remember_alias" type="checkbox" ${item.remember_alias?'checked':''}> Lembrar associação</label><button type="button" class="text-button" data-action="ocr-new-product" data-index="${index}">Cadastrar novo</button></div>
+  </article>`;
+}
+
+/**
+ * Impacto do item (Import Review 2.0): selo da situação + quanto entra no estoque, na unidade de estoque (v4.4).
+ * ✓ Já registrado (+0) · △ Diferença · + Novo · ⚠ Soma de novo · — Ignorado.
+ */
+const IMPACT_LABELS={NEW:['+','Novo'],DIFF:['△','Diferença'],SKIP:['✓','Já registrado'],REPEAT:['⚠','Soma de novo'],IGNORED:['—','Ignorado']};
+function stockDeltaText(item,effect){
+  const quantity=number(effect.quantity),product=item.produto_id?productById(item.produto_id):null;
+  if(!(quantity>0))return '+0';if(!product)return `+${formatQty(quantity)}`;
+  const p=stockProfile(product);
+  if(p.tipo==='ESTIMADA'&&number(item.quantidade_estoque)>0&&quantity===number(item.quantity))return `+${stockLabel(product,number(item.quantidade_estoque))}`;
+  if(p.tipo==='UNIDADE')return `+${formatQty(quantity)}`;
+  return `${p.tipo==='ESTIMADA'?'≈ ':''}+${stockLabel(product,toStockQuantity(product,quantity))}`;
+}
+function reviewImpactHtml(item,effect){
+  const [symbol,label]=IMPACT_LABELS[effect.status]||IMPACT_LABELS.NEW;
+  const detail=effect.status==='IGNORED'?'Não será registrado':!item.produto_id?'Associe um produto ou ignore':`Estoque: ${stockDeltaText(item,effect)}${effect.status==='REPEAT'?` (já havia ${formatQty(effect.already)} registrado)`:''}`;
+  return `<span class="impact-chip ${effect.status.toLowerCase()}"><b>${symbol}</b> ${esc(label)}</span><span class="impact-detail">${esc(detail)}</span>`;
+}
+/**
+ * "Como tratar este item?" — linguagem do usuário no lugar de SKIP/DIFF/ALL; "Ignorar" é uma opção explícita
+ * (sacola, desconto, leitura errada), diferente de "já registrado" (que fica no resumo da importação).
+ */
+function reviewTreatHtml(item){
+  const linked=Boolean(State.importDraft?.sessao_compra_id),quantity=number(item.quantity),already=linked?Math.min(number(item.already),quantity):0,diff=Math.round((quantity-already)*1000)/1000,q=formatQty(quantity),a=formatQty(already);
+  const options=linked?[
+    ['SKIP','Já estava registrado nesta compra',`Não altera o estoque${already?` (a compra tem ${a})`:''}.`],
+    ...(already>0&&diff>0?[['DIFF','Somar apenas o que falta',`A compra tem ${a}, o cupom mostra ${q} → adiciona ${formatQty(diff)}.`]]:[]),
+    already>0?['ALL','Adicionar toda a quantidade do cupom',`Soma +${q} mesmo com ${a} já registrado: pode duplicar.`]:['ALL','Adicionar ao estoque (não estava na compra)',`Soma +${q} e o item passa a fazer parte desta compra.`],
+    ['IGNORE','Ignorar este item','Não entra na compra nem altera o estoque (sacola, desconto, leitura errada).']
+  ]:[['ALL','Adicionar ao estoque',`Soma +${q}.`],['IGNORE','Ignorar este item','Não entra na compra nem altera o estoque (sacola, desconto, leitura errada).']];
+  let current=item.ignorar?'IGNORE':linked?String(item.acao||'ALL'):'ALL';if(!options.some(([value])=>value===current))current=already>=quantity&&already>0?'SKIP':'ALL';
+  return `<fieldset class="choice-group review-treat"><legend>Como tratar este item? ${helpButton('import_item','como tratar este item')}</legend>${options.map(([value,label,hint])=>`<label class="choice-option ${value===current?'selected':''}"><input type="radio" name="treat-${esc(item.id)}" value="${value}" data-review-treat ${value===current?'checked':''}><span><b>${esc(label)}</b><small>${esc(hint)}</small></span></label>`).join('')}</fieldset>`;
+}
+/** ESTIMADA (kg → unidades): contagem real editável quando a quantidade inteira do cupom entra no estoque. */
+function reviewStockHtml(item,effect){
+  const product=item.produto_id?productById(item.produto_id):null;if(!product||!effect||!(effect.quantity>0)||effect.quantity!==number(item.quantity))return '';
+  const p=stockProfile(product);if(p.tipo!=='ESTIMADA')return '';
+  const estimate=toStockQuantity(product,item.quantity),value=number(item.quantidade_estoque)>0?number(item.quantidade_estoque):estimate;
+  return `<label class="meta">Contagem real: <input data-review-field="quantidade_estoque" type="number" min="0" step="1" inputmode="numeric" value="${value}" ${number(item.quantidade_estoque)>0?'data-touched="1"':''} aria-label="Quantidade real que entra no estoque"> ${esc(unitLabel(p.unidade_estoque,2))} <small>(${formatQty(item.quantity,3)} kg ≈ ${formatQty(estimate)})</small></label>`;
+}
+/** Lê o cartão (quantidade, produto, tratamento, contagem) para o item do rascunho. */
+function readReviewCard(card,item){
+  item.quantity=number($('[data-review-field=quantity]',card).value);item.produto_id=$('[data-review-field=produto_id]',card).value;
+  const treat=$('[data-review-treat]:checked',card);if(treat){item.ignorar=treat.value==='IGNORE';if(treat.value!=='IGNORE')item.acao=treat.value;}
+  const stock=$('[data-review-field=quantidade_estoque]',card);item.quantidade_estoque=stock&&stock.dataset.touched?number(stock.value):'';
+}
+/** Um item mudou: recalcula o "já registrado" de todos, o impacto de cada cartão e o resumo. rebuild = refaz as opções deste cartão. */
+function syncReviewCard(card,rebuild){
+  const draft=State.importDraft;if(!draft||!card)return;
+  $$('[data-review-item]').forEach(other=>{const item=draft.items[number(other.dataset.reviewItem)];if(item)readReviewCard(other,item);});
+  if(draft.sessao_compra_id)ImportPipeline.refreshAlready(draft);
+  const item=draft.items[number(card.dataset.reviewItem)];
+  if(item){const effect=importItemEffect(item,Boolean(draft.sessao_compra_id));if(rebuild)$('[data-review-treat-box]',card).innerHTML=reviewTreatHtml(item);const box=$('[data-review-stock]',card);if(box&&!box.contains(document.activeElement))box.innerHTML=reviewStockHtml(item,effect);}
+  updateReviewTotals();
+}
+
+/** "17 itens · 13 alta confiança · 3 revisar · 1 não identificado" + alternar "Revisar apenas pendências". */
+function renderReviewSummary(draft){
+  const box=$('#ocrReviewSummary');if(!box)return;const s=reviewSummary(draft.items);
+  if(!s.total){box.innerHTML='';return;}
+  box.innerHTML=`<div class="review-summary"><span><b>${s.total}</b> itens · <span class="ok">${s.alta_confianca} alta confiança</span> · <span class="warn">${s.revisar} revisar</span> · <span class="bad">${s.nao_identificado} não identificado(s)</span></span>${s.alta_confianca&&s.alta_confianca<s.total?`<button type="button" class="text-button" data-action="review-only-pending">${draft.onlyPending?'Mostrar todos':'Revisar apenas pendências'}</button>`:''}</div>`;
+  $('#ocrReviewItems').classList.toggle('only-pending',Boolean(draft.onlyPending));
+}
+
+/** Bloco "Este cupom é de uma compra que você já registrou?": Não (compra nova) | Sim (vincular) + compras ordenadas pela semelhança. */
+function renderReconcile(draft){
+  const box=$('#ocrReconcile'),context=draft.match_context;
+  if(!context||!context.sessions?.length){box.classList.add('hidden');return;}
+  box.classList.remove('hidden');
+  const ranked=context.sessions.map(session=>({session,match:scoreSessionMatch(draft,session)})).sort((a,b)=>b.match.score-a.match.score||String(b.session.data).localeCompare(String(a.session.data)));
+  const linked=Boolean(draft.sessao_compra_id);
+  $('#ocrSession').innerHTML=ranked.map(({session,match})=>`<option value="${esc(session.sessao_compra_id)}" ${session.sessao_compra_id===draft.sessao_compra_id?'selected':''}>${esc(formatDate(session.data))} · ${esc(session.mercado_nome||'Sem mercado')} · ${money(session.valor_total)} · ${session.total_itens} itens${match.common?` · ${match.common} em comum`:''}</option>`).join('');
+  $$('[name=ocrLink]').forEach(input=>{input.checked=input.value===(linked?'existing':'new');input.closest('.choice-option')?.classList.toggle('selected',input.checked);});
+  $('.reconcile-session').classList.toggle('hidden',!linked);
+  box.classList.toggle('warn',Boolean(context.duplicate));
+  updateReconcileSummary();
+}
+function updateReconcileSummary(){
+  const draft=State.importDraft,info=$('#ocrReconcileInfo');if(!draft||!info)return;
+  const context=draft.match_context,session=ImportPipeline.selectedSession(draft),duplicateDate=context?.duplicate?formatDate(context.duplicate.data):'';
+  if(!session){info.textContent=duplicateDate?`Atenção: esta NFC-e já foi importada em ${duplicateDate}. Como compra nova, tudo seria somado de novo ao estoque.`:'Se você já lançou esta compra (modo mercado ou compra rápida), escolha “Sim” para não duplicar o estoque.';return;}
+  const reason=draft.reconcile_reason==='duplicate'?`Esta NFC-e já foi importada em ${duplicateDate} nesta compra: o que já entrou não soma de novo. `:draft.reconcile_reason==='suggested'?'Compra sugerida pelos produtos em comum, data e valor. ':duplicateDate?`Esta NFC-e já foi importada em ${duplicateDate}. `:'';
+  info.textContent=`${reason}Itens que não estavam na compra passam a fazer parte dela.`;
+}
+/**
+ * "O que vai acontecer": contagem por situação + estoque que será adicionado por produto (nunca uma soma
+ * de unidades diferentes). Fica logo acima de "Confirmar" e muda o texto do botão.
+ */
+function renderImpactSummary(){
+  const draft=State.importDraft,box=$('#ocrImpactSummary'),button=$('#confirmImportButton');if(!draft||!box)return;
+  const linked=Boolean(draft.sessao_compra_id),impact=importImpactSummary(draft.items,linked),c=impact.counts;
+  if(!impact.total){box.innerHTML='';if(button)button.textContent='Confirmar importação';return;}
+  const rows=[
+    [c.SKIP,'skip','✓',`${c.SKIP} já registrado${c.SKIP===1?'':'s'}`,c.SKIP===1?'não altera o estoque':'não alteram o estoque'],
+    [c.DIFF,'diff','△',`${c.DIFF} com diferença`,c.DIFF===1?'soma só o que falta':'somam só o que falta'],
+    [c.NEW,'new','+',`${c.NEW} ${linked?'novo'+(c.NEW===1?'':'s'):'item'+(c.NEW===1?'':'s')}`,c.NEW===1?'entra no estoque':'entram no estoque'],
+    [c.REPEAT,'repeat','⚠',`${c.REPEAT} somado${c.REPEAT===1?'':'s'} de novo`,c.REPEAT===1?'repete o que já estava registrado':'repetem o que já estava registrado'],
+    [c.IGNORED,'ignored','—',`${c.IGNORED} ignorado${c.IGNORED===1?'':'s'}`,c.IGNORED===1?'não será registrado':'não serão registrados'],
+    [c.UNMATCHED,'unmatched','?',`${c.UNMATCHED} sem produto`,'associe ou ignore para confirmar']
+  ].filter(row=>row[0]);
+  const lines=impact.stock.map(entry=>{const product=productById(entry.produto_id),item=draft.items[entry.items[0]],text=entry.items.length===1?stockDeltaText(item,impact.effects[entry.items[0]]):stockDeltaText({produto_id:entry.produto_id,quantity:entry.quantity},{quantity:entry.quantity});return `<li><span>${esc(product?.produto||item?.description||'Produto')}</span><b>${esc(text)}</b></li>`;});
+  const visible=lines.slice(0,8).join(''),hidden=lines.slice(8).join('');
+  box.innerHTML=`<h3>O que vai acontecer ${helpButton('import_impact','o que vai acontecer')}</h3><p class="meta">${impact.total} ${impact.total===1?'item':'itens'} no cupom${linked?' · vinculado a uma compra já registrada':' · compra nova'}</p><ul class="impact-rows">${rows.map(([,cls,symbol,title,hint])=>`<li class="${cls}"><b>${symbol}</b> <span><b>${esc(title)}</b> → ${esc(hint)}</span></li>`).join('')}</ul>
+    <h3>Estoque que será adicionado</h3>${lines.length?`<ul class="impact-stock">${visible}</ul>${hidden?`<details><summary>Mais ${lines.length-8} produto(s)</summary><ul class="impact-stock">${hidden}</ul></details>`:''}`:'<p class="meta">Nada será adicionado ao estoque.</p>'}`;
+  if(button)button.textContent=impact.changes?`Confirmar e aplicar (${impact.changes} produto${impact.changes===1?'':'s'} no estoque)`:'Confirmar (nada muda no estoque)';
+}
+
+/** Embalagem digitada/detectada → {conteudo_embalagem, unidade_comparacao} compatível com o produto; senão usa o padrão do produto. */
+function reviewPackage(item){
+  const product=item.produto_id?productById(item.produto_id):null,unit=product?.unidade_comparacao;if(!unit)return {};
+  const pack=parsePackageInput(item.embalagem,unit);return pack&&pack.unit===unit?{conteudo_embalagem:pack.amount,unidade_comparacao:unit}:{};
+}
+function reviewUnitPriceText(card){
+  const product=productById($('[data-review-field=produto_id]',card).value),unit=product?.unidade_comparacao;if(!unit)return '';
+  const typed=parsePackageInput($('[data-review-field=embalagem]',card).value,unit),pack=typed&&typed.unit===unit?typed:(number(product.conteudo_padrao)>0?{amount:number(product.conteudo_padrao),unit}:null);
+  const value=pack?unitPriceOf($('[data-review-field=total_price]',card).value,$('[data-review-field=quantity]',card).value,pack.amount):null;
+  return value?`≈ ${formatUnitPrice(value,unit)}${typed&&typed.unit===unit?'':' (embalagem padrão)'}`:typed&&typed.unit!==unit?`Embalagem em ${typed.unit}, produto compara por ${unit}: será usada a embalagem padrão.`:'';
+}
+function syncReviewItemTotal(card){if(!card)return;const qty=number($('[data-review-field=quantity]',card).value),unit=number($('[data-review-field=unit_price]',card).value);if(qty&&unit)$('[data-review-field=total_price]',card).value=(Math.round(qty*unit*100)/100).toFixed(2);}
+function updateReviewTotals(){
+  const draft=State.importDraft;updateReconcileSummary();let sum=0;
+  $$('[data-review-item]').forEach(card=>{
+    const item=draft?.items[number(card.dataset.reviewItem)];if(!item)return;const effect=importItemEffect(item,Boolean(draft.sessao_compra_id));
+    if(!item.ignorar)sum+=number($('[data-review-field=total_price]',card).value);
+    card.classList.toggle('ignored',Boolean(item.ignorar));card.classList.toggle('already',effect.status==='SKIP');card.classList.toggle('repeat',effect.status==='REPEAT');
+    const impact=$('[data-review-impact]',card);if(impact)impact.innerHTML=reviewImpactHtml(item,effect);
+    $$('[data-review-treat]',card).forEach(input=>input.closest('.choice-option')?.classList.toggle('selected',input.checked));
+    const node=$('[data-unit-price]',card);if(node)node.textContent=reviewUnitPriceText(card);
+  });
+  const total=number($('#ocrTotal').value),node=$('#ocrItemsTotal');node.textContent=money(sum);node.classList.toggle('mismatch',total>0&&Math.abs(total-sum)>0.05);
+  renderImpactSummary();
+}
+
+function collectImportReview(){
+  const draft=State.importDraft;if(!draft)return null;
+  draft.establishment=$('#ocrEstablishment').value.trim();draft.cnpj=$('#ocrCnpj').value.replace(/\D/g,'');draft.date=$('#ocrDate').value;draft.total=number($('#ocrTotal').value);draft.mercado_id=$('#ocrMarket').value;
+  $$('[data-review-item]').forEach(card=>{const item=draft.items[number(card.dataset.reviewItem)];if(!item)return;$$('[data-review-field]',card).forEach(field=>{const key=field.dataset.reviewField;item[key]=field.type==='checkbox'?field.checked:field.type==='number'?number(field.value):field.value;});const stock=$('[data-review-field=quantidade_estoque]',card);if(!stock||!stock.dataset.touched)item.quantidade_estoque='';const treat=$('[data-review-treat]:checked',card);if(treat){item.ignorar=treat.value==='IGNORE';if(treat.value!=='IGNORE')item.acao=treat.value;}});
+  return draft;
+}
+
+/** Volta à revisão após cadastrar/cancelar um produto novo, preservando edições e associando o novo produto. */
+function returnToOcrReview(createdProduct){
+  closeDialog('productDialog');const index=State.pendingOcrItem;State.pendingOcrItem=null;
+  if(!State.importDraft)return;
+  if(createdProduct&&index!=null&&State.importDraft.items[index]){const item=State.importDraft.items[index];item.produto_id=createdProduct.produto_id;item.match={level:'strong',confidence:1,reason:'produto cadastrado agora'};item.confidence_match=1;}
+  renderImportReview();openDialog('ocrReviewDialog');
+}
+</script>

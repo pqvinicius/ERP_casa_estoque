@@ -1,0 +1,198 @@
+<div id="appShell" class="app-shell is-loading">
+  <header class="topbar">
+    <div>
+      <p class="eyebrow">Minha casa <span id="envBadge" class="env-badge hidden">DEV</span></p>
+      <h1 id="pageTitle">Início</h1>
+    </div>
+    <button class="icon-button" data-action="open-settings" aria-label="Configurações"><span class="material-symbols-rounded">settings</span></button>
+  </header>
+  <div id="syncBanner" class="sync-banner hidden" role="status"></div>
+  <div id="outboxBadge" class="sync-banner warn hidden" role="status"></div>
+
+  <main class="content" id="mainContent">
+    <section class="view active" data-view="home">
+      <div id="heroSummary"></div>
+      <div id="categoryBudgets"></div>
+      <div id="alerts"></div>
+      <div class="section-heading"><div><span class="section-kicker">Visão geral</span><h2>Resumo da casa</h2></div></div>
+      <div id="summaryCards" class="kpi-grid"></div>
+      <div class="section-heading"><div><span class="section-kicker">Acesso rápido</span><h2>Mais usados</h2></div></div>
+      <div id="favorites" class="quick-grid"></div>
+    </section>
+
+    <section class="view" data-view="stock">
+      <div class="segmented stock-tabs"><button class="active" data-stock-tab="products">Produtos</button><button data-stock-tab="locations">Locais <i id="locationTabCount" class="tab-count"></i></button></div>
+      <div class="toolbar-card">
+        <label class="searchbox"><span class="material-symbols-rounded">search</span><input id="stockSearch" type="search" placeholder="Buscar produto" autocomplete="off"></label>
+        <button class="icon-button filter-button" data-action="toggle-stock-filters" aria-label="Filtros"><span class="material-symbols-rounded">tune</span></button>
+      </div>
+      <div id="stockFilters" class="filter-panel hidden">
+        <label><input id="filterLow" type="checkbox"> Apenas estoque baixo</label>
+        <label><input id="filterFavorites" type="checkbox"> Apenas favoritos</label>
+        <select id="filterLocal" aria-label="Local"><option value="">Todos os locais</option></select>
+        <select id="stockSort" aria-label="Ordenação"><option value="category">Categoria</option><option value="name">Nome</option><option value="stock">Menor estoque</option></select>
+      </div>
+      <div id="stockProductsPane"><div id="categoryChips" class="chips"></div>
+      <div id="stockList"></div></div>
+      <div id="locationsPane" class="hidden"></div>
+    </section>
+
+    <section class="view" data-view="list">
+      <div class="segmented"><button class="active" data-list-tab="list">Lista <i id="listTabCount" class="tab-count"></i></button><button data-list-tab="suggestions">Sugestões <i id="suggestionTabCount" class="tab-count"></i></button></div>
+      <div id="listCategoryChips" class="chips"></div>
+      <div id="listPane">
+      <button type="button" class="text-button help-link" data-help="list_reasons">Por que cada item está na lista?</button>
+      <div id="listEstimate" class="estimate-card"></div>
+      <button class="button secondary full-width compare-button" data-action="open-baskets"><span class="material-symbols-rounded">shopping_basket</span>Cestas (compra mensal, churrasco…)</button>
+      <button id="compareBasketButton" class="button secondary full-width compare-button" data-action="compare-basket"><span class="material-symbols-rounded">compare_arrows</span>Comparar mercados para esta lista</button>
+      <div class="form-grid"><button class="button secondary full-width" data-action="open-list-item"><span class="material-symbols-rounded">add</span>Adicionar item manual</button><button class="button full-width" data-action="quick-purchase"><span class="material-symbols-rounded">shopping_bag</span>Compra rápida</button></div>
+      <div id="shoppingList"></div>
+      </div>
+      <div id="suggestionPane" class="hidden"><p class="meta">Produtos perto do mínimo que ainda não estão na lista. Nada entra sozinho: você decide. <button type="button" class="help-button" data-help="smart_list" aria-label="Ajuda: lista e sugestões">?</button></p><div id="suggestionList"></div></div>
+    </section>
+
+    <section class="view" data-view="market">
+      <div id="marketSetup"></div>
+      <div id="marketProgress"></div>
+      <div id="marketCategoryChips" class="chips"></div>
+      <div id="marketList"></div>
+      <div id="marketDock" class="market-dock hidden"></div>
+    </section>
+
+    <section class="view" data-view="history">
+      <div class="segmented"><button class="active" data-history-tab="purchases">Compras</button><button data-history-tab="analytics">Análises</button><button data-history-tab="imports">Importações</button></div>
+      <div id="wasteSummary"></div>
+      <div id="purchaseHistory"></div>
+      <div id="analytics" class="hidden"></div>
+      <div id="importHistory" class="hidden"></div>
+    </section>
+  </main>
+
+  <button class="fab" data-action="open-product" aria-label="Novo produto"><span class="material-symbols-rounded">add</span></button>
+  <nav class="bottom-nav" aria-label="Navegação principal">
+    <button class="active" data-nav="home"><span class="material-symbols-rounded">home</span><small>Início</small></button>
+    <button data-nav="stock"><span class="material-symbols-rounded">inventory_2</span><small>Estoque</small></button>
+    <button data-nav="list"><span class="material-symbols-rounded">checklist</span><small>Lista</small><i id="listBadge" class="badge hidden"></i></button>
+    <button data-nav="market"><span class="material-symbols-rounded">shopping_cart</span><small>Mercado</small></button>
+    <button data-nav="history"><span class="material-symbols-rounded">history</span><small>Histórico</small></button>
+  </nav>
+</div>
+
+<div id="loadingScreen" class="loading-screen"><div class="brand-mark"><span class="material-symbols-rounded">home</span></div><div class="skeleton wide"></div><div class="skeleton"></div><p>Organizando sua casa…</p></div>
+<div id="toastRegion" class="toast-region" aria-live="polite"></div>
+
+<dialog id="productDialog" class="sheet-dialog">
+  <form id="productForm" method="dialog">
+    <div class="dialog-head"><div><span class="section-kicker">Estoque</span><h2 id="productDialogTitle">Novo produto</h2></div><button type="button" class="icon-button" data-close-dialog="productDialog"><span class="material-symbols-rounded">close</span></button></div>
+    <input type="hidden" name="produto_id">
+    <p class="meta required-legend"><span class="required-mark">*</span> obrigatório</p>
+    <div class="field full autocomplete"><label for="productNameInput"><span>Produto</span></label><input id="productNameInput" name="produto" required maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="productSuggestions" aria-expanded="false"><div id="productSuggestions" class="suggestions hidden" role="listbox"></div><div id="productDuplicate" class="form-error hidden"></div></div>
+    <label class="field full"><span>Categoria</span><select name="categoria_id" required></select></label>
+    <fieldset class="stock-type-fields"><legend>Como você controla o estoque? <button type="button" class="help-button" data-help="stock_type" aria-label="Ajuda: tipo de estoque">?</button></legend>
+      <label class="field full"><span>Tipo de controle</span><select name="tipo_estoque"><option value="UNIDADE">Por unidade/embalagem (detergente, shampoo)</option><option value="CONTAGEM">Por quantidade interna (ovos, rolos, cápsulas)</option><option value="ESTIMADA">Compro por kg, controlo por unidade (maçã, cebola)</option><option value="MEDIDA">Por peso/volume (carne, queijo, granel)</option></select></label>
+      <div class="form-grid stock-conversion hidden"><label class="field stock-buy-field"><span>Embalagem de compra</span><input name="unidade_compra" maxlength="20" list="stockBuyUnits" placeholder="bandeja, pacote…"><datalist id="stockBuyUnits"><option>bandeja</option><option>pacote</option><option>caixa</option><option>fardo</option><option>cartela</option></datalist></label><label class="field stock-unit-field"><span>Unidade de estoque</span><input name="unidade_estoque" maxlength="20" placeholder="ovo, rolo, maçã…"></label><label class="field stock-measure-field hidden"><span>Unidade de estoque</span><select name="unidade_medida"><option value="kg">kg</option><option value="L">L</option></select></label><label class="field stock-factor-field"><span id="stockFactorLabel">Qtd. de unidades em 1 embalagem</span><input name="fator_conversao" type="number" min="0" step="any" inputmode="decimal" placeholder="ex.: 30"></label></div>
+      <p class="meta stock-hint" id="stockTypeHint"></p>
+    </fieldset>
+    <div class="field-help-row"><span>Quantidades (na unidade de estoque)</span><button type="button" class="help-button" data-help="stock_levels" aria-label="Ajuda: atual, mínimo e ideal">?</button></div>
+    <div class="form-grid three"><label class="field"><span>Atual</span><input name="estoque_atual" type="number" min="0" step="1" required></label><label class="field"><span>Mínimo</span><input name="estoque_minimo" type="number" min="0" step="1" required></label><label class="field"><span>Ideal</span><input name="estoque_ideal" type="number" min="0" step="1" required></label></div>
+    <div id="productQuickActions" class="quick-actions hidden"><button type="button" class="button secondary" data-action="consume-one"><span class="material-symbols-rounded">remove</span><span id="consumeOneLabel">Consumir 1</span></button><button type="button" class="button secondary" data-action="consume-finished"><span class="material-symbols-rounded">block</span>Acabou</button><button type="button" class="button secondary" data-action="open-discard"><span class="material-symbols-rounded">delete_sweep</span>Descartar</button><button type="button" class="help-button" data-help="consume_discard" aria-label="Ajuda: consumir, acabou e descartar">?</button></div>
+    <label class="field"><span>Local</span><input name="local_estoque" list="storageLocations" maxlength="40" placeholder="Despensa, Geladeira…"><datalist id="storageLocations"></datalist></label>
+    <label class="field"><span>Unidade</span><select name="unidade_padrao"><option>unidade</option><option>pacote</option><option>caixa</option><option>garrafa</option></select></label>
+    <div class="field full"><span>Códigos de barras vinculados</span><div id="productBarcodes" class="chips barcode-list"></div></div>
+    <div class="form-grid"><label class="field"><span>Adicionar código de barras</span><input name="barcode" inputmode="numeric" maxlength="80" autocomplete="off"></label><label class="field"><span>Tipo</span><select name="barcode_type"><option value="">Detectar</option><option>EAN_13</option><option>EAN_8</option><option>UPC_A</option><option>UPC_E</option><option>CODE_128</option><option>QR_CODE</option></select></label></div>
+    <div class="form-grid"><label class="field"><span>Marca</span><input name="marca" maxlength="80"></label><label class="field"><span>Descrição da embalagem</span><input name="descricao_embalagem" maxlength="120"></label></div>
+    <div class="form-grid"><label class="field"><span>Embalagem padrão</span><input name="embalagem_qtd" type="number" min="0" step="any" inputmode="decimal" placeholder="ex.: 5"></label><label class="field"><span>Comparar preço por <button type="button" class="help-button" data-help="units_price" aria-label="Ajuda: compra, estoque e preço">?</button></span><select name="embalagem_unidade"><option value="">Não comparar</option><option value="kg">kg</option><option value="g">g (→ R$/kg)</option><option value="L">L</option><option value="ml">ml (→ R$/L)</option><option value="un">unidade (rolo, sachê…)</option></select></label></div>
+    <p class="meta package-hint">Ex.: Arroz 5 kg · Café 500 g · Papel higiênico 12 unidades. O app calcula R$/kg, R$/L ou R$/unidade em cada compra.</p>
+    <button type="button" class="button secondary full-width" data-action="scan-for-product"><span class="material-symbols-rounded">barcode_scanner</span>Escanear código</button>
+    <label class="switch-row"><span><b>Favorito</b><small>Exibir nos atalhos da Home</small></span><input name="favorito" type="checkbox" role="switch"></label>
+    <label class="switch-row"><span><b>Lista automática <button type="button" class="help-button" data-help="smart_list" aria-label="Ajuda: lista automática">?</button></b><small>Entra na lista ao chegar no mínimo</small></span><input name="lista_auto" type="checkbox" role="switch" checked></label>
+    <label class="switch-row"><span><b>Recorrente <button type="button" class="help-button" data-help="recurrence_forecast" aria-label="Ajuda: recorrente e previsão">?</button></b><small>Lembrar por intervalo de dias</small></span><input name="recorrente" type="checkbox" role="switch"></label>
+    <label class="field recurrence-field hidden"><span>Intervalo em dias</span><input name="intervalo_dias" type="number" min="1" step="1" value="30"></label>
+    <label class="field full"><span>Observação</span><textarea name="observacao" rows="2" maxlength="300"></textarea></label>
+    <div class="dialog-actions"><button type="button" id="productDetailsButton" class="button secondary hidden" data-action="product-details">Preços</button><button type="button" id="archiveProductButton" class="button danger ghost hidden" data-action="archive-product">Arquivar</button><button type="submit" class="button">Salvar produto</button></div>
+  </form>
+</dialog>
+
+<dialog id="listDialog" class="sheet-dialog compact">
+  <form id="listForm" method="dialog">
+    <div class="dialog-head"><h2>Item da lista</h2><button type="button" class="icon-button" data-close-dialog="listDialog"><span class="material-symbols-rounded">close</span></button></div>
+    <input type="hidden" name="lista_id"><label class="field full"><span>Produto</span><select name="produto_id" required></select></label>
+    <div class="form-grid"><label class="field"><span>Quantidade</span><input name="quantidade" type="number" min="0.01" step="any" inputmode="decimal" value="1" required></label><label class="field"><span>Prioridade</span><select name="prioridade"><option>NORMAL</option><option>ALTA</option><option>BAIXA</option></select></label></div>
+    <label class="field full"><span>Observação</span><textarea name="observacao" rows="2"></textarea></label>
+    <div class="dialog-actions"><button type="submit" class="button">Salvar na lista</button></div>
+  </form>
+</dialog>
+
+<dialog id="quickPurchaseDialog" class="sheet-dialog compact"><form id="quickPurchaseForm"><div class="dialog-head"><div><span class="section-kicker">Sem Modo Mercado</span><h2>Compra rápida <button type="button" class="help-button" data-help="quick_vs_market" aria-label="Ajuda: compra rápida ou modo mercado">?</button></h2></div><button type="button" class="icon-button" data-close-dialog="quickPurchaseDialog"><span class="material-symbols-rounded">close</span></button></div><div id="quickPurchaseError" class="form-error hidden"></div><input type="hidden" name="lista_id"><label class="field"><span>Produto</span><select name="produto_id" required></select></label><div class="form-grid"><label class="field"><span id="quickQuantityLabel">Quantidade</span><input name="quantidade" type="number" min="1" step="1" value="1" inputmode="decimal" required></label><label class="field"><span>Preço unitário</span><input name="preco_unitario" type="number" min="0" step="0.01" value="0"></label></div><label class="field quick-stock-field hidden"><span id="quickStockLabel">Entra no estoque</span><input name="quantidade_estoque" type="number" min="0" step="1" inputmode="numeric"></label><p class="meta stock-hint" id="quickStockHint"></p><div class="form-grid package-fields hidden"><label class="field"><span>Embalagem desta compra</span><input name="embalagem_qtd" type="number" min="0" step="any" inputmode="decimal"></label><label class="field"><span>Unidade</span><select name="embalagem_unidade"></select></label></div><p class="meta" id="quickUnitPrice"></p><label class="field"><span>Mercado (opcional)</span><select name="mercado_id"><option value="">Não informar</option></select></label><label class="field"><span>Data da compra</span><input name="data_compra" type="date" required></label><label class="field"><span>Observação</span><textarea name="observacao" rows="2" maxlength="300"></textarea></label><div class="dialog-actions"><button type="button" class="button secondary" data-close-dialog="quickPurchaseDialog">Cancelar</button><button id="saveQuickPurchaseButton" type="submit" class="button">Registrar compra</button></div></form></dialog>
+
+<dialog id="settingsDialog" class="sheet-dialog">
+  <div class="dialog-head"><div><span class="section-kicker">Administração</span><h2>Configurações</h2></div><button type="button" class="icon-button" data-close-dialog="settingsDialog"><span class="material-symbols-rounded">close</span></button></div>
+  <form id="settingsForm"><div id="settingsError" class="form-error hidden"></div><label class="field"><span>Orçamento mensal</span><input name="ORCAMENTO_MENSAL" type="number" min="0" step="0.01"></label><label class="field"><span>Mercado padrão</span><select name="MERCADO_PADRAO"><option value="">Nenhum</option></select></label><label class="field"><span>Próxima compra</span><input name="PROXIMA_COMPRA" type="date"></label><label class="switch-row"><span><b>Lista automática <button type="button" class="help-button" data-help="smart_list" aria-label="Ajuda: lista automática">?</button></b><small>Ativar regras de estoque</small></span><input name="LISTA_AUTOMATICA" type="checkbox" role="switch"></label><label class="switch-row"><span><b>Mostrar preços</b><small>Exibir valores no estoque</small></span><input name="MOSTRAR_PRECOS" type="checkbox" role="switch"></label><label class="switch-row"><span><b>Previsões <button type="button" class="help-button" data-help="recurrence_forecast" aria-label="Ajuda: previsões">?</button></b><small>Exige 2 compras do produto com 7+ dias entre elas</small></span><input name="PREVISAO_ATIVA" type="checkbox" role="switch"></label><details class="feature-flags"><summary><b>Recursos</b> <button type="button" class="help-button" data-help="feature_flags" aria-label="Ajuda: recursos">?</button> <small class="muted">ligar/desligar sem nova implantação</small></summary><div id="featureFlags"></div></details><button id="saveSettingsButton" class="button full-width" type="submit">Salvar configurações</button></form>
+  <div class="settings-section"><div class="section-heading"><div><span class="section-kicker">Opcional</span><h3>Orçamento por categoria <button type="button" class="help-button" data-help="budget" aria-label="Ajuda: orçamento e projeção">?</button></h3></div></div><form id="categoryBudgetForm"><div id="categoryBudgetError" class="form-error hidden"></div><p class="meta">Deixe vazio para não limitar. A Home mostra o uso do mês e destaca a partir de 80%.</p><div id="categoryBudgetFields" class="budget-fields"></div><button id="saveCategoryBudgetsButton" class="button secondary full-width" type="submit">Salvar orçamentos</button></form></div>
+  <div class="settings-section"><div class="section-heading"><h3>Mercados</h3><button class="text-button" data-action="new-market">Adicionar</button></div><div id="settingsMarkets"></div></div>
+  <div class="settings-section"><div class="section-heading"><h3>Categorias</h3><button class="text-button" data-action="new-category">Adicionar</button></div><div id="settingsCategories"></div></div>
+  <div class="settings-section"><div class="section-heading"><div><span class="section-kicker">Opcional</span><h3>Fontes gratuitas de fallback <button type="button" class="help-button" data-help="free_sources" aria-label="Ajuda: fontes gratuitas">?</button></h3></div></div>
+    <p class="meta">Usadas só quando a fonte principal não traz dados. Chaves ficam guardadas no script, nunca na planilha.</p>
+    <form id="integrationsForm"><div id="integrationsError" class="form-error hidden"></div>
+      <label class="field"><span>Token do Cosmos (Bluesoft) — base brasileira de códigos</span><input name="cosmos_token" type="password" autocomplete="off" placeholder="Cole o token gratuito"></label>
+      <p class="integration-status" id="integrationCosmosStatus"></p>
+      <label class="switch-row"><span><b>UPCitemdb</b><small id="integrationUpcStatus">Última tentativa para códigos desconhecidos (sem cadastro)</small></span><input name="upcitemdb_enabled" type="checkbox" role="switch"></label>
+      <label class="switch-row"><span><b>Leitura de cupom por IA (Gemini) <button type="button" class="help-button" data-help="gemini" aria-label="Ajuda: Gemini e privacidade">?</button></b><small>Plano gratuito do Google AI Studio. O Google pode usar o conteúdo enviado para melhorar seus produtos.</small></span><input name="gemini_enabled" type="checkbox" role="switch"></label>
+      <div class="form-grid"><label class="field"><span>Chave da API Gemini</span><input name="gemini_key" type="password" autocomplete="off" placeholder="Cole a chave gratuita"></label><label class="field"><span>Modelo</span><input name="gemini_model" autocomplete="off" placeholder="gemini-flash-lite-latest"></label></div>
+      <p class="integration-status" id="integrationGeminiStatus"></p>
+      <div class="dialog-actions wrap"><button type="button" class="text-button hidden" id="clearCosmosButton" data-action="integration-clear" data-key="cosmos">Remover token do Cosmos</button><button type="button" class="text-button hidden" id="clearGeminiButton" data-action="integration-clear" data-key="gemini">Remover chave do Gemini</button><button id="saveIntegrationsButton" class="button" type="submit">Salvar fontes</button></div>
+    </form>
+  </div>
+  <div class="settings-section"><div class="section-heading"><div><span class="section-kicker">Sistema</span><h3>Diagnóstico <button type="button" class="help-button" data-help="diagnostics" aria-label="Ajuda: diagnóstico">?</button></h3></div><button class="text-button" data-action="run-diagnostics">Executar</button></div><div id="settingsDiagnostics"></div></div>
+  <button class="button secondary full-width" data-action="show-archived">Ver itens arquivados</button>
+  <div class="form-grid" style="margin-top:10px"><button class="button secondary" data-action="create-backup">Criar backup agora</button><button class="button secondary" data-action="enable-weekly-backup">Ativar backup semanal</button></div><p class="meta help-inline">O que o backup copia? <button type="button" class="help-button" data-help="backup" aria-label="Ajuda: backup">?</button></p>
+  <div class="settings-section danger-zone"><div class="section-heading"><div><span class="section-kicker">Sistema</span><h3>Redefinições <button type="button" class="help-button" data-help="resets" aria-label="Ajuda: redefinições">?</button></h3></div></div><p class="meta">Restaure preferências ou apague os dados mantendo as categorias.</p><div class="reset-actions"><button class="button secondary full-width" data-action="reset-preferences">REDEFINIR PREDEFINIÇÕES</button><button class="button danger full-width" data-action="open-full-reset">REDEFINIR TUDO</button></div></div>
+</dialog>
+
+<dialog id="promptDialog" class="sheet-dialog compact"><form id="promptForm" method="dialog"><div class="dialog-head"><h2 id="promptTitle"></h2><button type="button" class="icon-button" data-close-dialog="promptDialog"><span class="material-symbols-rounded">close</span></button></div><input type="hidden" name="kind"><input type="hidden" name="id"><label class="field"><span>Nome</span><input name="name" required maxlength="100"></label><label class="field category-extra"><span>Ícone (Material Symbol)</span><input name="icon" maxlength="50" placeholder="category"></label><label class="field market-extra"><span>Observação</span><input name="note" maxlength="200"></label><label class="switch-row market-extra"><span><b>Favorito</b><small>Usar como mercado preferencial</small></span><input name="favorite" type="checkbox" role="switch"></label><div class="dialog-actions"><button type="button" id="archivePromptButton" class="button danger ghost hidden" data-action="archive-managed">Arquivar</button><button type="submit" class="button">Salvar</button></div></form></dialog>
+
+<dialog id="marketDialog" class="sheet-dialog compact"><form id="marketForm"><div class="dialog-head"><h2 id="marketDialogTitle">Novo mercado</h2><button type="button" class="icon-button" data-close-dialog="marketDialog"><span class="material-symbols-rounded">close</span></button></div><div id="marketFormError" class="form-error hidden"></div><input type="hidden" name="mercado_id"><label class="field"><span>Nome</span><input name="mercado" required maxlength="100" autocomplete="organization"></label><label class="field"><span>Observação</span><textarea name="observacao" rows="2" maxlength="300"></textarea></label><label class="switch-row"><span><b>Favorito</b></span><input name="favorito" type="checkbox" role="switch"></label><label class="switch-row"><span><b>Usar como mercado preferencial</b></span><input name="usar_como_padrao" type="checkbox" role="switch"></label><div class="dialog-actions"><button type="button" id="archiveMarketButton" class="button danger ghost hidden" data-action="archive-market-dialog">Arquivar</button><button type="button" class="button secondary" data-close-dialog="marketDialog">Cancelar</button><button id="saveMarketButton" type="submit" class="button">Salvar</button></div></form></dialog>
+
+<dialog id="detailsDialog" class="sheet-dialog"><div class="dialog-head"><h2 id="detailsTitle">Detalhes</h2><button type="button" class="icon-button" data-close-dialog="detailsDialog"><span class="material-symbols-rounded">close</span></button></div><div id="detailsContent"></div></dialog>
+
+<dialog id="confirmDialog" class="confirm-dialog"><form method="dialog"><div class="confirm-icon"><span class="material-symbols-rounded">warning</span></div><h2 id="confirmTitle">Confirmar ação</h2><p id="confirmText"></p><button type="button" id="confirmHelp" class="text-button help-link" data-help="" hidden>Entenda as opções</button><div class="dialog-actions"><button value="cancel" id="confirmCancelButton" class="button secondary">Cancelar</button><button id="confirmButton" value="confirm" class="button danger">Confirmar</button></div></form></dialog>
+
+<dialog id="resetAllDialog" class="sheet-dialog compact"><div class="dialog-head"><div><span class="section-kicker">Ação irreversível</span><h2>Redefinir tudo</h2></div><button class="icon-button" data-close-dialog="resetAllDialog"><span class="material-symbols-rounded">close</span></button></div><div class="danger-notice"><p>Esta ação apagará todos os produtos, mercados, lista, compras, sessões, movimentações, códigos de barras, aliases, importações e configurações.</p><p><b>As categorias serão preservadas.</b></p><p>Esta ação não pode ser desfeita.</p></div><label class="field"><span>Digite REDEFINIR para continuar</span><input id="resetConfirmationInput" autocomplete="off" spellcheck="false"></label><div class="dialog-actions"><button class="button secondary" data-close-dialog="resetAllDialog">Cancelar</button><button id="confirmFullResetButton" class="button danger" data-action="confirm-full-reset" disabled>Apagar todos os dados</button></div></dialog>
+
+<dialog id="resetBackupDialog" class="sheet-dialog compact"><div class="dialog-head"><h2>Backup antes do reset</h2><button class="icon-button" data-close-dialog="resetBackupDialog"><span class="material-symbols-rounded">close</span></button></div><p>Criar backup antes de continuar?</p><div id="resetBackupError" class="form-error hidden"></div><div class="reset-actions"><button class="button" data-action="execute-full-reset" data-backup="true">Criar backup e redefinir</button><button class="button danger ghost" data-action="execute-full-reset" data-backup="false">Redefinir sem backup</button><button class="button secondary" data-close-dialog="resetBackupDialog">Cancelar</button></div></dialog>
+
+<dialog id="marketAddDialog" class="sheet-dialog compact"><form id="marketAddForm"><div class="dialog-head"><div><span class="section-kicker">Modo mercado</span><h2>Adicionar produto</h2></div><button type="button" class="icon-button" data-close-dialog="marketAddDialog" aria-label="Fechar"><span class="material-symbols-rounded">close</span></button></div>
+  <p class="meta">Para itens que você pegou e não estavam na lista. Ao finalizar a compra, entram no estoque.</p>
+  <div id="marketAddError" class="form-error hidden"></div>
+  <div class="field full autocomplete"><label for="marketAddSearch"><span>Produto</span></label><input id="marketAddSearch" autocomplete="off" placeholder="Buscar produto cadastrado" role="combobox" aria-autocomplete="list" aria-controls="marketAddResults"><div id="marketAddResults" class="suggestions hidden" role="listbox"></div></div>
+  <input type="hidden" name="produto_id">
+  <p id="marketAddSelected" class="meta"></p>
+  <div class="form-grid"><label class="field"><span>Quantidade</span><input name="quantidade" type="number" min="0.01" step="any" value="1" inputmode="decimal" required></label><label class="field"><span>Preço unitário</span><input name="preco_unitario" type="number" min="0" step="0.01" inputmode="decimal" placeholder="R$ 0,00"></label></div>
+  <div class="dialog-actions"><button type="button" class="button secondary" data-action="market-add-new-product"><span class="material-symbols-rounded">add</span>Cadastrar novo</button><button id="marketAddButton" type="submit" class="button">Adicionar ao carrinho</button></div>
+</form></dialog>
+
+<dialog id="discardDialog" class="sheet-dialog compact"><form id="discardForm" method="dialog">
+  <div class="dialog-head"><div><span class="section-kicker">Desperdício</span><h2 id="discardTitle">Descartar</h2></div><button type="button" class="icon-button" data-close-dialog="discardDialog" aria-label="Fechar"><span class="material-symbols-rounded">close</span></button></div>
+  <input type="hidden" name="produto_id"><div id="discardError" class="form-error hidden"></div>
+  <div class="form-grid"><label class="field"><span id="discardQuantityLabel">Quantidade</span><input name="quantidade" type="number" min="1" step="1" value="1" inputmode="decimal" required></label><label class="field"><span>Motivo</span><select name="motivo"></select></label></div>
+  <label class="field"><span>Observação</span><input name="observacao" maxlength="200"></label>
+  <p class="meta">Sai do estoque como PERDA (não conta como consumo). O valor estimado usa o último preço pago.</p>
+  <div class="dialog-actions"><button type="button" class="button secondary" data-close-dialog="discardDialog">Cancelar</button><button id="discardButton" class="button danger" type="submit">Descartar</button></div>
+</form></dialog>
+
+<dialog id="basketsDialog" class="sheet-dialog"><div class="dialog-head"><div><span class="section-kicker">Modelos de compra</span><h2>Cestas <button type="button" class="help-button" data-help="baskets" aria-label="Ajuda: cestas">?</button></h2></div><button class="icon-button" data-close-dialog="basketsDialog" aria-label="Fechar"><span class="material-symbols-rounded">close</span></button></div>
+  <label class="switch-row"><span><b>Descontar o que já tem em casa</b><small>Adiciona só a diferença para a quantidade da cesta</small></span><input id="basketDiscount" type="checkbox" role="switch" checked></label>
+  <label class="switch-row"><span><b>Incluir itens opcionais</b><small>Desligue para adicionar só os obrigatórios</small></span><input id="basketOptional" type="checkbox" role="switch" checked></label>
+  <div id="basketsList"></div>
+  <button class="button full-width" data-action="new-basket"><span class="material-symbols-rounded">add</span>Nova cesta</button>
+</dialog>
+
+<dialog id="basketEditorDialog" class="sheet-dialog"><form id="basketForm" method="dialog">
+  <div class="dialog-head"><div><span class="section-kicker">Cesta</span><h2 id="basketEditorTitle">Nova cesta</h2></div><button type="button" class="icon-button" data-close-dialog="basketEditorDialog" aria-label="Fechar"><span class="material-symbols-rounded">close</span></button></div>
+  <input type="hidden" name="cesta_id"><div id="basketError" class="form-error hidden"></div>
+  <label class="field"><span>Nome</span><input name="nome" required maxlength="60" placeholder="Compra mensal"></label>
+  <div id="basketItems"></div>
+  <button type="button" class="button secondary full-width" data-action="basket-add-row"><span class="material-symbols-rounded">add</span>Adicionar produto</button>
+  <div class="dialog-actions"><button type="button" id="archiveBasketButton" class="button danger ghost hidden" data-action="archive-basket">Arquivar</button><button id="saveBasketButton" class="button" type="submit">Salvar cesta</button></div>
+</form></dialog>
+

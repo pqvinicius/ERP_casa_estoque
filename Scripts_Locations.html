@@ -1,0 +1,86 @@
+<script>
+/**
+ * Locais da casa (v4.5): Estoque › Locais.
+ * Grade de locais (Despensa, Geladeira…) com total de itens e quantos estão acabando; ao abrir um local,
+ * "Acabando aqui" (abaixo do mínimo / próximo do mínimo) e "Disponível", com os mesmos botões +/− do estoque.
+ * Usa apenas PRODUTOS.local_estoque e o status já calculado (nenhuma chamada ao servidor).
+ * buildLocationIndex() é lógica pura (testada em Node); o restante só roda no navegador.
+ */
+const NO_LOCATION_KEY='__none';
+const LOCATION_ICONS=[[/geladeira|refrigerador/,'kitchen'],[/freezer|congelador/,'ac_unit'],[/despensa|armário|armario|prateleira/,'shelves'],[/banheiro/,'bathroom'],[/lavanderia|área de serviço|area de servico/,'local_laundry_service'],[/cozinha/,'countertops'],[/quarto/,'bed'],[/garagem/,'garage'],[/fruteira|bancada/,'nutrition']];
+
+function locationKeyOf(product){return String(product?.local_estoque||'').trim()||NO_LOCATION_KEY;}
+function locationIcon(name,key){if(key===NO_LOCATION_KEY)return 'help';const lower=String(name||'').toLocaleLowerCase('pt-BR');const hit=LOCATION_ICONS.find(([pattern])=>pattern.test(lower));return hit?hit[1]:'inventory_2';}
+/** Quanto do mínimo ainda resta (0 = zerado). Ordena "acabando" do mais crítico para o menos crítico. */
+function minimumRatio(product){const min=Number(product.estoque_minimo)||0,stock=Number(product.estoque_atual)||0;return min>0?stock/min:stock>0?1:0;}
+
+/**
+ * Agrupa os produtos por local. Cada local: {key, name, icon, total, low, warning, zero, ending[], available[]}.
+ * ending = status low|warning (low primeiro, depois menor fração do mínimo); available = o resto, por nome.
+ * Ordem dos locais: mais itens acabando primeiro, depois nome; "Sem local" sempre por último.
+ */
+function buildLocationIndex(products){
+  const map={};
+  (products||[]).forEach(product=>{
+    const key=locationKeyOf(product),entry=map[key]||(map[key]={key,name:key===NO_LOCATION_KEY?'Sem local':key,total:0,low:0,warning:0,zero:0,ending:[],available:[]});
+    entry.total++;if(product.stock_status==='low')entry.low++;if(product.stock_status==='warning')entry.warning++;if(!(Number(product.estoque_atual)>0))entry.zero++;
+    (product.stock_status==='low'||product.stock_status==='warning'?entry.ending:entry.available).push(product);
+  });
+  const byName=(a,b)=>String(a.produto).localeCompare(String(b.produto),'pt-BR');
+  return Object.values(map).map(entry=>{
+    entry.ending.sort((a,b)=>(a.stock_status==='low'?0:1)-(b.stock_status==='low'?0:1)||minimumRatio(a)-minimumRatio(b)||byName(a,b));
+    entry.available.sort(byName);entry.icon=locationIcon(entry.name,entry.key);return entry;
+  }).sort((a,b)=>(a.key===NO_LOCATION_KEY)-(b.key===NO_LOCATION_KEY)||(b.low+b.warning)-(a.low+a.warning)||a.name.localeCompare(b.name,'pt-BR'));
+}
+/** Filtra os produtos de um local pela busca (nome), preservando contagens do local inteiro. */
+function filterLocationProducts(entry,search){
+  const query=String(search||'').trim().toLocaleLowerCase('pt-BR');if(!query)return entry;
+  const match=product=>String(product.produto).toLocaleLowerCase('pt-BR').includes(query);
+  return {...entry,ending:entry.ending.filter(match),available:entry.available.filter(match)};
+}
+
+if(typeof module!=='undefined')module.exports={buildLocationIndex,filterLocationProducts,locationKeyOf,locationIcon,NO_LOCATION_KEY};
+
+/* ------------------------------ DOM (somente navegador) ------------------------------ */
+/** Alterna Produtos | Locais na aba Estoque (chamado por renderStock). Devolve true se a aba Locais está ativa. */
+  function renderStockTabs(){
+    const locations=State.stockTab==='locations';
+    $$('[data-stock-tab]').forEach(button=>button.classList.toggle('active',button.dataset.stockTab===(locations?'locations':'products')));
+    $('#stockProductsPane').classList.toggle('hidden',locations);$('#locationsPane').classList.toggle('hidden',!locations);
+    $('[data-action=toggle-stock-filters]').classList.toggle('hidden',locations);if(locations)$('#stockFilters').classList.add('hidden');
+    $('#stockSearch').placeholder=locations?(State.stockLocation?'Buscar neste local':'Buscar local'):'Buscar produto';
+    return locations;
+  }
+
+  function renderLocations(){
+    const index=buildLocationIndex(State.data.products),search=$('#stockSearch')?.value||'',box=$('#locationsPane');
+    if(State.stockLocation&&!index.some(entry=>entry.key===State.stockLocation))State.stockLocation=null;
+    if(State.stockLocation){box.innerHTML=locationDetailHtml(filterLocationProducts(index.find(entry=>entry.key===State.stockLocation),search),search);return;}
+    if(!index.length){box.innerHTML=emptyState('shelves','Nenhum produto cadastrado');return;}
+    const hasLocal=index.some(entry=>entry.key!==NO_LOCATION_KEY),query=search.trim().toLocaleLowerCase('pt-BR');
+    const visible=query?index.filter(entry=>entry.name.toLocaleLowerCase('pt-BR').includes(query)||[...entry.ending,...entry.available].some(p=>String(p.produto).toLocaleLowerCase('pt-BR').includes(query))):index;
+    box.innerHTML=(hasLocal?'':`<p class="meta location-tip">Defina o <b>Local</b> no cadastro de cada produto (Despensa, Geladeira, Banheiro…) para ver o estoque por cômodo.</p>`)
+      +`<p class="meta location-tip">Produtos agrupados pelo local do cadastro. ${helpButton('locations','locais da casa')}</p>`+(visible.length?`<div class="location-grid">${visible.map(locationCardHtml).join('')}</div>`:emptyState('search_off','Nenhum local encontrado'));
+  }
+
+  function locationCardHtml(entry){
+    const ending=entry.low+entry.warning;
+    return `<button class="location-card ${entry.low?'has-low':ending?'has-warning':''}" data-action="open-location" data-key="${esc(entry.key)}"><span class="category-icon"><span class="material-symbols-rounded">${esc(entry.icon)}</span></span><span class="product-copy"><b>${esc(entry.name)}</b><span class="meta">${entry.total} ${entry.total===1?'item':'itens'}</span><span class="location-badges">${entry.low?`<i class="location-badge low">${entry.low} abaixo do mínimo</i>`:''}${entry.warning?`<i class="location-badge warning">${entry.warning} perto do mínimo</i>`:''}${ending?'':'<i class="location-badge ok">tudo ok</i>'}</span></span></button>`;
+  }
+
+  function locationDetailHtml(entry,search){
+    const ending=entry.low+entry.warning;
+    return `<div class="location-head"><button class="icon-button" data-action="close-location" aria-label="Voltar aos locais"><span class="material-symbols-rounded">arrow_back</span></button><div><span class="section-kicker">Local</span><h2>${esc(entry.name)}</h2></div></div>
+      <div class="location-kpis"><span><b>${entry.total}</b> ${entry.total===1?'item':'itens'}</span><span class="${ending?'warn':''}"><b>${ending}</b> acabando</span><span class="${entry.zero?'bad':''}"><b>${entry.zero}</b> zerado${entry.zero===1?'':'s'}</span></div>
+      <div class="group-title">Acabando aqui (${entry.ending.length})</div>${entry.ending.length?entry.ending.map(p=>productCard(p,{hideLocal:true})).join(''):`<p class="meta location-empty">${search?'Nenhum item acabando com essa busca.':'Nada acabando neste local.'}</p>`}
+      <div class="group-title">Disponível (${entry.available.length})</div>${entry.available.length?entry.available.map(p=>productCard(p,{hideLocal:true})).join(''):`<p class="meta location-empty">${search?'Nenhum item com essa busca.':'Nenhum item com estoque saudável.'}</p>`}`;
+  }
+
+if(typeof document!=='undefined')document.addEventListener('click',event=>{
+    const button=event.target.closest('[data-stock-tab],[data-action=open-location],[data-action=close-location]');if(!button)return;
+    if(button.dataset.stockTab){State.stockTab=button.dataset.stockTab;State.stockLocation=null;$('#stockSearch').value='';}
+    else if(button.dataset.action==='open-location'){State.stockLocation=button.dataset.key;$('#stockSearch').value='';}
+    else if(button.dataset.action==='close-location')State.stockLocation=null;
+    renderStock();window.scrollTo?.({top:0});
+  });
+</script>

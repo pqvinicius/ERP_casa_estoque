@@ -1,0 +1,105 @@
+<script>
+/**
+ * Inteligência exibida (dados vêm prontos do backend: Stats.gs + Insights.gs).
+ * Home: projeção do mês e orçamentos por categoria. Produto: Price Intelligence e preço por mercado com amostra.
+ * Compra: contexto (ticket e categorias vs. mediana). Configurações: orçamento por categoria.
+ */
+const BAND_LABEL={BAIXO:'Faixa histórica: BAIXO',NORMAL:'Faixa histórica: NORMAL',ALTO:'Faixa histórica: ALTO',INSUFICIENTE:'Histórico insuficiente (menos de 4 preços em 6 meses)'};
+
+function intelByProduct(id){return (State.data.product_intel||[]).find(item=>String(item.produto_id)===String(id))||null;}
+
+/** Linha da projeção no hero (ritmo histórico quando há ≥ 2 meses; senão linear, rotulada). */
+function projectionHtml(){
+  const p=State.data.projection;if(!p||!feature('CATEGORY_BUDGET')||!(number(p.valor)>0))return '';
+  const budget=number(State.data.summary.orcamento_mensal),over=budget&&p.valor>budget;
+  const pacing=p.metodo==='HISTORICO'?`<br><small>No dia ${p.dia} você normalmente já gastou ${p.tipico_pct}% do mês${p.atual_pct!==''?` · este mês: ${p.atual_pct}% de um mês típico (${money(p.mes_tipico)})`:''}.</small>`:'<br><small>Projeção simples (ritmo linear): ainda há menos de 2 meses de histórico.</small>';
+  return `<div class="projection ${over?'over':''}"><span>Projeção do mês ${helpButton('budget','projeção do mês')}</span><b>~${money(p.valor)}</b>${pacing}</div>`;
+}
+
+function renderCategoryBudgets(){
+  const box=$('#categoryBudgets');if(!box)return;
+  const budgets=State.data.category_budgets||[];
+  if(!feature('CATEGORY_BUDGET')||!budgets.length){box.innerHTML='';return;}
+  box.innerHTML=`<div class="chart-card"><div class="row"><h3>Orçamento por categoria ${helpButton('budget','orçamento e projeção')}</h3><button class="text-button" data-action="open-category-budgets">Editar</button></div>${budgets.map(b=>`<div class="budget-row ${b.percentual>=100?'over':b.percentual>=80?'warn':''}"><div class="row"><span>${esc(b.categoria)}</span><small>${money(b.gasto)} / ${money(b.orcamento)} · <b>${Math.round(b.percentual)}%</b></small></div><div class="budget-track small"><i style="width:${Math.min(100,b.percentual)}%"></i></div></div>`).join('')}<p class="meta">Gasto do mês por categoria, atualizado após cada compra registrada.</p></div>`;
+}
+
+/** Card de preço do produto (exemplo: "Último R$ 19,90 · R$ 39,80/kg · mediana 6m R$ 43,20/kg · BAIXO · ↓7,9%"). */
+function priceIntelHtml(intel,productName){
+  if(!intel||!feature('PRICE_INTEL'))return '';
+  const unit=intel.por_unidade?intel.unidade:'',fmt=value=>value===''||value==null?'—':unit?formatUnitPrice(value,unit):money(value);
+  const change=intel.variacao_pct===''?'':`<span class="${number(intel.variacao_pct)>0?'up':'down'}">${number(intel.variacao_pct)>0?'↑':'↓'} ${Math.abs(number(intel.variacao_pct)).toFixed(1).replace('.',',')}% vs compra anterior</span>`;
+  const vsMedian=intel.vs_mediana_pct===''?'':`${number(intel.vs_mediana_pct)>0?'+':''}${number(intel.vs_mediana_pct).toFixed(1).replace('.',',')}% vs mediana de 6 meses`;
+  return `<div class="price-intel band-${esc(intel.faixa)}"><small>${esc(productName||'')} ${helpButton('price_intel','entendendo seus preços')}</small>
+    <div class="row"><span>Último preço pago</span><b>${money(intel.ultimo_pago)}</b></div>
+    ${unit?`<div class="row"><span>Preço normalizado</span><b>${fmt(intel.referencia)}</b></div>`:''}
+    <div class="row"><span>Mediana 6 meses</span><b>${fmt(intel.mediana_6m)}</b></div>
+    <div class="row muted"><span>Mediana 3 m · 12 m</span><span>${fmt(intel.mediana_3m)} · ${fmt(intel.mediana_12m)}</span></div>
+    <div class="row muted"><span>Mínimo recente (3 m)</span><span>${fmt(intel.minimo_3m)}</span></div>
+    <p class="band">${esc(BAND_LABEL[intel.faixa]||intel.faixa)}${vsMedian?` · ${esc(vsMedian)}`:''}</p>
+    <p class="meta">${change}${change?' · ':''}${intel.observacoes_6m} preço(s) em 6 meses · ${intel.compras} compra(s) no total. Janela móvel: preços antigos não distorcem a faixa.</p></div>`;
+}
+
+/** Preço por mercado: mediana 6 meses + último, sempre com a amostra; nunca afirma "mais barato" com amostra pequena. */
+function marketPricesHtml(markets,unit){
+  if(!markets?.length||!feature('PRICE_INTEL'))return '';
+  const fmt=value=>value===''||value==null?'—':unit?formatUnitPrice(value,unit):money(value),reliable=markets.filter(m=>m.confiavel);
+  const note=reliable.length>=2?`Com amostra suficiente (≥ 3 preços em 6 meses), a menor mediana está em <b>${esc(reliable[0].mercado)}</b>.`:'Amostra ainda pequena para dizer qual mercado é mais barato (é preciso ≥ 3 preços em 6 meses em pelo menos 2 mercados).';
+  return `<div class="section-heading"><h3>Preço por mercado${unit?` <small class="muted">/${esc(unit)}</small>`:''}</h3></div>${markets.map(m=>`<div class="manage-row"><span>${esc(m.mercado)}<br><small class="muted">mediana 6m ${fmt(m.mediana_6m)} · ${m.observacoes_6m} obs. em 6 m (${m.observacoes} no total)${m.confiavel?'':' · amostra pequena'}</small></span><b>${fmt(m.ultimo)}</b></div>`).join('')}<p class="meta">${note} Valor à direita: último preço.</p>`;
+}
+
+/** Contexto da compra recém-registrada: só informa, sem alarmismo. */
+function purchaseContextHtml(context){
+  if(!context)return '';
+  if(!context.suficiente)return `<p class="meta">Contexto do gasto aparece após ${3-number(context.compras_base)} compra(s) a mais.</p>`;
+  const change=number(context.variacao_pct),text=Math.abs(change)<10?'dentro do habitual':`${Math.abs(change).toFixed(0)}% ${change>0?'maior':'menor'} que o habitual`;
+  return `<div class="chart-card"><h3>Contexto</h3><div class="manage-row"><span>Seu ticket mediano (12 meses)</span><b>${money(context.ticket_mediano)}</b></div><p class="meta">Esta compra foi ${text}.</p>${context.categorias.map(c=>`<div class="manage-row"><span>${esc(c.categoria)}<br><small class="muted">mediana por compra ${money(c.mediana)}</small></span><b>${money(c.gasto)} <small class="muted">(+${number(c.variacao_pct).toFixed(0)}%)</small></b></div>`).join('')}</div>`;
+}
+
+function renderCategoryBudgetSettings(){
+  const box=$('#categoryBudgetFields');if(!box)return;
+  const current=Object.fromEntries((State.data.category_budgets||[]).map(b=>[b.categoria_id,b.orcamento]));
+  box.innerHTML=State.data.categories.map(c=>`<label class="field inline"><span>${esc(c.categoria)}</span><input name="${esc(c.categoria_id)}" type="number" min="0" step="0.01" inputmode="decimal" placeholder="sem limite" value="${current[c.categoria_id]||number(c.orcamento_mensal)||''}"></label>`).join('');
+}
+
+async function submitCategoryBudgets(form){
+  const payload={};$$('input',form).forEach(input=>{payload[input.name]=input.value;});
+  const result=await runMutation($('#saveCategoryBudgetsButton'),'saveCategoryBudgets',[payload],{errorBox:'categoryBudgetError'});
+  if(!result)return;State.data.categories=result.categories;State.data.category_budgets=result.category_budgets;renderCategoryBudgets();renderCategoryBudgetSettings();toast('Orçamentos por categoria salvos');
+}
+
+/** Consumo aparente nos detalhes: cobertura, data provável de falta, risco até a próxima compra e sugestão. */
+function consumptionHtml(plan,product){
+  if(!plan||!feature('CONSUMPTION'))return '';
+  if(!plan.disponivel)return `<div class="chart-card"><h3>Consumo ${helpButton('consumption','consumo e cobertura')}</h3><p class="meta">Ainda sem histórico suficiente (são necessárias 2 compras com pelo menos 7 dias de intervalo). ${esc(plan.aviso||'')}</p></div>`;
+  const profile=stockProfile(product||{}),unit=esc(unitLabel(profile.unidade_estoque||'un',2)),source={PROXIMA_COMPRA:'data planejada',CADENCIA:'seu ritmo de compras',PADRAO:'padrão de 7 dias'}[plan.horizonte?.fonte]||'';
+  return `<div class="chart-card consumption ${plan.risco?'risk':''}"><h3>Consumo ${helpButton('consumption','consumo e cobertura')}</h3>
+    <div class="manage-row"><span>Estoque</span><b>${esc(stockLabel(product||{}))}${packagesHint(product||{})?` <small class="muted">${esc(packagesHint(product||{}))}</small>`:''}</b></div>
+    <div class="manage-row"><span>Consumo aparente</span><b>${number(plan.consumo_diario).toLocaleString('pt-BR',{maximumFractionDigits:2})} ${unit}/dia</b></div>
+    <div class="manage-row"><span>Cobertura</span><b>~${Math.round(plan.cobertura_dias)} dias${plan.falta_em?` <small class="muted">(até ${formatDate(plan.falta_em)})</small>`:''}</b></div>
+    <div class="manage-row"><span>Próxima compra</span><b>~${plan.horizonte_dias} dias <small class="muted">(${esc(source)})</small></b></div>
+    <div class="manage-row"><span>Risco</span><b>${plan.risco?'Pode faltar antes da próxima compra':'Deve durar até a próxima compra'}</b></div>
+    ${plan.risco&&plan.necessidade?`<div class="manage-row"><span>Sugestão</span><b>Comprar ${esc(purchaseLabel(product||{},plan.comprar||toPurchaseQuantity(product||{},plan.necessidade)))} <small class="muted">(faltam ${esc(stockLabel(product||{},plan.necessidade))})</small></b></div>`:''}
+    <p class="meta">${plan.intervalo_mediano!==''?`Intervalo mediano entre compras: ${Math.round(plan.intervalo_mediano)} dias · `:''}${plan.quantidade_mediana?`quantidade mediana: ${plan.quantidade_mediana} · `:''}${esc(plan.aviso)}</p></div>`;
+}
+
+/** Comparador de cesta: estimativa por mercado com cobertura explícita; ranking só pela cesta comum (≥ 3 produtos). */
+async function openBasketComparison(button){
+  if(!State.data.list.length){toast('A lista está vazia.','error');return;}
+  setButtonLoading(button,true);
+  try{
+    const started=performance.now(),data=await server('compareBasket',{},opts({timeout:30000}));Perf.record('compareBasket',performance.now()-started);
+    $('#detailsTitle').textContent='Comparar mercados';
+    if(!data.mercados.length){$('#detailsContent').innerHTML=emptyState('compare_arrows','Sem histórico suficiente','Ainda não há preços desta lista em nenhum mercado nos últimos 6 meses.');openDialog('detailsDialog');return;}
+    const common=data.cesta_comum;
+    const ranking=common.suficiente?`<div class="chart-card"><h3>Cesta comum (${common.produtos} produtos com preço em todos)</h3>${common.ranking.map((r,i)=>`<div class="manage-row"><span>${i===0?'<b>':''}${esc(r.mercado)}${i===0?'</b>':''}</span><b>${money(r.cesta_comum)}</b></div>`).join('')}${common.economia>0?`<p class="meta">Diferença entre o mais barato e o mais caro nesta cesta: <b>${money(common.economia)}</b>.</p>`:''}</div>`:`<p class="meta">Comparação justa indisponível: só ${common.produtos} produto(s) têm preço em todos os mercados (mínimo ${3}).</p>`;
+    $('#detailsContent').innerHTML=`${ranking}<div class="section-heading"><h3>Estimativa da lista por mercado ${helpButton('market_compare','comparar mercados')}</h3></div>${data.mercados.map(m=>`<div class="manage-row"><span>${esc(m.mercado)}<br><small class="muted">baseada em ${m.cobertos} de ${m.total_itens} produtos · ${m.observacoes} preço(s)${m.sem_historico.length?` · sem histórico: ${esc(m.sem_historico.slice(0,4).join(', '))}${m.sem_historico.length>4?'…':''}`:''}</small></span><b>${money(m.estimativa)}</b></div>`).join('')}${data.sem_historico_algum.length?`<p class="meta">${data.sem_historico_algum.length} produto(s) sem histórico em nenhum mercado: ${esc(data.sem_historico_algum.slice(0,6).join(', '))}.</p>`:''}<p class="meta">${esc(data.aviso)} Estimativas com coberturas diferentes não são comparáveis entre si — use a cesta comum.</p>`;
+    openDialog('detailsDialog');
+  }finally{setButtonLoading(button,false);}
+}
+
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-action]'),action=button?.dataset.action;
+  if(action==='compare-basket')await openBasketComparison(button).catch(error=>toast(error.message,'error'));
+  if(action==='open-category-budgets'){renderSettings();openDialog('settingsDialog');setTimeout(()=>$('#categoryBudgetForm')?.scrollIntoView({block:'start'}),60);}
+});
+</script>

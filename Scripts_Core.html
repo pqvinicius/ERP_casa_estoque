@@ -1,0 +1,120 @@
+<script>
+'use strict';
+/* Estado em memória: fonte de renderização. Mutations aplicam DELTAS devolvidos pelo backend (nunca getAppData). */
+const State={data:null,view:'home',listTab:'list',listCategory:'ALL',marketCategory:'ALL',pendingMarketAdd:null,category:'ALL',historyTab:'purchases',market:{items:{}},importDraft:null,pendingOcrItem:null,pendingBarcodeImportId:null,pendingBarcode:null,aliases:null,camera:null};
+const Titles={home:'Início',stock:'Estoque',list:'Lista de compras',market:'Modo mercado',history:'Histórico'};
+const $=(selector,root=document)=>root.querySelector(selector);
+const $$=(selector,root=document)=>Array.from(root.querySelectorAll(selector));
+const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[char]));
+const money=value=>Number(value||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const number=value=>Number.isFinite(Number(value))?Number(value):0;
+const formatDate=value=>{if(!value)return '';const date=new Date(String(value).length===10?`${value}T12:00:00`:value);return Number.isNaN(date.getTime())?'':new Intl.DateTimeFormat('pt-BR',{day:'2-digit',month:'short',year:'numeric'}).format(date);};
+const formatMonth=value=>{const [year,month]=String(value).split('-');return new Intl.DateTimeFormat('pt-BR',{month:'short',year:'2-digit'}).format(new Date(Number(year),Number(month)-1,1));};
+const bool=value=>value===true||['true','1','sim','yes'].includes(String(value).toLowerCase());
+const todayIso=()=>{const today=new Date();return `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;};
+
+/**
+ * Chamada ao Apps Script com timeout obrigatório: nenhuma promessa fica pendente para sempre
+ * (google.script.run pode não chamar nenhum handler em falhas de rede/serialização).
+ */
+function server(method,...args){
+  const options=args.length&&args[args.length-1]&&args[args.length-1].__options?args.pop():{};
+  const timeoutMs=options.timeout||45000;
+  return new Promise((resolve,reject)=>{
+    let settled=false;
+    const outcome=kind=>{try{if(typeof Perf!=='undefined'&&Perf.outcome)Perf.outcome(method,kind);}catch(error){}};
+    const timer=setTimeout(()=>{if(settled)return;settled=true;outcome('timeout');reject(Object.assign(new Error('O servidor não respondeu a tempo. Verifique a conexão e tente novamente.'),{timeout:true}));},timeoutMs);
+    const done=fn=>value=>{if(settled)return;settled=true;clearTimeout(timer);fn(value);};
+    try{
+      google.script.run.withSuccessHandler(done(value=>{outcome('success');resolve(value);})).withFailureHandler(done(error=>{const message=error?.message||String(error);outcome(/revertid|rollback/i.test(message)?'rollback':'error');reject(new Error(message));}))[method](...args);
+    }catch(error){done(reject)(error);}
+  });
+}
+const opts=options=>Object.assign({__options:true},options);
+
+function toast(message,type='success'){
+  const item=document.createElement('div');item.className=`toast ${type==='error'?'error':''}`;item.textContent=message;
+  $('#toastRegion').appendChild(item);setTimeout(()=>item.remove(),type==='error'?5000:3000);
+}
+
+/** Toast com "Desfazer" (um por vez; some em ~6 s). Respeita a flag FF_UNDO. */
+let undoToastTimer=null;
+function undoToast(message,onUndo){
+  if(!feature('UNDO')){toast(message);return;}
+  $('#toastRegion .undo-toast')?.remove();clearTimeout(undoToastTimer);
+  const item=document.createElement('div');item.className='toast undo-toast';item.innerHTML=`<span>${esc(message)}</span><button type="button">DESFAZER</button>`;
+  item.querySelector('button').addEventListener('click',async()=>{item.remove();clearTimeout(undoToastTimer);try{await onUndo();}catch(error){toast(error.message,'error');}});
+  $('#toastRegion').appendChild(item);undoToastTimer=setTimeout(()=>item.remove(),6000);
+}
+
+function setBusy(busy){document.body.classList.toggle('busy',busy);}
+function setButtonLoading(button,loading){if(!button)return;button.disabled=loading;button.classList.toggle('loading',loading);}
+function showFormError(id,message){const box=$(`#${id}`);if(!box)return;box.textContent=message||'';box.classList.toggle('hidden',!message);}
+function formObject(form){return Object.fromEntries(new FormData(form).entries());}
+function setFormValues(form,values={}){$$('input,select,textarea',form).forEach(field=>{if(!field.name||field.type==='file')return;field.type==='checkbox'?field.checked=bool(values[field.name]):field.value=values[field.name]??'';});}
+function groupBy(items,key){return items.reduce((groups,item)=>{const value=typeof key==='function'?key(item):item[key];(groups[value]??=[]).push(item);return groups;},{});}
+function emptyState(icon,title,text=''){return `<div class="empty-state"><span class="material-symbols-rounded">${icon}</span><h3>${esc(title)}</h3>${text?`<p>${esc(text)}</p>`:''}</div>`;}
+function openDialog(id){const dialog=$(`#${id}`);if(dialog&&!dialog.open)dialog.showModal();}
+function closeDialog(id){const dialog=$(`#${id}`);if(dialog?.open)dialog.close();}
+/** Confirmação com proteção de reentrada: um diálogo aberto nunca bloqueia o fluxo seguinte. */
+function confirmAction(title,text,confirmLabel='Confirmar',options={}){
+  const dialog=$('#confirmDialog');if(dialog.open)dialog.close('cancel');
+  return new Promise(resolve=>{dialog.returnValue='cancel';$('#confirmTitle').textContent=title;$('#confirmText').textContent=text;$('#confirmButton').textContent=confirmLabel;$('#confirmCancelButton').textContent=options.cancelLabel||'Cancelar';const help=$('#confirmHelp');if(help){help.hidden=!options.help;help.dataset.help=options.help||'';}dialog.addEventListener('close',()=>resolve(dialog.returnValue==='confirm'),{once:true});dialog.showModal();});
+}
+/** Feature flag (CONFIG FF_*). Sem a chave, vale o default enviado no boot. */
+function feature(name){const key=name.startsWith('FF_')?name:`FF_${name}`,config=State.data?.config||{};if(key in config)return bool(config[key]);const flag=(State.data?.features||[]).find(item=>item.key===key);return flag?Boolean(flag.enabled):true;}
+function productById(id){return State.data.products.find(product=>String(product.produto_id)===String(id));}
+function listById(id){return State.data.list.find(item=>String(item.lista_id)===String(id));}
+const formatQtyPlain=value=>Number(value||0).toLocaleString('pt-BR',{maximumFractionDigits:3});
+function currentMarketItem(id){return State.market.items[id]||(State.market.items[id]={selected:false,quantity:number(listById(id)?.quantidade)||1,price:number(listById(id)?.ultimo_preco)});}
+/** Mesma regra de stockStatus_() no backend: faixa "próximo do mínimo" proporcional a (ideal − mínimo). */
+function nearMinimumLimit(product){const step=typeof stockProfile==='function'?stockProfile(product).passo:1,minimum=number(product.estoque_minimo),ideal=Math.max(minimum,number(product.estoque_ideal));return Math.round((minimum+Math.max(step,Math.ceil((ideal-minimum)*0.25/step-1e-9)*step))*1000)/1000;}
+/** Com mínimo = ideal, estar no mínimo é estar no ideal (estoque OK). No ideal ou acima: sempre "healthy". */
+function isLowStock(product){const stock=number(product.estoque_atual),minimum=number(product.estoque_minimo),ideal=Math.max(minimum,number(product.estoque_ideal));return stock<=minimum&&stock<ideal;}
+function stockStatus(product){const stock=number(product.estoque_atual),ideal=Math.max(number(product.estoque_minimo),number(product.estoque_ideal));return isLowStock(product)?'low':stock<ideal&&stock<=nearMinimumLimit(product)?'warning':'healthy';}
+/**
+ * Sugestões (não entram na lista sozinhas): produtos ativos fora da lista que estão
+ * (a) próximos do mínimo, ou (b) no/abaixo do mínimo com "Lista automática" desligada.
+ */
+function listSuggestions(){
+  const inList=new Set(State.data.list.map(item=>String(item.produto_id)));
+  return State.data.products.filter(product=>!inList.has(String(product.produto_id))).map(product=>{
+    const stock=number(product.estoque_atual),minimum=number(product.estoque_minimo),ideal=Math.max(minimum,number(product.estoque_ideal));
+    const status=stockStatus(product),low=status==='low',near=status==='warning';
+    if(!(near||(low&&!bool(product.lista_auto))))return null;
+    const gap=Math.round((stock-minimum)*1000)/1000,gapLabel=typeof stockLabel==='function'&&stockProfile(product).tipo!=='UNIDADE'?stockLabel(product,gap):formatQtyPlain(gap),quantity=typeof toPurchaseQuantity==='function'?toPurchaseQuantity(product,Math.max(ideal-stock,stockProfile(product).passo)):Math.max(1,ideal-stock);
+    return {product,reason:low?'Abaixo do mínimo (lista automática desligada)':stock>minimum?`Faltam ${gapLabel} para o mínimo`:`No mínimo · ideal ${ideal}`,quantity,gap:stock-minimum,low};
+  }).filter(Boolean).sort((a,b)=>a.gap-b.gap||String(a.product.produto).localeCompare(String(b.product.produto),'pt-BR'));
+}
+
+/* ------------------------------ Aplicação de deltas ------------------------------ */
+const Store={
+  sortProducts(){State.data.products.sort((a,b)=>String(a.categoria).localeCompare(String(b.categoria),'pt-BR')||String(a.produto).localeCompare(String(b.produto),'pt-BR'));},
+  upsertProduct(product){
+    if(!product)return;const index=State.data.products.findIndex(item=>String(item.produto_id)===String(product.produto_id));
+    if(bool(product.ativo)===false&&product.ativo!==undefined){if(index>=0)State.data.products.splice(index,1);}
+    else if(index>=0)State.data.products[index]={...State.data.products[index],...product};else State.data.products.push(product);
+    Store.sortProducts();
+  },
+  removeProduct(id){State.data.products=State.data.products.filter(item=>String(item.produto_id)!==String(id));},
+  upsertListItem(item){if(!item)return;const index=State.data.list.findIndex(entry=>String(entry.lista_id)===String(item.lista_id));const product=productById(item.produto_id);const decorated={...item,produto:item.produto||product?.produto||'Produto',categoria:item.categoria||product?.categoria||'Outros',ultimo_preco:number(item.ultimo_preco??product?.ultimo_preco)};decorated.valor_estimado=number(decorated.quantidade)*number(decorated.ultimo_preco);if(index>=0)State.data.list[index]=decorated;else State.data.list.push(decorated);},
+  removeListIds(ids){const set=new Set((ids||[]).map(String));State.data.list=State.data.list.filter(item=>!set.has(String(item.lista_id)));set.forEach(id=>delete State.market.items[id]);},
+  applyListDelta(delta){if(!delta)return;if(delta.removed_id)Store.removeListIds([delta.removed_id]);if(delta.item&&String(delta.item.status||'PENDENTE')==='PENDENTE')Store.upsertListItem(delta.item);},
+  setProductBarcodes(productId,barcodes){State.data.barcodes=(State.data.barcodes||[]).filter(item=>String(item.produto_id)!==String(productId)).concat(barcodes||[]);},
+  upsertSession(session){if(!session)return;State.data.sessions=[session,...State.data.sessions.filter(item=>String(item.sessao_compra_id)!==String(session.sessao_compra_id))];if(session.status==='ABERTA')State.data.open_session=session;else if(String(State.data.open_session?.sessao_compra_id)===String(session.sessao_compra_id))State.data.open_session=null;},
+  addSpending(session){if(!session||session.status!=='FINALIZADA')return;const month=todayIso().slice(0,7);if(String(session.data_fim||session.data_inicio).slice(0,7)===month)State.data.summary.gasto_mes=number(State.data.summary.gasto_mes)+number(session.valor_total);},
+  /** Recalcula localmente o resumo derivado do estado (sem servidor). */
+  recomputeSummary(){
+    const s=State.data.summary,budget=number(State.data.config.ORCAMENTO_MENSAL);
+    s.produtos_ativos=State.data.products.length;s.categorias_ativas=State.data.categories.length;
+    s.estoques_baixos=State.data.products.filter(item=>item.stock_status==='low').length;s.itens_lista=State.data.list.length;
+    s.estimativa_lista=State.data.list.reduce((sum,item)=>sum+number(item.valor_estimado),0);
+    s.orcamento_mensal=budget;s.saldo_orcamento=budget-number(s.gasto_mes);s.orcamento_percentual=budget?number(s.gasto_mes)/budget*100:0;
+    const finished=State.data.sessions.filter(item=>item.status==='FINALIZADA');if(finished.length)s.ticket_medio=finished.reduce((sum,item)=>sum+number(item.valor_total),0)/finished.length;
+    State.data.favorites=State.data.products.filter(item=>bool(item.favorito)).slice(0,8);
+    const alerts=[];if(s.estoques_baixos)alerts.push(`${s.estoques_baixos} ${s.estoques_baixos===1?'produto está acabando':'produtos estão acabando'}`);if(s.itens_lista)alerts.push(`${s.itens_lista} ${s.itens_lista===1?'item aguarda compra':'itens aguardam compra'}`);
+    State.data.alerts=alerts.concat((State.data.alerts||[]).filter(text=>/mês passado/.test(text)));
+  },
+  refreshViews(...views){Store.recomputeSummary();const map={home:renderHome,stock:renderStock,list:renderShoppingList,market:renderMarket,history:renderHistory,settings:renderSettings,badge:renderBadge};(views.length?views:Object.keys(map)).forEach(view=>map[view]?.());renderBadge();if(typeof LocalStore!=='undefined')LocalStore.saveSoon();}
+};
+</script>

@@ -1,0 +1,49 @@
+<script>
+/**
+ * Planejamento (lógica pura, testável em Node): consumo aparente/cobertura, motivos da lista e Home inteligente.
+ * consumptionPlan() é a mesma regra de consumptionPlan_() no backend.
+ */
+const LIST_REASON_LABELS={MANUAL:'Adicionado por você',CESTA:'Da cesta',ESTOQUE_BAIXO:'Estoque baixo',PREVISAO:'Pode acabar antes da próxima compra',RECORRENCIA:'Produto recorrente'};
+
+/** Motivos de um item da lista: aceita array (decorado), texto "A,B" (linha crua) ou só a origem (legado). */
+function listReasonsOf(item){const raw=Array.isArray(item?.motivos)?item.motivos:String(item?.motivos||item?.origem||'').split(',');return raw.map(code=>String(code).trim().toUpperCase()).filter(Boolean);}
+
+/** Déficit em unidade de estoque → "2 bandejas" (com Scripts_StockUnits) ou o inteiro acima (carregado isolado). */
+function planPurchaseText(product,need){return typeof toPurchaseQuantity==='function'?purchaseLabel(product,toPurchaseQuantity(product,need)):String(Math.max(1,Math.ceil(Number(need)-1e-9)));}
+function consumptionPlan(stock,dailyConsumption,horizonDays){
+  const daily=Number(dailyConsumption)||0,current=Math.max(0,Number(stock)||0);
+  if(!(daily>0))return {disponivel:false};
+  const coverage=current/daily;
+  return {disponivel:true,consumo_diario:daily,cobertura_dias:Math.round(coverage*10)/10,horizonte_dias:horizonDays,risco:coverage<horizonDays,necessidade:Math.max(0,Math.round((daily*horizonDays-current)*1000)/1000)};
+}
+
+/**
+ * "Tem alguma coisa que eu preciso saber hoje?" — no máximo 5 avisos, um por produto, ordenados por relevância.
+ * data: {products, product_intel, list, summary, projection, category_budgets, horizon}; now: Date.
+ */
+function homeInsights(data,now=new Date()){
+  const out=[],inList=new Set((data.list||[]).map(item=>String(item.produto_id))),intel=new Map((data.product_intel||[]).map(item=>[String(item.produto_id),item]));
+  const horizon=Number(data.horizon?.dias)||7,fmtDays=value=>value<1?'menos de 1 dia':`~${Math.round(value)} ${Math.round(value)===1?'dia':'dias'}`;
+  (data.products||[]).forEach(product=>{
+    const id=String(product.produto_id),info=intel.get(id),stock=Number(product.estoque_atual)||0,plan=info?consumptionPlan(stock,info.consumo_diario,horizon):{disponivel:false};
+    if(plan.disponivel&&plan.cobertura_dias<=3)out.push({key:id,severity:90-plan.cobertura_dias,icon:'hourglass_bottom',title:product.produto,text:`Pode acabar em ${fmtDays(plan.cobertura_dias)}.${inList.has(id)?' Já está na lista.':''}`});
+    else if(plan.disponivel&&plan.risco&&!inList.has(id))out.push({key:id,severity:70,icon:'event_busy',title:product.produto,text:`Pode faltar antes da próxima compra (cobertura ${fmtDays(plan.cobertura_dias)}, próxima em ~${horizon} dias). Sugestão: comprar ${planPurchaseText(product,plan.necessidade)}.`});
+    else if(product.stock_status==='low'&&!inList.has(id))out.push({key:id,severity:60,icon:'production_quantity_limits',title:product.produto,text:'Está no mínimo e não está na lista.'});
+    else if(product.stock_status==='warning'&&!inList.has(id))out.push({key:id,severity:40,icon:'trending_down',title:product.produto,text:'Está perto do estoque mínimo.'});
+    if(info&&info.obs_6m>=4&&info.mediana_6m>0&&info.referencia>0&&info.ultima_compra&&(now-new Date(info.ultima_compra))/86400000<=14){
+      const diff=Math.round((info.referencia-info.mediana_6m)/info.mediana_6m*100);
+      if(diff<=-10)out.push({key:`${id}:price`,severity:30,icon:'sell',title:product.produto,text:`Última compra ${Math.abs(diff)}% abaixo da mediana recente.`});
+      else if(diff>=15)out.push({key:`${id}:price`,severity:35,icon:'sell',title:product.produto,text:`Última compra ${diff}% acima da mediana recente.`});
+    }
+  });
+  const summary=data.summary||{},budget=Number(summary.orcamento_mensal)||0,pct=Number(summary.orcamento_percentual)||0,projection=data.projection;
+  if(budget&&projection&&projection.valor>budget)out.push({key:'budget:proj',severity:65,icon:'insights',title:'Orçamento',text:`Projeção do mês ~${Number(projection.valor).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}, acima do orçamento.`});
+  else if(budget&&pct>=75)out.push({key:'budget',severity:pct>=100?80:50,icon:'account_balance_wallet',title:'Orçamento',text:`${Math.round(pct)}% utilizado.`});
+  (data.category_budgets||[]).filter(item=>item.percentual>=90).forEach(item=>out.push({key:`cat:${item.categoria_id}`,severity:item.percentual>=100?58:52,icon:'pie_chart',title:item.categoria,text:`${Math.round(item.percentual)}% do orçamento da categoria.`}));
+  if(Number(data.waste_month)>=20)out.push({key:'waste',severity:25,icon:'delete_sweep',title:'Desperdício',text:`~${Number(data.waste_month).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})} descartados este mês. Veja o que mais se perde em Histórico.`});
+  const best=new Map();out.forEach(item=>{const product=item.key.split(':')[0];const current=best.get(product);if(!current||current.severity<item.severity)best.set(product,item);});
+  return [...best.values()].sort((a,b)=>b.severity-a.severity).slice(0,5);
+}
+
+if(typeof module!=='undefined')module.exports={listReasonsOf,consumptionPlan,planPurchaseText,homeInsights,LIST_REASON_LABELS};
+</script>
