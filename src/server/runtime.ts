@@ -5,11 +5,12 @@
  *  - o domínio é síncrono e o Node processa uma chamada por vez, então cada chamada é atômica para as demais.
  */
 import vm from 'node:vm';
-import {readdirSync, readFileSync, mkdirSync} from 'node:fs';
+import {mkdirSync} from 'node:fs';
 import path from 'node:path';
 import {Spreadsheet} from './sheets.ts';
 import {Store} from './store.ts';
 import {createServices, type UrlFetcher} from './gas-services.ts';
+import {listDomainFiles, readDomainFile, SOURCE_ROOT} from './resources.ts';
 
 export interface Morador { login: string; name: string }
 
@@ -21,7 +22,6 @@ export interface RuntimeOptions {
   setup?: boolean;           // roda setupApp() quando o banco está vazio (padrão: true)
 }
 
-const ROOT = path.join(import.meta.dirname, '..', '..');
 
 export function createRuntime(options: RuntimeOptions = {}) {
   // O domínio lê e grava datas no fuso da Casa sem fuso explícito (como o Apps Script, que roda no fuso do projeto).
@@ -37,15 +37,13 @@ export function createRuntime(options: RuntimeOptions = {}) {
   let current: Morador | null = null;
   const services = createServices({
     store, main, quiet: options.quiet, urlFetch: options.urlFetch,
-    backupDir: memory ? path.join(ROOT, 'data', 'backups') : path.join(dataDir, 'backups'),
+    backupDir: memory ? path.join(SOURCE_ROOT, 'data', 'backups') : path.join(dataDir, 'backups'),
     currentUser: () => current
   });
   const {ephemeral, ...globals} = services;
 
   const context = vm.createContext(Object.assign({Date, Math, JSON, Object, Array, String, Number, Boolean, RegExp, Error, TypeError, RangeError, Map, Set, Promise, Symbol, isFinite, isNaN, parseInt, parseFloat, encodeURIComponent, decodeURIComponent, escape, unescape}, globals));
-  const domainDir = options.domainDir || path.join(ROOT, 'src', 'domain');
-  const files = readdirSync(domainDir).filter(f => f.endsWith('.js')).sort((a, b) => (a === 'Config.js' ? -1 : b === 'Config.js' ? 1 : a.localeCompare(b)));
-  files.forEach(file => vm.runInContext(readFileSync(path.join(domainDir, file), 'utf8'), context, {filename: path.join(domainDir, file)}));
+  for (const file of listDomainFiles(options.domainDir)) vm.runInContext(readDomainFile(file, options.domainDir), context, {filename: 'domain/' + file});
 
   const isPublic = (name: string): boolean => /^[A-Za-z][A-Za-z0-9]*$/.test(name) && typeof context[name] === 'function';
 

@@ -4,7 +4,7 @@
  * Assim a lógica de negócio roda no servidor da Casa sem alterações, e o que é do Google fica isolado aqui.
  */
 import {randomUUID} from 'node:crypto';
-import {spawnSync} from 'node:child_process';
+import {Worker, MessageChannel, receiveMessageOnPort} from 'node:worker_threads';
 import {mkdirSync} from 'node:fs';
 import path from 'node:path';
 import {Spreadsheet} from './sheets.ts';
@@ -22,17 +22,45 @@ export interface ServiceOptions {
   quiet?: boolean;
 }
 
-const FETCH_WORKER = path.join(import.meta.dirname, 'fetch-sync.mjs');
+// Uma thread de trabalho faz o fetch; a principal espera (Atomics.wait) e lê a resposta (receiveMessageOnPort).
+// Mantém a semântica síncrona do UrlFetchApp e funciona dentro do executável (sem processo filho).
+const FETCH_WORKER_CODE = `
+const {parentPort} = require('node:worker_threads');
+parentPort.on('message', async ({request, port, signal}) => {
+  let result;
+  try {
+    const headers = Object.assign({}, request.headers || {});
+    if (request.contentType && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) headers['Content-Type'] = request.contentType;
+    const body = request.payload == null ? undefined : (typeof request.payload === 'string' ? request.payload : JSON.stringify(request.payload));
+    const response = await fetch(request.url, {method: String(request.method || 'get').toUpperCase(), headers, body,
+      redirect: request.followRedirects === false ? 'manual' : 'follow', signal: AbortSignal.timeout(request.timeoutMs)});
+    result = {code: response.status, text: await response.text()};
+  } catch (error) {
+    result = {error: String((error && error.cause && error.cause.message) || (error && error.message) || error)};
+  }
+  port.postMessage(result); port.close();
+  Atomics.store(signal, 0, 1); Atomics.notify(signal, 0);
+});`;
+let fetchWorker: Worker | null = null;
+function worker(): Worker {
+  if (!fetchWorker) {
+    fetchWorker = new Worker(FETCH_WORKER_CODE, {eval: true, env: Object.assign({NODE_USE_ENV_PROXY: '1'}, process.env)});
+    fetchWorker.unref();
+    fetchWorker.on('error', () => { fetchWorker = null; });
+  }
+  return fetchWorker;
+}
 
-/** HTTP síncrono (como o UrlFetchApp): um processo filho curto faz a requisição. */
+/** HTTP síncrono (como o UrlFetchApp). */
 export function fetchSync(url: string, options: Record<string, unknown>): HttpResponse {
-  const timeoutMs = 30000;
-  const result = spawnSync(process.execPath, ['--no-warnings', FETCH_WORKER], {
-    input: JSON.stringify({url, method: options.method, headers: options.headers, payload: options.payload, contentType: options.contentType, followRedirects: options.followRedirects, timeoutMs}),
-    encoding: 'utf8', timeout: timeoutMs + 5000, env: Object.assign({NODE_USE_ENV_PROXY: '1'}, process.env)
-  });
-  if (result.error) throw new Error('Exception: ' + result.error.message);
-  const out = JSON.parse(result.stdout || '{}');
+  const timeoutMs = 30000, signal = new Int32Array(new SharedArrayBuffer(4)), {port1, port2} = new MessageChannel();
+  const request = {url, method: options.method, headers: options.headers, payload: options.payload, contentType: options.contentType, followRedirects: options.followRedirects, timeoutMs};
+  worker().postMessage({request, port: port2, signal}, [port2]);
+  const waited = Atomics.wait(signal, 0, 0, timeoutMs + 5000);
+  const message = receiveMessageOnPort(port1);
+  port1.close();
+  if (waited === 'timed-out' || !message) throw new Error('Exception: Timeout: ' + url);
+  const out = message.message as {code?: number; text?: string; error?: string};
   if (out.error) throw new Error('Exception: ' + out.error);
   return {code: Number(out.code), text: String(out.text ?? '')};
 }
