@@ -1,0 +1,94 @@
+<script>
+/**
+ * Acesso pelo celular e inicialização (5.1): para a pessoa não precisar de terminal.
+ * Visível só no próprio computador da Casa (o servidor responde {local:false} para quem vem pela Tailscale).
+ *  - Tailscale: instalar → entrar → "Ativar acesso pelo celular" (tailscale serve) → endereço + QR code;
+ *  - iniciar junto com o computador (no executável);
+ *  - onde ficam os dados.
+ * Rotas: GET sys/status, POST sys/tailscale {enabled}, POST sys/autostart {enabled} (src/server/http.ts).
+ */
+const Desktop={status:null,loading:false,qrLib:null};
+const DESKTOP_DISMISS_KEY='casa.desktopCardDismissed';
+/** QR code gerado no aparelho (biblioteca open source carregada sob demanda, como o ZXing e o Tesseract). */
+const QR_LIB_URL='https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js';
+
+async function systemRequest(pathname,body){
+  const response=await fetch(pathname,body?{method:'POST',headers:{'Content-Type':'application/json','X-Casa-Request':'1'},body:JSON.stringify(body)}:{headers:{'X-Casa-Request':'1'}});
+  const data=await response.json().catch(()=>({error:`HTTP ${response.status}`}));
+  if(!response.ok)throw new Error(data.error||`HTTP ${response.status}`);
+  return data;
+}
+
+async function loadDesktopStatus(){
+  if(Desktop.loading)return;Desktop.loading=true;
+  try{Desktop.status=await systemRequest('sys/status');}catch(error){Desktop.status={local:false,error:error.message};}
+  finally{Desktop.loading=false;}
+  renderDesktopAccess();renderDesktopHomeCard();
+}
+
+function desktopStepHtml(t){
+  if(!t.installed)return `<ol class="desktop-steps"><li><b>Instale a Tailscale neste computador</b> e entre com a sua conta (Google, Microsoft ou Apple). <a class="text-button" href="https://tailscale.com/download" target="_blank" rel="noopener">Baixar a Tailscale</a></li><li>Volte aqui e toque em <b>Já instalei</b>.</li></ol><button type="button" class="button secondary full-width" data-action="desktop-refresh">Já instalei</button>`;
+  if(!t.running)return `<p class="meta">${esc(t.message)}</p><button type="button" class="button secondary full-width" data-action="desktop-refresh">Já entrei</button>`;
+  if(!t.serving)return `<p class="meta">A Tailscale está conectada (${esc(t.dnsName||'este computador')}). Falta liberar o app para os celulares da sua rede.</p><button type="button" class="button full-width" data-action="desktop-serve-on"><span class="material-symbols-rounded">smartphone</span>Ativar acesso pelo celular</button>`;
+  return `<div class="desktop-ready"><p><b>Pronto.</b> No celular: instale a Tailscale, entre com a <b>mesma conta</b> (ou aceite o convite da rede) e abra:</p>
+    <div class="desktop-url"><code id="desktopUrl">${esc(t.url)}</code><button type="button" class="text-button" data-action="desktop-copy-url">Copiar</button></div>
+    <div id="desktopQr" class="desktop-qr" aria-label="QR code do endereço"></div>
+    <p class="meta">Depois, adicione à tela inicial do celular. Para outras pessoas da Casa: convide-as no painel da Tailscale (<i>Invite users</i>).</p>
+    <button type="button" class="text-button" data-action="desktop-serve-off">Desativar acesso pelo celular</button></div>`;
+}
+
+function renderDesktopAccess(){
+  const box=$('#desktopAccess');if(!box)return;
+  const s=Desktop.status;
+  if(!s||!s.local){box.classList.add('hidden');box.innerHTML='';return;}
+  const t=s.tailscale||{},a=s.autostart||{};
+  box.classList.remove('hidden');
+  box.innerHTML=`<div class="section-heading"><div><span class="section-kicker">Neste computador</span><h3>Acesso pelo celular ${helpButton('phone_access','acesso pelo celular')}</h3></div><button type="button" class="text-button" data-action="desktop-refresh">Atualizar</button></div>
+    ${desktopStepHtml(t)}
+    <div id="desktopError" class="form-error hidden"></div>
+    ${t.detail?`<details class="desktop-detail"><summary>Detalhes técnicos</summary><pre>${esc(t.detail)}</pre></details>`:''}
+    <label class="switch-row"><span><b>Iniciar com o computador</b><small>${esc(a.supported?'O app abre sozinho, em segundo plano, quando o computador liga.':(a.reason||'Indisponível'))}</small></span><input id="desktopAutostart" type="checkbox" role="switch" ${a.enabled?'checked':''} ${a.supported?'':'disabled'}></label>
+    ${s.dataDir?`<p class="meta">Seus dados ficam em <code>${esc(s.dataDir)}</code> (backups na pasta <code>backups</code>).</p>`:''}`;
+  if(t.serving&&t.url)drawDesktopQr(t.url);
+}
+
+async function drawDesktopQr(url){
+  const box=$('#desktopQr');if(!box)return;
+  try{
+    if(!window.qrcode)await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=QR_LIB_URL;script.onload=resolve;script.onerror=reject;document.head.appendChild(script);});
+    const qr=window.qrcode(0,'M');qr.addData(url);qr.make();box.innerHTML=qr.createSvgTag({cellSize:5,margin:2,scalable:true});
+  }catch(error){box.innerHTML='';box.classList.add('hidden');}
+}
+
+function renderDesktopHomeCard(){
+  const box=$('#desktopHomeCard');if(!box)return;
+  const s=Desktop.status;let dismissed=false;try{dismissed=localStorage.getItem(DESKTOP_DISMISS_KEY)==='1';}catch(error){}
+  if(!s||!s.local||dismissed||s.tailscale?.serving){box.innerHTML='';return;}
+  box.innerHTML=`<div class="chart-card desktop-card"><div class="row"><b><span class="material-symbols-rounded">smartphone</span> Use também no celular</b><button type="button" class="text-button" data-action="desktop-dismiss">Agora não</button></div><p class="meta">Em poucos passos, sem terminal: instale a Tailscale e ative o acesso.</p><button type="button" class="button secondary full-width" data-action="desktop-open">Configurar acesso pelo celular</button></div>`;
+}
+
+async function setDesktopServe(button,enabled){
+  setButtonLoading(button,true);showFormError('desktopError','');
+  try{const result=await systemRequest('sys/tailscale',{enabled});Desktop.status={...Desktop.status,tailscale:result.tailscale};renderDesktopAccess();renderDesktopHomeCard();
+    if(enabled&&!result.tailscale.serving)showFormError('desktopError',result.tailscale.message);else toast(enabled?'Acesso pelo celular ativado':'Acesso pelo celular desativado');}
+  catch(error){showFormError('desktopError',error.message);}
+  finally{const again=$(`[data-action=${enabled?'desktop-serve-on':'desktop-serve-off'}]`);if(again)setButtonLoading(again,false);}
+}
+
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-action]');const action=button?.dataset.action;if(!action||!action.startsWith('desktop-'))return;
+  if(action==='desktop-refresh'){Desktop.status=null;await loadDesktopStatus();}
+  if(action==='desktop-serve-on')await setDesktopServe(button,true);
+  if(action==='desktop-serve-off')await setDesktopServe(button,false);
+  if(action==='desktop-copy-url'){const url=$('#desktopUrl')?.textContent||'';try{await navigator.clipboard.writeText(url);toast('Endereço copiado');}catch(error){toast(url);}}
+  if(action==='desktop-dismiss'){try{localStorage.setItem(DESKTOP_DISMISS_KEY,'1');}catch(error){}renderDesktopHomeCard();}
+  if(action==='desktop-open'){openDialog('settingsDialog');renderSettings();setTimeout(()=>$('#desktopAccess')?.scrollIntoView({behavior:'smooth',block:'start'}),50);}
+});
+document.addEventListener('change',async event=>{
+  if(event.target.id!=='desktopAutostart')return;
+  const input=event.target;input.disabled=true;
+  try{const result=await systemRequest('sys/autostart',{enabled:input.checked});Desktop.status={...Desktop.status,autostart:result.autostart};toast(result.autostart.enabled?'O app vai abrir junto com o computador':'Não abre mais junto com o computador');}
+  catch(error){input.checked=!input.checked;showFormError('desktopError',error.message);}
+  finally{renderDesktopAccess();}
+});
+</script>

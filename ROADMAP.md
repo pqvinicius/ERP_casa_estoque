@@ -1,6 +1,6 @@
 # Roadmap
 
-Versão atual: `5.0.0` · schema 16. Sequência acordada (itens do plano de evolução, exceto **13 — receitas** e **14 — validade/lotes**, descartados pelo dono do produto).
+Versão atual: `5.1.0` · schema 16. Sequência acordada (itens do plano de evolução, exceto **13 — receitas** e **14 — validade/lotes**, descartados pelo dono do produto).
 
 > Regra: cada versão só é considerada entregue com testes automatizados verdes, documentação alinhada (`node dev/static-check.js`) e entrada no `CHANGELOG.md`.
 
@@ -48,11 +48,12 @@ No projeto real, uma vez por versão publicada:
 | 4.7 | Ajuda contextual (?) centralizada: catálogo único com 29 tópicos verificados contra as regras do código | ✅ |
 | 4.8 | Open source: licença MIT, self-hosting com `clasp`, acesso seguro por padrão e modo família | ✅ (última versão Apps Script, tag `v4.8-appscript`) |
 | 5.0 | Servidor local: Node.js + SQLite no computador da Casa, acesso pela Tailscale, mesma lógica e mesmos testes (ADR 0001) | ✅ |
-| 5.1 | PWA: manifest, ícone, Service Worker; app abre sem o servidor (ADR 0002) | ⏳ |
-| 5.2 | Offline completo: fila para tudo exceto editar cadastro e importar cupom; conflitos pelas regras do ADR 0003 | ⏳ |
-| 5.3 | Morador registrado em cada movimentação, compra e item da lista, e mostrado no histórico | ⏳ |
-| 5.4 | Importador do `.xlsx` exportado da planilha da versão 4.8 | ⏳ |
-| 5.5 | Distribuição: executável único (Windows, macOS, Linux) e `docker compose`; iniciar com o computador; pasta de backup configurável | ⏳ |
+| 5.1 | Executável de dois cliques (Windows, macOS, Linux), acesso pelo celular e iniciar com o computador pela tela; instalação com ajuda de IA | ✅ |
+| 5.2 | PWA: manifest, ícone, Service Worker; app abre sem o servidor (ADR 0002) | ⏳ |
+| 5.3 | Offline completo: fila para tudo exceto editar cadastro e importar cupom; conflitos pelas regras do ADR 0003 | ⏳ |
+| 5.4 | Morador registrado em cada movimentação, compra e item da lista, e mostrado no histórico | ⏳ |
+| 5.5 | Importador do `.xlsx` exportado da planilha da versão 4.8 | ⏳ |
+| 5.6 | `docker compose` para quem tem servidor em casa; pasta de backup configurável; QR code sem internet | ⏳ |
 
 ## Decisões e ressalvas
 

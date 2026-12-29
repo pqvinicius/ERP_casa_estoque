@@ -1,4 +1,4 @@
-# Checklist pós-deploy (v5.0.0)
+# Checklist pós-deploy (v5.1.0)
 
 Não marque um teste como aprovado sem executá-lo no app aberto pelo endereço da Tailscale (`https://…ts.net`) e no dispositivo indicado.
 
@@ -63,6 +63,17 @@ Não marque um teste como aprovado sem executá-lo no app aberto pelo endereço 
 - Reiniciar o computador e o servidor: os dados continuam lá.
 - *Criar backup agora* → arquivo novo em `data/backups/`; ele não contém os tokens das Fontes gratuitas.
 - Câmera ao vivo funciona pelo endereço `https://…ts.net`.
+
+## 2.6 Executável e acesso pelo celular (v5.1)
+
+- **Windows:** baixe `casa-win-x64.exe`, abra com dois cliques (*Mais informações › Executar assim mesmo*). A janela mostra a versão e a pasta de dados, e o navegador abre o app.
+- **macOS:** `casa-darwin-arm64` (ou `-x64`), botão direito › *Abrir*. O app abre numa janela do Terminal e no navegador.
+- Abrir o executável **de novo** com o app já aberto: só reabre o navegador (não sobe outra cópia).
+- **Configurações › Acesso pelo celular**, sem a Tailscale instalada: aparece "Instale a Tailscale". Depois de instalar e entrar: *Já instalei* → "Ativar acesso pelo celular" → endereço `https://…ts.net` e QR code.
+- O endereço abre no celular com a Tailscale ligada; com ela desligada, não abre.
+- **Iniciar com o computador** ligado → reiniciar o computador → o app responde em <http://127.0.0.1:8787> sem abrir nada à mão.
+- Pela Tailscale (no celular), Configurações **não** mostra a seção Acesso pelo celular.
+- Com uma IA: num `git clone` limpo, peça ao assistente para seguir o `INSTALAR-COM-IA.md`; confira se ele recomenda o executável e se não pede senhas.
 
 ## 3. Modo mercado
 

@@ -82,6 +82,12 @@ const HELP_CONTENT={
     example:['<b>Redefinir predefinições</b> — volta ao padrão: orçamento mensal, mercado padrão, próxima compra, lista automática, mostrar preços, previsões e Recursos. Preserva produtos, estoque, mercados, compras, histórico e categorias.','<b>Redefinir tudo</b> — apaga produtos, estoque, mercados, lista, compras, histórico, importações, cestas e descartes. Preserva categorias (com orçamentos), a estrutura do banco e a versão. Exige digitar REDEFINIR e oferece backup antes.'],
     warn:'Redefinir tudo não tem desfazer. Faça o backup oferecido antes de confirmar.',
     app:'Tokens das Fontes gratuitas ficam num arquivo separado do servidor e não são apagados por nenhum dos dois.'},
+  phone_access:{title:'Acesso pelo celular',
+    what:'O app roda neste computador. O celular o abre pela <b>Tailscale</b>, uma rede privada gratuita entre os seus aparelhos: nada fica exposto na internet.',
+    example:['1. Instale a Tailscale neste computador e entre com a sua conta.','2. Em Configurações › Acesso pelo celular, toque em <b>Ativar acesso pelo celular</b>.','3. No celular, instale a Tailscale, entre com a mesma conta e abra o endereço mostrado (ou leia o QR code).','4. Adicione à tela inicial do celular.'],
+    app:'Cada pessoa da Casa entra com a própria conta da Tailscale (convide pelo painel da Tailscale) e aparece no histórico com o próprio nome. Só funciona com este computador ligado e o app aberto; ative <b>Iniciar com o computador</b> para não precisar abrir à mão.',
+    warn:'Nunca use o "Funnel" da Tailscale com este app: ele publica na internet, e o app recusa esses acessos.',
+    see:['local_data','camera']},
   /* ------------------------------ P1 ------------------------------ */
   consumption:{title:'Consumo e cobertura',
     what:'<b>Cobertura</b> é a estimativa de quantos dias o estoque dura, pelo ritmo das suas compras anteriores.',

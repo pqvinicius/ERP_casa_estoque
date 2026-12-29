@@ -36,7 +36,7 @@ window.fetch=function(input,init){const url=String(input&&input.url||input),m=ur
 </script>`;
   const APP = runtime.context.APP;
   const server = createHttpServer({
-    runtime, frameAncestors: '*', // T17 embute o app num iframe de outra origem (sem permissão de câmera)
+    runtime, port: 8787, frameAncestors: '*', // T17 embute o app num iframe de outra origem (sem permissão de câmera)
     page: {webDir, app: {name: APP.NAME, version: APP.VERSION, schema: APP.SCHEMA_VERSION}, headExtra: hooks, dropIncludes: options.dropIncludes, missingIncludes: options.missingFiles},
     extraRoutes(req, res) {
       if (req.method !== 'GET' || !req.url.startsWith('/frame')) return false;
