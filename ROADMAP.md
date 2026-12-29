@@ -1,6 +1,6 @@
 # Roadmap
 
-Versão atual: `4.8.0` · schema 16. Sequência acordada (itens do plano de evolução, exceto **13 — receitas** e **14 — validade/lotes**, descartados pelo dono do produto).
+Versão atual: `5.0.0` · schema 16. Sequência acordada (itens do plano de evolução, exceto **13 — receitas** e **14 — validade/lotes**, descartados pelo dono do produto).
 
 > Regra: cada versão só é considerada entregue com testes automatizados verdes, documentação alinhada (`node dev/static-check.js`) e entrada no `CHANGELOG.md`.
 
@@ -46,15 +46,21 @@ No projeto real, uma vez por versão publicada:
 | 4.5 | Estoque › Locais: itens, quantidades e o que está acabando em cada local | ✅ |
 | 4.6 | Revisão de importação 2.0: tratamento por item claro (já registrado × ignorar) e impacto no estoque antes de confirmar | ✅ |
 | 4.7 | Ajuda contextual (?) centralizada: catálogo único com 29 tópicos verificados contra as regras do código | ✅ |
-| 4.8 | Open source: licença MIT, self-hosting com `clasp`, acesso seguro por padrão e modo família | ✅ |
+| 4.8 | Open source: licença MIT, self-hosting com `clasp`, acesso seguro por padrão e modo família | ✅ (última versão Apps Script, tag `v4.8-appscript`) |
+| 5.0 | Servidor local: Node.js + SQLite no computador da Casa, acesso pela Tailscale, mesma lógica e mesmos testes (ADR 0001) | ✅ |
+| 5.1 | PWA: manifest, ícone, Service Worker; app abre sem o servidor (ADR 0002) | ⏳ |
+| 5.2 | Offline completo: fila para tudo exceto editar cadastro e importar cupom; conflitos pelas regras do ADR 0003 | ⏳ |
+| 5.3 | Morador registrado em cada movimentação, compra e item da lista, e mostrado no histórico | ⏳ |
+| 5.4 | Importador do `.xlsx` exportado da planilha da versão 4.8 | ⏳ |
+| 5.5 | Distribuição: executável único (Windows, macOS, Linux) e `docker compose`; iniciar com o computador; pasta de backup configurável | ⏳ |
 
 ## Decisões e ressalvas
 
 - **Janelas de preço** (3/6/12 meses) em vez do histórico inteiro: sem ajuste de inflação, o histórico longo faria todo preço novo parecer alto.
 - **Amostra sempre visível**: nenhuma afirmação do tipo "mercado X é mais barato" com 1 observação; faixas de preço exigem n ≥ 4.
 - **Consumo aparente ≠ consumo**: baseado em compras registradas; sempre exibido com esse aviso.
-- **Service Worker / PWA completa (item 26): fora do escopo.** O HTML Service serve o app num iframe sandbox em `*.googleusercontent.com`; não é possível registrar Service Worker nesse contexto. O ganho equivalente vem de IndexedDB (4.0) + outbox (4.3). Só faria sentido migrando o frontend para hospedagem própria.
-- **Arquitetura (item 27)**: `Repository.gs` já isola o Sheets; manter domínio → serviços → repositório. Migração de banco não está planejada.
+- **Service Worker / PWA (item 26):** era impossível no Apps Script (iframe em `*.googleusercontent.com`). Com o servidor próprio da 5.0, passa a ser a versão 5.1.
+- **Arquitetura (item 27)**: domínio → serviços → `Repository.js`. Na 5.0, a camada de dados passou do Google Sheets para SQLite sem mudar o domínio (ver `docs/adr/`).
 
 ## Próximos passos possíveis (não planejados)
 

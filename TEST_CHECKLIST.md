@@ -1,21 +1,20 @@
-# Checklist pós-deploy (v4.8.0)
+# Checklist pós-deploy (v5.0.0)
 
-Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) e no dispositivo indicado.
+Não marque um teste como aprovado sem executá-lo no app aberto pelo endereço da Tailscale (`https://…ts.net`) e no dispositivo indicado.
 
-## 1. Automatizado no Apps Script
+## 1. Automatizado no computador da Casa
 
-1. `migrateToLatestVersion()` → `ok: true`, `avisos: []`.
-2. `healthCheck()` → `ok: true`, `contagens.orfaos = 0`.
-3. `runRegressionTests()` → `failed: 0` (95 casos, planilhas temporárias; tokens e cotas reais são preservados).
-
-4. No projeto DEV: executar `setEnvironmentDev` → o selo **DEV** aparece no topo. No real: executar `setEnvironmentProd` → sem selo.
-6. Depois da migração, as abas `PRODUCT_STATS`, `MONTHLY_STATS`, `CATEGORY_STATS` e `MARKET_STATS` existem; após abrir o app, têm linhas (se houver compras). *Diagnóstico* mostra "estatísticas: atualizadas hoje".
-5. *Configurações › Recursos*: desligar "OCR do Google Drive" → o botão some da foto do cupom; religar.
+1. `npm test` → tudo verde (domínio no mock e no servidor real, servidor HTTP, lógica do frontend).
+2. Com o servidor parado: `npm run casa -- migrateToLatestVersion` → `ok: true`, `avisos: []`; `npm run casa -- healthCheck` → `ok: true`, `contagens.orfaos = 0`.
+3. Com o servidor parado: `npm run casa -- runRegressionTests` → `failed: 0` (93 casos, bancos temporários; tokens e cotas reais são preservados).
+4. Na cópia de testes: `CASA_DATA_DIR=./data-dev npm run casa -- setEnvironmentDev` → o selo **DEV** aparece no topo. Na real, sem selo.
+5. Depois da migração, as tabelas `PRODUCT_STATS`, `MONTHLY_STATS`, `CATEGORY_STATS` e `MARKET_STATS` existem; após abrir o app, têm linhas (se houver compras). *Diagnóstico* mostra "estatísticas: atualizadas hoje".
+6. *Configurações › Recursos*: desligar "Comparar mercados" → o botão some da Lista na hora; religar.
 
 ## 2. Estoque e desempenho percebido (celular)
 
 - Toque `+` uma vez: o número muda imediatamente; após ~0,5 s o indicador amarelo some.
-- Toque `+` cinco vezes rápido: a tela mostra +5 na hora; em **Execuções** do Apps Script aparece **uma** execução de `adjustStock`.
+- Toque `+` cinco vezes rápido: a tela mostra +5 na hora; com `CASA_LOG=1 npm start`, o terminal mostra **uma** chamada `adjustStock`.
 - Alterne `+`/`−` rápido terminando no valor inicial: nenhuma execução.
 - Modo avião + `+`: o valor volta ao anterior com aviso.
 - Configurações › Diagnóstico: registre P50/P95 de `adjustStock`, `saveMarket`, `saveSettings`, `healthCheck` (meta backend simples: P50 < 1 s, P95 < 2,5 s).
@@ -54,17 +53,21 @@ Não marque um teste como aprovado sem executá-lo no Web App publicado (HTTPS) 
 - Conflito entre aparelhos: os botões são **Manter as minhas** e **Carregar a versão atual**, mais o link *Entenda as opções*.
 - No celular (360 px), a ajuda rola dentro do diálogo, sem rolagem horizontal.
 
-## 2.5 Acesso e self-hosting (v4.8)
+## 2.5 Servidor local e Tailscale (v5.0)
 
-- **Somente eu:** abra a URL numa janela anônima com **outra** conta Google → o Google nega o acesso, sem mostrar dado nenhum.
-- **Família:** envie com `npm run push:familia`, publique uma nova versão e compartilhe a planilha com uma segunda conta como Editor. Essa conta abre o app depois de autorizar.
-- **Família sem compartilhar:** uma terceira conta, sem acesso à planilha → página "Você ainda não tem acesso", com o e-mail dela.
-- **Instalação do zero** num diretório limpo: `npm run login`, `npm run create`, `npm run push` → `setupApp` no editor → nova implantação → o app abre.
+- **Instalação do zero** num computador limpo: `git clone`, `npm start` → <http://127.0.0.1:8787> abre o app com as categorias padrão.
+- `tailscale serve --bg 8787` → o celular, com a Tailscale ligada, abre o endereço `https://…ts.net`. Adicionar à tela inicial funciona.
+- Num celular **sem** Tailscale (ou com ela desligada), o endereço não abre.
+- Uma segunda pessoa convidada para a tailnet abre o app; com `CASA_LOG=1`, o terminal mostra o e-mail dela nas chamadas.
+- `tailscale funnel 8787` (teste e desligue em seguida): o app recusa com "não pode ser publicado na internet".
+- Reiniciar o computador e o servidor: os dados continuam lá.
+- *Criar backup agora* → arquivo novo em `data/backups/`; ele não contém os tokens das Fontes gratuitas.
+- Câmera ao vivo funciona pelo endereço `https://…ts.net`.
 
 ## 3. Modo mercado
 
-- Iniciar compra → **Cancelar compra** → **Confirmar**: volta para a Lista, sem loading preso; sessão `CANCELADA` na planilha; lista e estoque iguais.
-- Entrar no modo mercado sem iniciar e cancelar: nenhuma execução no Apps Script.
+- Iniciar compra → **Cancelar compra** → **Confirmar**: volta para a Lista, sem loading preso; sessão `CANCELADA` no banco; lista e estoque iguais.
+- Entrar no modo mercado sem iniciar e cancelar: nenhuma chamada ao servidor (`CASA_LOG=1`).
 - Finalizar compra: estoque, lista e histórico atualizam sem recarregar o app.
 
 ## 4. Redefinições

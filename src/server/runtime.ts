@@ -47,7 +47,7 @@ export function createRuntime(options: RuntimeOptions = {}) {
   const files = readdirSync(domainDir).filter(f => f.endsWith('.js')).sort((a, b) => (a === 'Config.js' ? -1 : b === 'Config.js' ? 1 : a.localeCompare(b)));
   files.forEach(file => vm.runInContext(readFileSync(path.join(domainDir, file), 'utf8'), context, {filename: path.join(domainDir, file)}));
 
-  const isPublic = (name: string): boolean => /^[A-Za-z][A-Za-z0-9]*$/.test(name) && typeof context[name] === 'function' && !['include', 'doGet'].includes(name);
+  const isPublic = (name: string): boolean => /^[A-Za-z][A-Za-z0-9]*$/.test(name) && typeof context[name] === 'function';
 
   /** Executa uma função pública do domínio como o Morador informado e persiste as mudanças. */
   function call(fn: string, args: unknown[] = [], morador: Morador | null = null): unknown {

@@ -16,6 +16,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - name: Verificação estática + testes (backend com mock do Apps Script e lógica do frontend)
+          node-version: 22
+      - name: Verificação estática + testes (domínio no mock e no servidor real, HTTP, lógica do frontend)
         run: npm test

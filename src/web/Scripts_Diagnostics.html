@@ -37,13 +37,13 @@ function renderDiagnosticsSummary(){
   const loaded=name=>window[name]?'<b class="ok">Carregado</b>':'<span class="muted">Não carregado (lazy)</span>';
   const rows=[
     ['Secure Context',yes(camera?.secureContext)],['MediaDevices',yes(camera?.mediaDevices)],['getUserMedia',yes(camera?.getUserMedia)],
-    ['Iframe (Apps Script)',yes(camera?.inIframe)],['Permissions Policy (camera)',yes(camera?.policy)],['Permissão do navegador',esc(camera?.permission||'')],
+    ['Dentro de iframe',yes(camera?.inIframe)],['Permissions Policy (camera)',yes(camera?.policy)],['Permissão do navegador',esc(camera?.permission||'')],
     ['Live Camera',`<b>${esc(camera?.status||'')}</b>${camera?.probed?' (testada)':' (sem acionar a câmera)'}${camera?.exceptionName?`<br><small>${esc(camera.exceptionName)}: ${esc(camera.exceptionMessage)}</small>`:''}`],
     ['BarcodeDetector nativo',yes(camera?.barcodeDetector)],['ZXing',loaded('ZXingBrowser')],['Tesseract',loaded('Tesseract')],
     ['Navegador / plataforma',esc(`${camera?.browser||''} · ${camera?.platform||''}`)],
     ['Cache (CacheService)',serverInfo?.cache?Object.entries(serverInfo.cache).map(([key,value])=>`${esc(key)}: ${esc(value)}`).join(' · '):esc(serverInfo?.error||'')],
     ['Ambiente',`<b>${esc(serverInfo?.env||State.data.env||'PROD')}</b>`],['APP_VERSION',esc(serverInfo?.app_version||State.data.version||'')],['SCHEMA_VERSION',esc(serverInfo?.schema_version||State.data.schema_version||'')],
-    ['CONFIG (planilha)',esc(serverInfo?`${serverInfo.config_app_version} / ${serverInfo.config_schema_version}`:'')]
+    ['CONFIG (banco)',esc(serverInfo?`${serverInfo.config_app_version} / ${serverInfo.config_schema_version}`:'')]
   ];
   const serverPerf=serverInfo?.performance||{};
   const serverRows=Object.entries(serverPerf).filter(([,value])=>value.amostras).map(([op,value])=>`<div class="manage-row"><span>${esc(op)}</span><small>P50 ${value.p50_ms} ms · P95 ${value.p95_ms} ms (${value.amostras})</small></div>`).join('');

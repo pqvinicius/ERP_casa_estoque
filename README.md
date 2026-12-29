@@ -1,70 +1,90 @@
-# Casa — Estoque e Compras (Google Apps Script + Google Sheets)
+# Casa — Estoque e Compras
 
-Web App mobile-first para estoque doméstico, lista inteligente, modo mercado, histórico de compras e importação de compras por **código de barras, foto de cupom (OCR), QR da NFC-e ou lançamento manual** — tudo gratuito, sem APIs pagas.
+App **self-hosted** para o estoque de casa: lista inteligente, modo mercado, histórico de compras e importação de compras por **código de barras, foto de cupom (OCR), QR da NFC-e ou lançamento manual**. Roda no **seu computador**, os celulares acessam pela **Tailscale**, e nada depende de servidor de terceiros nem de API paga.
 
-- **Banco de dados:** a própria planilha Google Sheets (uma aba por tabela).
-- **Backend:** Google Apps Script (V8), arquivos `.gs`.
-- **Frontend:** HTML Service (`Index.html` + parciais), servido como Web App.
-- **Versão:** `APP_VERSION 4.8.0` · `SCHEMA_VERSION 16`.
-- **Licença:** [MIT](LICENSE) · **Instale a sua cópia:** [Self-hosting](#3-self-hosting-instale-a-sua-cópia) · **Contribuir:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · **Segurança:** [`SECURITY.md`](SECURITY.md).
-- **Próximas versões:** [`ROADMAP.md`](ROADMAP.md).
-- **Histórico de versões:** [`CHANGELOG.md`](CHANGELOG.md) — o que mudou em cada versão, migração e implantação necessárias.
-
-> Este projeto é **Apps Script**: não há build nem servidor próprio. Os arquivos deste repositório são enviados via `clasp` (ou copiados) para o projeto de script vinculado à sua planilha. `dev/` (ferramentas locais em Node), `.github/` e a documentação **não** vão para o Apps Script (`.claspignore`).
+- **Servidor:** Node.js (TypeScript para o servidor; JavaScript para a lógica de domínio), sem dependências de runtime.
+- **Banco de dados:** SQLite, um arquivo em `data/casa.sqlite` (cada aba antiga vira uma tabela, com uma view por tabela para consultas em SQL).
+- **Celular e computador:** o mesmo app web, aberto no navegador e adicionado à tela inicial.
+- **Acesso:** só pela sua rede Tailscale (`tailscale serve`) ou no próprio computador. Ver [`docs/adr/0001`](docs/adr/0001-servidor-local-node-sqlite-tailscale.md).
+- **Versão:** `APP_VERSION 5.0.0` · `SCHEMA_VERSION 16`. A versão em Google Apps Script ficou congelada na 4.8 (tag `v4.8-appscript`).
+- **Licença:** [MIT](LICENSE) · **Instale a sua cópia:** [Instalação](#3-instalação) · **Contribuir:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · **Segurança:** [`SECURITY.md`](SECURITY.md) · **Glossário:** [`GLOSSARY.md`](GLOSSARY.md).
+- **Próximas versões:** [`ROADMAP.md`](ROADMAP.md) · **Histórico:** [`CHANGELOG.md`](CHANGELOG.md).
 
 ---
 
 ## 1. Arquitetura
 
-`code.gs` é uma fachada fina de endpoints; `Index.html` é só a composição dos parciais. Regras de negócio ficam no módulo do domínio; acesso ao Sheets fica **somente** em `Repository.gs`.
+```
+src/
+├── domain/   lógica de negócio (JavaScript): Products, StockFast, Purchases, Imports, ShoppingList, Stats, Insights…
+├── web/      o app (HTML/CSS/JS): Index.html compõe os parciais
+└── server/   servidor (TypeScript): HTTP, autenticação Tailscale, SQLite e serviços que o domínio usa
+dev/          testes e ferramentas de desenvolvimento
+docs/adr/     decisões de arquitetura
+data/         seus dados (fora do git): casa.sqlite, segredos.sqlite, backups/
+```
 
-### Camadas (item 27 do plano)
+`src/domain/code.js` é uma fachada fina de endpoints; `src/web/Index.html` é só a composição dos parciais. Regras de negócio ficam no módulo do domínio; o acesso aos dados fica **somente** em `Repository.js`.
+
+### Camadas
 
 ```
-Frontend (Scripts_*.html)  → google.script.run → code.gs (fachada fina)
-code.gs                    → serviços de domínio (Products, StockFast, Purchases, Imports, ShoppingList, Stats, Insights, Waste, Baskets, Sync…)
-serviços de domínio        → Repository.gs (único ponto que conhece o Google Sheets)
-Repository.gs              → SpreadsheetApp (planilha)
+Frontend (src/web/Scripts_*.html) → fetch POST api/<função> → src/server/http.ts (Morador pela Tailscale, CSRF)
+src/server/runtime.ts             → funções públicas do domínio (code.js e módulos)
+serviços de domínio               → Repository.js (único ponto que lê e grava as tabelas)
+Repository.js                     → "planilha" em memória (src/server/sheets.ts) → SQLite (src/server/store.ts)
 ```
 
-Regras: domínio não chama `SpreadsheetApp` diretamente; abas derivadas (`*_STATS`) só são escritas por `Stats.gs`; lógica pura do frontend (`Scripts_ImportCore`, `Scripts_Planning`, `Scripts_SyncCore`) não toca DOM nem servidor e é testada em Node. Trocar o Sheets por outro banco significa reimplementar `Repository.gs` (não está planejado).
+Regras: o domínio não acessa dados fora do `Repository.js`; tabelas derivadas (`*_STATS`) só são escritas por `Stats.js`; a lógica pura do frontend (`Scripts_ImportCore`, `Scripts_Planning`, `Scripts_SyncCore`, `Scripts_StockUnits`, `Scripts_Locations`, `Scripts_Help`) não toca DOM nem servidor e é testada em Node. O domínio nasceu em Google Apps Script e mantém os nomes daquela API (`SpreadsheetApp`, `UrlFetchApp`…): `src/server/gas-services.ts` os implementa localmente, para a mesma lógica (e os mesmos testes) rodar sem alteração.
 
-### Backend (`.gs`)
+### Servidor (`src/server`, TypeScript)
 
 | Arquivo | Responsabilidade |
 |---|---|
-| `Config.gs` | Versões, schemas, metadados de "linha real" (`TABLE_META`), enums e **fonte única dos defaults** (`getDefaultConfig_()`) |
-| `Repository.gs` | Camada única de leitura/escrita: `readTable_()`, `isMeaningfulDataRow_()`, memo por execução, escrita pontual por linha, `appendLog_()`, `findRowById_()` (TextFinder), unidade de trabalho com rollback (`createUnitOfWork_()`), CONFIG e CacheService |
-| `Utils.gs` | Lock de seção crítica (`withDocumentLock_`), conversões, perfil por etapa (`perf_()`), amostras de P50/P95 |
-| `Setup.gs` | `setupApp()`, bootstrap rápido, `migrateToLatestVersion()`, limpeza de resíduos, `healthCheck()` somente leitura, demo |
-| `Products.gs` | Produtos, categorias, mercados; decoração de produtos/itens para deltas |
-| `StockFast.gs` | Caminho crítico do `+`/`−`/`Zerou` e **lista inteligente incremental** (`syncSmartListForProduct_`) |
-| `ShoppingList.gs` | Lista manual, sincronização global diária (recorrência/previsão) |
-| `Purchases.gs` | Sessões, **cancelamento**, finalização e compra rápida em batch |
-| `Units.gs` | Embalagem e preço por unidade (R$/kg, R$/L, R$/un): leitura do tamanho no texto e cálculo |
-| `Barcodes.gs` | `PRODUTO_BARCODES`: vários códigos por produto, código ativo único, dígito verificador GS1, aprendizado de GTIN na importação |
-| `ProductLookup.gs` | Dados do produto por código em cascata gratuita: Open Food Facts (família) → Cosmos (token gratuito) → UPCitemdb |
-| `Access.gs` | Quem pode abrir o app: página explicativa para contas sem acesso à planilha (modo família) |
-| `Environment.gs` | Ambiente DEV/PROD (`APP_ENV`) e feature flags (`featureEnabled_`) |
-| `StockUnits.gs` | **Unidade de estoque** (v4.4): perfil do produto (UNIDADE/CONTAGEM/ESTIMADA/MEDIDA), conversão compra ↔ estoque, arredondamento, preço por unidade de estoque |
-| `Integrations.gs` | Fontes opcionais de fallback: segredos em Script Properties, status público e cotas diárias |
-| `DriveOcr.gs` | OCR gratuito do Google Drive (arquivo temporário excluído no mesmo pedido) |
-| `AiExtract.gs` | Leitura de cupom por IA (Gemini, plano gratuito) — opcional, desligada por padrão |
-| `Imports.gs` | Rascunhos de importação, aliases, `confirmImportedPurchase()` em batch |
-| `ImportReconcile.gs` | Associar cupom/QR a uma compra **já registrada**: nota já importada (chave de 44 dígitos), compras recentes com itens, tratamento por item (já registrado / só o que falta / tudo / ignorar) |
-| `Nfce.gs` | Interpretação do QR da NFC-e, consulta pública gratuita (sem contorno de CAPTCHA) e leitura do texto colado da página |
-| `Stats.gs` | Analytics materializado: reconstrução das abas `*_STATS`, janelas móveis de preço, consumo aparente, leitura barata no boot |
-| `Insights.gs` | Price Intelligence, preço por mercado com amostra, orçamento por categoria, projeção do mês pelo ritmo histórico, contexto da compra (fora do padrão) |
-| `Waste.gs` | Consumir / Acabou (CONSUMO) e Descartar (PERDA + DESCARTES), resumo de desperdício |
-| `Baskets.gs` | Cestas: salvar, arquivar e adicionar à lista (descontando o estoque, com/sem opcionais) |
-| `Sync.gs` | Local-first: `getChangesSince` (produtos alterados desde o último sync + tabelas pequenas completas) |
-| `Analytics.gs` | Payload de boot (`buildAppData_`), agregados de gasto em cache, detalhes, P50/P95 |
-| `Reset.gs` | Redefinir predefinições e redefinir tudo (preservando categorias reais) |
-| `Backup.gs` | Backup manual e trigger semanal opcional |
-| `Tests.gs` | `runRegressionTests()` em planilhas temporárias isoladas |
-| `code.gs` | Endpoints públicos chamados por `google.script.run` |
+| `main.ts` | Ponto de entrada (`npm start`): variáveis `CASA_DATA_DIR`, `CASA_PORT`, `CASA_HOST`, `CASA_TZ`, `CASA_LOG` |
+| `http.ts` | `GET /` (o app), `GET /healthz`, `POST /api/<função>`; cabeçalhos de segurança; limite de 25 MB por envio |
+| `auth.ts` | Morador a partir de `Tailscale-User-Login`; acesso local sem cabeçalho = "Este computador"; Funnel recusado; CSRF (`X-Casa-Request` + mesma origem) |
+| `runtime.ts` | Carrega `src/domain`, executa funções públicas, grava o SQLite ao fim de cada chamada, roda no fuso da Casa, gatilhos semanais |
+| `sheets.ts` | Motor de "planilha" em memória com a semântica que o domínio espera (conversão de valores, checkbox, TextFinder) |
+| `store.ts` | SQLite (`node:sqlite`): grava só linhas alteradas, numa transação; views para SQL; segredos em arquivo separado (fora dos backups) |
+| `gas-services.ts` | Cache, propriedades, HTTP síncrono (`fetch-sync.mjs`), gatilhos, backup = cópia consistente do banco |
+| `page.ts` | Monta a página a partir de `src/web/Index.html` |
+| `cli.ts` | `npm run casa -- <função>`: roda manutenção (`healthCheck`, `migrateToLatestVersion`, `createBackup`…) |
 
-### Frontend (`.html`)
+### Domínio (`src/domain`, JavaScript)
+
+| Arquivo | Responsabilidade |
+|---|---|
+| `Config.js` | Versões, schemas, metadados de "linha real" (`TABLE_META`), enums e **fonte única dos defaults** (`getDefaultConfig_()`) |
+| `Repository.js` | Camada única de leitura/escrita: `readTable_()`, `isMeaningfulDataRow_()`, memo por execução, escrita pontual por linha, `appendLog_()`, `findRowById_()` (TextFinder), unidade de trabalho com rollback (`createUnitOfWork_()`), CONFIG e CacheService |
+| `Utils.js` | Lock de seção crítica (`withDocumentLock_`), conversões, perfil por etapa (`perf_()`), amostras de P50/P95 |
+| `Setup.js` | `setupApp()`, bootstrap rápido, `migrateToLatestVersion()`, limpeza de resíduos, `healthCheck()` somente leitura, demo |
+| `Products.js` | Produtos, categorias, mercados; decoração de produtos/itens para deltas |
+| `StockFast.js` | Caminho crítico do `+`/`−`/`Zerou` e **lista inteligente incremental** (`syncSmartListForProduct_`) |
+| `ShoppingList.js` | Lista manual, sincronização global diária (recorrência/previsão) |
+| `Purchases.js` | Sessões, **cancelamento**, finalização e compra rápida em batch |
+| `Units.js` | Embalagem e preço por unidade (R$/kg, R$/L, R$/un): leitura do tamanho no texto e cálculo |
+| `Barcodes.js` | `PRODUTO_BARCODES`: vários códigos por produto, código ativo único, dígito verificador GS1, aprendizado de GTIN na importação |
+| `ProductLookup.js` | Dados do produto por código em cascata gratuita: Open Food Facts (família) → Cosmos (token gratuito) → UPCitemdb |
+| `Environment.js` | Ambiente DEV/PROD (`APP_ENV`) e feature flags (`featureEnabled_`) |
+| `StockUnits.js` | **Unidade de estoque** (v4.4): perfil do produto (UNIDADE/CONTAGEM/ESTIMADA/MEDIDA), conversão compra ↔ estoque, arredondamento, preço por unidade de estoque |
+| `Integrations.js` | Fontes opcionais de fallback: segredos em Script Properties, status público e cotas diárias |
+| `AiExtract.js` | Leitura de cupom por IA (Gemini, plano gratuito) — opcional, desligada por padrão |
+| `Imports.js` | Rascunhos de importação, aliases, `confirmImportedPurchase()` em batch |
+| `ImportReconcile.js` | Associar cupom/QR a uma compra **já registrada**: nota já importada (chave de 44 dígitos), compras recentes com itens, tratamento por item (já registrado / só o que falta / tudo / ignorar) |
+| `Nfce.js` | Interpretação do QR da NFC-e, consulta pública gratuita (sem contorno de CAPTCHA) e leitura do texto colado da página |
+| `Stats.js` | Analytics materializado: reconstrução das abas `*_STATS`, janelas móveis de preço, consumo aparente, leitura barata no boot |
+| `Insights.js` | Price Intelligence, preço por mercado com amostra, orçamento por categoria, projeção do mês pelo ritmo histórico, contexto da compra (fora do padrão) |
+| `Waste.js` | Consumir / Acabou (CONSUMO) e Descartar (PERDA + DESCARTES), resumo de desperdício |
+| `Baskets.js` | Cestas: salvar, arquivar e adicionar à lista (descontando o estoque, com/sem opcionais) |
+| `Sync.js` | Local-first: `getChangesSince` (produtos alterados desde o último sync + tabelas pequenas completas) |
+| `Analytics.js` | Payload de boot (`buildAppData_`), agregados de gasto em cache, detalhes, P50/P95 |
+| `Reset.js` | Redefinir predefinições e redefinir tudo (preservando categorias reais) |
+| `Backup.js` | Backup manual e trigger semanal opcional |
+| `Tests.js` | `runRegressionTests()` em bancos temporários isolados |
+| `code.js` | Endpoints públicos chamados por `google.script.run` |
+
+### Frontend (`src/web`, HTML/CSS/JS)
 
 | Arquivo | Responsabilidade |
 |---|---|
@@ -72,11 +92,11 @@ Regras: domínio não chama `SpreadsheetApp` diretamente; abas derivadas (`*_STA
 | `App.html` / `Camera.html` | Marcação das telas e diálogos (câmera, scanner, OCR, revisão, NFC-e) |
 | `Help.html` / `Scripts_Help.html` | **Ajuda contextual**: diálogo único e catálogo `HELP_CONTENT` (29 tópicos) aberto pelos botões `?` (`data-help="chave"`) |
 | `Styles.html` | Design system responsivo (mobile com navegação inferior; desktop com barra lateral) |
-| `Scripts_Core.html` | Estado, `server()` **com timeout obrigatório**, `Store` (aplicação de deltas e resumo local) |
+| `Scripts_Core.html` | Estado, `server()` (fetch `api/<função>`) **com timeout obrigatório**, `Store` (aplicação de deltas e resumo local) |
 | `Scripts_Render.html` | Renderização das telas |
 | `Scripts_Planning.html` | Lógica pura (testável em Node): plano de consumo, motivos da lista, avisos da Home inteligente |
 | `Scripts_Household.html` | Consumir/Acabou/Descartar no produto, local do produto e filtro, cestas, desperdício no Histórico |
-| `Scripts_StockUnits.html` | Lógica pura (testável em Node): mesma conversão de `StockUnits.gs`, rótulos "28 ovos", "≈ 0,93 bandeja", plural em português |
+| `Scripts_StockUnits.html` | Lógica pura (testável em Node): mesma conversão de `StockUnits.js`, rótulos "28 ovos", "≈ 0,93 bandeja", plural em português |
 | `Scripts_Locations.html` | Estoque › **Locais**: agrupamento por local (lógica pura `buildLocationIndex`, testada em Node), grade de locais e detalhe do local |
 | `Scripts_SyncCore.html` | Lógica pura do sync (mesclar delta, preservar ajustes pendentes, validar snapshot) |
 | `Scripts_LocalStore.html` | IndexedDB: snapshot do estado, banner de sincronização, aplicação dos dados do servidor |
@@ -90,7 +110,7 @@ Regras: domínio não chama `SpreadsheetApp` diretamente; abas derivadas (`*_STA
 | `Scripts_ImportCore.html` | Lógica pura: parser PT-BR, normalização, matching, QR NFC-e (testável em Node) |
 | `Scripts_Camera.html` | `diagnoseCameraCapability()` e `ScannerService` (câmera ao vivo + imagem) |
 | `Scripts_Scanner.html` | Fluxos de barcode e NFC-e (inclui *Colar texto da nota*) |
-| `Scripts_Ocr.html` | Tesseract.js (lazy, Web Worker), pré-processamento em Canvas, progresso e cancelamento; fallbacks OCR do Drive e IA |
+| `Scripts_Ocr.html` | Tesseract.js (lazy, Web Worker), pré-processamento em Canvas, progresso e cancelamento; fallback opcional por IA (Gemini) |
 | `Scripts_Review.html` | `ImportPipeline` e tela de revisão obrigatória |
 | `Scripts_Init.html` | Boot (uma única chamada `getAppData()`) |
 
@@ -127,7 +147,7 @@ Nenhuma mutation chama `getAppData()` nem recarrega o app.
 | `CATEGORY_STATS` ¹ | `stat_id` (mês\|categoria) | gasto, itens e compras por mês e categoria; mediana do gasto por compra em 12 meses |
 | `MARKET_STATS` ¹ | `stat_id` (mercado\|produto) | observações (total e 6 m), mediana do preço de referência e do **preço pago** em 6 m, último preço e data |
 
-¹ **Abas derivadas** (`Stats.gs`): reconstruídas por completo a partir de `COMPRAS`/`SESSOES_COMPRA` quando ficam desatualizadas (após compra, importação, edição de produto ou reset; ao virar o dia; ao mudar a versão) — nunca no caminho do `+`/`−`. Não edite à mão; para forçar, rode `rebuildStats()` no editor.
+¹ **Tabelas derivadas** (`Stats.js`): reconstruídas por completo a partir de `COMPRAS`/`SESSOES_COMPRA` quando ficam desatualizadas (após compra, importação, edição de produto ou reset; ao virar o dia; ao mudar a versão) — nunca no caminho do `+`/`−`. Não edite à mão; para forçar, rode `rebuildStats()` no editor.
 
 IDs são UUIDs estáveis; número de linha nunca é identificador. **Nenhuma imagem é armazenada** — apenas texto extraído e metadados.
 
@@ -140,71 +160,49 @@ IDs são UUIDs estáveis; número de linha nunca é identificador. **Nenhuma ima
 
 ---
 
-## 3. Self-hosting (instale a sua cópia)
+## 3. Instalação
 
-Cada pessoa hospeda **a própria cópia**, de graça, na própria conta Google: a planilha é o banco de dados, o Apps Script é o servidor. Não existe servidor central e o projeto não recebe nenhum dado seu.
+Cada **Casa** roda a própria cópia, no próprio computador. Você vai precisar de:
+- um computador que fique ligado quando você quiser sincronizar (Windows, macOS ou Linux);
+- **Node.js 22.18 ou mais novo** (<https://nodejs.org>, versão LTS) e o **git**;
+- a **Tailscale** (gratuita para uso pessoal) no computador e em cada celular: <https://tailscale.com/download>.
 
-**Você precisa de:** uma conta Google (gratuita). Para o caminho recomendado, também **Node.js 20+** e o `git`.
+> Em breve: um executável de dois cliques para quem não quer instalar o Node, e um `docker compose` para quem tem servidor em casa (ver [`ROADMAP.md`](ROADMAP.md)).
 
-### Caminho A — com `clasp` (recomendado, ~10 min)
-
-O [`clasp`](https://github.com/google/clasp) é a ferramenta oficial do Google para enviar código ao Apps Script. Os scripts abaixo usam o `clasp` 3 via `npx` (nada a instalar globalmente).
-
-1. Ative a **API do Google Apps Script** na sua conta: <https://script.google.com/home/usersettings>.
-2. Baixe o código e entre na pasta:
+1. **Baixe e inicie:**
    ```bash
    git clone <URL deste repositório> casa && cd casa
+   npm start
    ```
-3. Entre com a sua conta Google: `npm run login`.
-4. Crie a **sua** planilha + projeto de script vinculado: `npm run create`. Isso grava `.clasp.json` (fica fora do git) e preserva o `appsscript.json` do repositório.
-5. Envie o código: `npm run push` (só você acessa) ou `npm run push:familia` (ver *Quem pode abrir o app*). Antes de enviar, ele roda a verificação estática e os testes; se algo falhar, nada é enviado.
-6. Abra a planilha criada (o `clasp` mostra o link ao final do passo 4; ela também aparece no seu Google Drive) › **Extensões › Apps Script**. Execute **`setupApp`** e autorize: Planilhas, Drive (backup e OCR do Drive) e **conexão com serviço externo** (NFC-e e consulta de códigos).
-7. **Implantar › Nova implantação › Aplicativo da Web**. Confira *Executar como* e *Quem pode acessar* (devem refletir o modo escolhido no passo 5) e copie a URL.
-8. Abra a URL no celular e adicione à tela inicial (Android/Chrome: ⋮ › *Adicionar à tela inicial*; iPhone/Safari: Compartilhar › *Adicionar à Tela de Início*).
+   Na primeira vez o app cria o banco em `data/` com as categorias padrão. Abra <http://127.0.0.1:8787> no próprio computador para conferir.
+2. **Publique para os celulares da Casa** (só dentro da sua tailnet):
+   ```bash
+   tailscale serve --bg 8787
+   ```
+   O comando mostra o endereço, algo como `https://meu-pc.algum-nome.ts.net`. Ele já vem com HTTPS, que a câmera precisa.
+3. **No celular:** com a Tailscale ligada, abra esse endereço e adicione à tela inicial (Android/Chrome: ⋮ › *Adicionar à tela inicial*; iPhone/Safari: Compartilhar › *Adicionar à Tela de Início*).
+4. **Para outras pessoas da Casa:** convide-as para a sua tailnet (painel da Tailscale › *Invite users*). Cada pessoa entra com a própria conta e aparece no histórico como **Morador**.
 
-Opcional: `seedDemoData()` cria dados de exemplo (só numa planilha sem produtos); `healthCheck()` deve devolver `ok: true`.
+> ⚠️ Use **`tailscale serve`**, nunca `tailscale funnel`: o Funnel publica na internet, e o app recusa esses acessos.
 
-### Caminho B — sem instalar nada (manual)
+**Iniciar junto com o computador:** por enquanto, configure o `npm start` como tarefa de inicialização do sistema (Agendador de Tarefas no Windows, `launchd` no macOS, `systemd` no Linux). O executável e o Docker vão fazer isso sozinhos.
 
-1. Crie uma planilha vazia no Google Sheets › **Extensões › Apps Script**.
-2. Crie cada arquivo com o **mesmo nome** deste repositório (o editor omite a extensão): todos os `.gs` e `.html` da raiz. `dev/`, `.github/` e os `.md` **não** vão para o Apps Script.
-3. Em **Configurações do projeto**, marque "Mostrar arquivo de manifesto `appsscript.json`" e substitua o conteúdo pelo deste repositório.
-4. Siga os passos 6 a 8 do caminho A.
+**Dados de exemplo:** `npm run casa -- seedDemoData` (só num banco sem produtos, com o servidor parado).
 
-São mais de 60 arquivos: o caminho A evita erros de cópia e torna as atualizações um comando.
+## 4. Atualizar
 
-### Quem pode abrir o app
+1. Pare o servidor (Ctrl+C), baixe a versão nova (`git pull`) e inicie de novo (`npm start`).
+2. A migração de dados, quando existe, roda **sozinha no primeiro acesso**. Leia no [`CHANGELOG.md`](CHANGELOG.md) se a versão pede algo a mais.
+3. No app: **Configurações › Diagnóstico › Executar**. Ou, com o servidor parado, `npm run casa -- healthCheck` (deve trazer `"ok": true`).
 
-O controle de acesso é feito pelo próprio Google, na implantação. **O padrão do repositório é o mais seguro.**
+**Vindo da versão Apps Script (4.8)?** O importador do arquivo `.xlsx` da planilha antiga está no [`ROADMAP.md`](ROADMAP.md) e ainda não existe. Continue usando a 4.8 até ele chegar.
 
-| Modo | Implantação | Quem entra | Como ativar |
-|---|---|---|---|
-| **Somente eu** (padrão) | Executar como: *eu* · Acesso: *somente eu* | Só a sua conta Google | `npm run push` |
-| **Família** | Executar como: *usuário que acessa o app* · Acesso: *qualquer pessoa com Conta do Google* | Cada pessoa com a própria conta, **somente se a planilha foi compartilhada com ela como Editor** | `npm run push:familia` (ou grave `familia` no arquivo `.webapp-mode` para virar o seu padrão) |
+## 5. Backup, dados e ambiente de testes
 
-No **modo família**:
-- compartilhe a planilha (Compartilhar › e-mail da pessoa › **Editor**) e envie a URL do app;
-- no primeiro acesso, cada pessoa autoriza o app com a própria conta. Como o projeto é seu e não passou pela verificação do Google, aparece o aviso "O Google não verificou este app": é esperado, siga em *Avançado › Acessar*;
-- quem abrir a URL sem acesso à planilha vê uma página explicando o que fazer, sem nenhum dado;
-- editores da planilha também conseguem abrir o projeto de script e ver os tokens das Fontes gratuitas (ver [`SECURITY.md`](SECURITY.md)).
-
-> ⚠️ **Nunca** publique com *Executar como: eu* + *Qualquer pessoa*: o app roda com as suas permissões para qualquer conta que tenha a URL, e o código não tem como saber quem está acessando.
-
-No caminho manual, o modo família é configurado trocando a seção `webapp` do `appsscript.json` por `{"executeAs": "USER_ACCESSING", "access": "ANYONE"}` antes de implantar.
-
-## 4. Atualizar uma instalação
-
-1. Baixe a versão nova: `git pull` (ou baixe os arquivos de novo no caminho manual). Leia no [`CHANGELOG.md`](CHANGELOG.md) se a versão exige migração.
-2. Envie: `npm run push` (ou `npm run push:familia`).
-3. **Implantar › Gerenciar implantações › Editar (lápis) › Versão: Nova versão › Implantar.** Salvar ou enviar o código não atualiza uma implantação versionada.
-4. A migração de schema roda **automaticamente no primeiro acesso** após a atualização. Para rodar à mão, use `migrateToLatestVersion()` no editor (idempotente; não semeia dados). Confira `ok: true` e `avisos: []`.
-5. No app: **Configurações › Diagnóstico › Executar**.
-
-Instalações anteriores à 3.2.0: rode `migrateToLatestVersion()` uma vez (cria `PRODUTO_BARCODES` e colunas novas, remove checkboxes residuais, migra `PRODUTOS.barcode`) e ative **Serviços › Drive API** se o manifesto não foi atualizado.
-
-## 5. Ambientes de teste (DEV) e produção
-
-Para testar versões novas sem tocar nos dados reais, crie uma **segunda** instalação (planilha + projeto) e marque-a como DEV: no editor, execute `setEnvironmentDev` (o app mostra o selo **DEV**). Na real, `setEnvironmentProd`. Com `clasp`, guarde o `.clasp.json` de cada uma como `.clasp.dev.json` e `.clasp.prod.json` e use `dev/clasp-env.sh dev|prod [push|deploy]` (aceita `WEBAPP_MODE=eu|familia`).
+- **Onde ficam os dados:** `data/casa.sqlite` (tudo da Casa) e `data/segredos.sqlite` (tokens das Fontes gratuitas, fora dos backups).
+- **Backup:** *Configurações › Criar backup agora* (ou *Ativar backup semanal*) grava uma cópia consistente em `data/backups/`. Para restaurar: pare o servidor e troque `data/casa.sqlite` pela cópia. Guarde cópias **fora** do computador (HD externo, pasta sincronizada).
+- **Consultas em SQL:** abra `data/casa.sqlite` em qualquer ferramenta de SQLite (DB Browser for SQLite, DBeaver, `sqlite3`) e consulte as views: `SELECT produto, estoque_atual FROM produtos;`. Não edite as tabelas `sheet:*` à mão com o servidor ligado.
+- **Ambiente de testes (DEV):** rode uma segunda cópia com outra pasta e outra porta, `CASA_DATA_DIR=./data-dev CASA_PORT=8788 npm start`, e marque-a com `CASA_DATA_DIR=./data-dev npm run casa -- setEnvironmentDev` (o app mostra o selo **DEV**).
 
 ---
 
@@ -235,7 +233,7 @@ Para testar versões novas sem tocar nos dados reais, crie uma **segunda** insta
 
 ### Local-first (v4.0)
 
-- **Abrir na hora**: o estado do app fica salvo no aparelho (IndexedDB, por implantação). Ao abrir, o app pinta com esses dados (*"Dados salvos há N min · atualizando…"*) e chama `getChangesSince`, que devolve só os **produtos alterados** desde o último sync (por `atualizado_em`, com margem de 2 min) + ids arquivados; lista pendente, categorias, mercados, configurações, sessões recentes, códigos e indicadores vêm completos (são pequenos).
+- **Abrir na hora**: o estado do app fica salvo no aparelho (IndexedDB, por endereço do app). Ao abrir, o app pinta com esses dados (*"Dados salvos há N min · atualizando…"*) e chama `getChangesSince`, que devolve só os **produtos alterados** desde o último sync (por `atualizado_em`, com margem de 2 min) + ids arquivados; lista pendente, categorias, mercados, configurações, sessões recentes, códigos e indicadores vêm completos (são pequenos).
 - Snapshot de outra versão/schema ou com mais de 7 dias → resposta completa. Sem conexão, o app segue com os dados salvos e avisa.
 - Ajustes de estoque ainda não confirmados são preservados ao aplicar os dados do servidor. *Redefinir tudo* apaga o snapshot. Flag `FF_LOCAL_CACHE`.
 - Sem snapshot (primeiro acesso), o boot continua sendo a única chamada `getAppData()`.
@@ -310,7 +308,6 @@ Embalagem comprada ≠ unidade de consumo. No cadastro, *Como você controla o e
 - **Dados do produto por código (cascata gratuita, só o código é enviado)**: 1) Open Food Facts / Products / Beauty / Pet Food (sem chave); 2) **Cosmos (Bluesoft)**, a base brasileira de GTIN, se houver token gratuito em *Configurações › Fontes gratuitas* (o app para em 23 consultas/dia; limite gratuito 25) — sugere categoria pelo NCM; 3) **UPCitemdb** trial (sem cadastro, o app para em 90/dia; pode ser desligado). Cache de 6 h; falhas transitórias não entram no cache. Depois que o código é vinculado, a leitura é local.
 - **Aprendizado de GTIN**: ao confirmar uma importação, o código de barras de cada item associado (a NFC-e traz o código do item) é gravado em `PRODUTO_BARCODES`. Um código já ativo em outro produto nunca é "roubado" (fica só contado como conflito).
 - **OCR**: **Tesseract.js 5** (lazy, Web Worker, idioma `por`), pré-processamento em Canvas (resize, cinza, contraste, limiar de Otsu, rotação, recorte; opção de imagem original), progresso e cancelamento.
-- **OCR do Google Drive (fallback, gratuito)**: botão *OCR do Google Drive* na preparação da foto e na revisão. A foto (JPEG reduzido) vira um Google Docs temporário no Drive de quem implantou o app, o texto é exportado e o arquivo é **excluído permanentemente** no mesmo pedido (inclusive em caso de erro). Nada vai para a planilha além do texto da revisão.
 - **Leitura por IA (Gemini, opcional, desligada por padrão)**: exige chave gratuita do Google AI Studio (sem billing) em *Configurações › Fontes gratuitas*. Aviso: no plano gratuito o Google pode usar o conteúdo enviado para melhorar seus produtos. O app limita a 40 leituras/dia, saneia a resposta (tipos, tamanhos, GS1) e marca os itens com confiança baixa: a revisão é obrigatória como em qualquer outra fonte. Modelo padrão `gemini-flash-lite-latest` (alterável).
 - **Parser PT-BR**: estabelecimento, CNPJ, data, hora, itens (linha única, duas linhas, peso), total; aceita `5,49`, `R$ 5,49`, `1.234,56`.
 - **Matching** (sem IA): barcode → alias → nome exato → marca + nome → similaridade (tokens + Jaro-Winkler + Levenshtein). `≥ 0,93` forte (pré-selecionado), `0,80–0,929` sugestão (um toque para aceitar), `< 0,80` sem associação. Nenhum item é gravado sem **Confirmar importação**.
@@ -324,50 +321,39 @@ Embalagem comprada ≠ unidade de consumo. No cadastro, *Como você controla o e
 
 | Comando | O que valida |
 |---|---|
-| `runRegressionTests()` (editor do Apps Script) | 95 casos em planilhas temporárias: os 23 obrigatórios, resíduos de checkbox, migração, reset, barcode, importação, NFC-e, associação a compra existente, fallbacks (cascata de códigos, cotas, GTIN aprendido, texto colado, OCR do Drive, IA), regras de estoque, feature flags, ambiente, estatísticas materializadas, inteligência de preço, orçamento por categoria, projeção, comparador de cesta, consumo, lista 2.0, naturezas de movimentação, descarte, cestas, desfazer, histórico de importações, alias por mercado, sync incremental, concorrência, idempotência, unidade de estoque e acesso (modo família). Tokens, cotas e `APP_ENV` reais são salvos e restaurados |
-| `runPerformanceBenchmark()` (editor do Apps Script) | P50/P95/máx **somente dos endpoints** (estoque, mercado, configurações, cancelamento, healthCheck, boot) em planilha temporária com volume realista |
+| `npm test` | Tudo abaixo, menos o E2E |
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido e **governança da documentação** (versão e contagem real de testes em README, CHANGELOG, ROADMAP e checklist) |
-| `node dev/run-gas-tests.js` | executa `Tests.gs` localmente contra um mock do Apps Script |
+| `node dev/run-gas-tests.js` | 93 casos do domínio (`src/domain/Tests.js`) contra um mock rápido em memória, com contagem de chamadas para o benchmark |
+| `node --no-warnings dev/run-server-tests.ts` | a mesma suíte do domínio contra o **servidor real** (SQLite + serviços locais) e 6 casos do servidor HTTP: acesso só por loopback/Tailscale, Funnel recusado, CSRF, funções internas fechadas, Morador vindo da Tailscale, persistência após reiniciar |
 | `node dev/run-frontend-tests.js` | 41 casos de lógica pura: catálogo de ajuda (estrutura e cobertura de todo `?`), impacto da revisão de importação, locais da casa, unidade de estoque (perfis, conversões, rótulos), fila offline, sync local-first, alias por mercado e resumo da revisão, planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
-| `NODE_PATH=$(npm root -g) node dev/e2e.js` | 53 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) com latência RPC simulada de 700 ms |
-| `node dev/benchmark.js <versão_anterior>` | custo por operação (chamadas ao Sheets e células) — não mede tempo real |
+| `npm run test:e2e` | 52 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) contra o **servidor real** (SQLite em memória), com latência simulada de 700 ms, rede caída e falha forçada |
+| `node dev/benchmark.js <pasta_do_domínio_anterior>` | custo por operação (leituras e gravações na camada de dados) — não mede tempo real |
 
-Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.
+Suíte do domínio: 93 casos (`runRegressionTests()`; na sua instalação, com o servidor parado: `npm run casa -- runRegressionTests`). Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.
 
-> **Fonte única de versão e contagens:** `APP.VERSION` (Config.gs) e os próprios arquivos de teste. `node dev/static-check.js` falha se README, CHANGELOG, ROADMAP ou checklist divergirem — atualize a documentação no mesmo commit.
-
-### Ambientes DEV e PROD
-
-Use **duas planilhas, dois projetos Apps Script e o mesmo código**:
-1. Faça uma cópia da planilha real (*Arquivo › Fazer uma cópia*) — o projeto de script vinculado é copiado junto. Essa cópia é o **DEV**.
-2. Em cada projeto, no editor, selecione na lista de funções e execute **`setEnvironmentDev`** (cópia de testes) ou **`setEnvironmentProd`** (planilha real) — o botão *Executar* não passa argumentos, por isso existem essas duas funções. Em DEV o app mostra o selo vermelho **DEV** no topo e o relatório de desempenho é marcado com o ambiente.
-3. Com `clasp`: crie `.clasp.dev.json` e `.clasp.prod.json` (`{"scriptId":"…","rootDir":"."}`) e publique com `dev/clasp-env.sh dev` (testes + push) e, depois de validado, `dev/clasp-env.sh prod deploy`.
-4. Teste migração, reset, OCR novo e flags **sempre no DEV** antes do PROD.
+> **Fonte única de versão e contagens:** `APP.VERSION` (`src/domain/Config.js`) e os próprios arquivos de teste. `node dev/static-check.js` falha se README, CHANGELOG, ROADMAP ou checklist divergirem — atualize a documentação no mesmo commit.
 
 ### Feature flags
 
-*Configurações › Recursos* liga/desliga recursos sem nova implantação (chaves `FF_*` na aba `CONFIG`, defaults em `FEATURE_FLAGS`/Config.gs): OCR do Drive, leitura por IA, inteligência de preço, orçamento por categoria, comparação de mercados, consumo/cobertura, Home inteligente, desfazer, dados locais e fila offline. O backend recusa endpoints de recursos desligados. *Redefinir predefinições* religa os defaults.
+*Configurações › Recursos* liga/desliga recursos sem reiniciar o servidor (chaves `FF_*` na tabela `CONFIG`, defaults em `FEATURE_FLAGS`/`Config.js`): leitura por IA, inteligência de preço, orçamento por categoria, comparação de mercados, consumo/cobertura, Home inteligente, desfazer, dados locais e fila offline. O backend recusa endpoints de recursos desligados. *Redefinir predefinições* religa os defaults.
 
 ### Observabilidade
 
-*Configurações › Diagnóstico* mostra, por aparelho e sem dados pessoais: P50/P95 de boot, `adjustStock`, `saveMarket`, `saveSettings`, `finalizePurchase`, confirmação de importação, consulta de código, consulta de NFC-e e OCR (local e Drive), e o **desfecho de cada endpoint** (sucesso, timeout, erro, rollback) com taxa de falha. *Copiar relatório* gera o markdown para o gate.
+*Configurações › Diagnóstico* mostra, por aparelho e sem dados pessoais: P50/P95 de boot, `adjustStock`, `saveMarket`, `saveSettings`, `finalizePurchase`, confirmação de importação, consulta de código, consulta de NFC-e e OCR local, e o **desfecho de cada endpoint** (sucesso, timeout, erro, rollback) com taxa de falha. *Copiar relatório* gera o markdown para o gate.
 
 ## 10. Troubleshooting
 
-- **"registro sem produto_id" em massa / reset revertido**: execute `migrateToLatestVersion()` (remove checkboxes residuais).
-- **Aba ou coluna ausente**: `migrateToLatestVersion()` e depois `healthCheck()`.
-- **Mudança não aparece no Web App**: crie uma nova versão da implantação.
-- **Câmera ao vivo indisponível**: esperado dentro do Apps Script; use *Tirar foto*.
-- **OCR lento na primeira vez**: o modelo português é baixado sob demanda; depois o worker é reutilizado na sessão.
-- **NFC-e sem itens**: o portal do seu estado pode exigir CAPTCHA ou recusar o servidor do Google; use *Abrir nota no navegador e colar* ou a foto do cupom.
-- **OCR do Drive: "Ative o serviço avançado Drive API"**: no editor, **Serviços → + → Drive API** (ou copie o `appsscript.json`), rode `migrateToLatestVersion()` e autorize.
-- **Código sem dados**: cadastre o token gratuito do Cosmos (cosmos.bluesoft.com.br) em *Configurações › Fontes gratuitas*; o uso do dia aparece ao lado.
-- **Diagnóstico de lentidão**: Configurações › Diagnóstico mostra P50/P95 reais e as etapas do último ajuste.
-- **"Você ainda não tem acesso"** (modo família): a planilha não foi compartilhada com a conta que abriu o app, ou a pessoa está logada em outra conta Google. Compartilhe como **Editor** com o e-mail mostrado na página.
-- **Família não consegue abrir depois de uma atualização**: o envio foi feito no modo "somente eu". Envie de novo com `npm run push:familia` (ou grave `familia` em `.webapp-mode`) e publique uma nova versão.
-- **`npm run push` diz que o appsscript.json não é o do repositório**: o `clasp` trocou o manifesto. Restaure com `git checkout appsscript.json`.
-- **`npm run create` falha**: confira `npm run login` e se a API do Apps Script está ativa em <https://script.google.com/home/usersettings>.
+- **O celular não abre o app:** confira se a Tailscale está ligada no celular e no computador, se o servidor está rodando (`npm start`) e se o `tailscale serve --bg 8787` foi executado (`tailscale serve status` mostra).
+- **"Acesso permitido apenas pela Tailscale ou pelo próprio computador":** o servidor só aceita conexões locais. Não exponha a porta 8787 na rede; use `tailscale serve`.
+- **"Este app não pode ser publicado na internet (Tailscale Funnel)":** desligue o Funnel (`tailscale funnel reset`) e use `tailscale serve`.
+- **Câmera ao vivo indisponível:** ela exige HTTPS. Use o endereço `https://…ts.net`, não o `http://` do computador; ou use *Tirar foto do código*.
+- **Tabela ou coluna ausente / "registro sem produto_id":** com o servidor parado, `npm run casa -- migrateToLatestVersion` e depois `npm run casa -- healthCheck`.
+- **Mudança não aparece:** pare e inicie o servidor de novo (`npm start`); o app monta a página na inicialização.
+- **OCR lento na primeira vez:** o modelo português é baixado sob demanda; depois o worker é reutilizado na sessão.
+- **NFC-e sem itens:** o portal do seu estado pode exigir CAPTCHA ou recusar a consulta automática; use *Abrir nota no navegador e colar* ou a foto do cupom.
+- **Código sem dados:** cadastre o token gratuito do Cosmos (cosmos.bluesoft.com.br) em *Configurações › Fontes gratuitas*; o uso do dia aparece ao lado.
+- **Diagnóstico de lentidão:** *Configurações › Diagnóstico* mostra P50/P95 reais e as etapas do último ajuste. `CASA_LOG=1 npm start` registra cada chamada no terminal.
 
 ## 11. Custos
 
-Nenhuma API paga ou serviço com cobrança é utilizado: somente Apps Script/Sheets/Drive, APIs do navegador, ZXing e Tesseract.js (open source, carregados sob demanda via jsDelivr), a página pública gratuita da NFC-e e, como fallback opcional, planos gratuitos sem billing: Open Food Facts (e família), Cosmos (25 consultas/dia com token), UPCitemdb trial (100/dia) e Gemini via Google AI Studio (desligado por padrão). O app para antes dos limites gratuitos; nenhum desses planos pede cartão.
+Nenhuma API paga ou serviço com cobrança é utilizado: o servidor roda no seu computador; o app usa APIs do navegador, ZXing e Tesseract.js (open source, carregados sob demanda via jsDelivr), a página pública gratuita da NFC-e e, como fallback opcional, planos gratuitos sem billing: Open Food Facts (e família), Cosmos (25 consultas/dia com token), UPCitemdb trial (100/dia) e Gemini via Google AI Studio (desligado por padrão). A Tailscale é gratuita para uso pessoal. O app para antes dos limites gratuitos; nenhum desses planos pede cartão.

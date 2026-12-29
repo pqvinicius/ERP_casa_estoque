@@ -2,22 +2,6 @@
  * Fachada fina de endpoints públicos (google.script.run).
  * Regras de negócio ficam nos módulos de domínio. Mutations devolvem DELTAS, nunca getAppData().
  */
-function doGet() {
-  var denied = spreadsheetAccessError_();
-  if (denied) return accessDeniedPage_(denied);
-  return HtmlService.createTemplateFromFile('Index')
-    .evaluate()
-    .setTitle(APP.NAME)
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
-}
-
-/** Parcial ausente não derruba a página: o boot lista o que falta copiar para o projeto. */
-function include(filename) {
-  try { return HtmlService.createHtmlOutputFromFile(filename).getContent(); }
-  catch (error) { return '<script>(window.__missingPartials=window.__missingPartials||[]).push(' + JSON.stringify(String(filename)) + ');</script>'; }
-}
-
 /** Executa a mutation dentro do lock com perfil por etapa. */
 function mutation_(operation, callback, timeoutMs) {
   var perf = perf_(operation);
