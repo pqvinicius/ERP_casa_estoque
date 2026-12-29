@@ -56,7 +56,7 @@ function run(dir, label, options = {}) {
 }
 
 const previous = process.argv[2];
-const current = run(path.join(__dirname, '..'), 'atual (após migrateToLatestVersion)', {migrate: true});
+const current = run(path.join(__dirname, '..', 'src', 'domain'), 'atual (após migrateToLatestVersion)', {migrate: true});
 const runs = [current];
 if (previous) runs.unshift(run(previous, 'anterior'));
 const names = Object.keys(current.results);

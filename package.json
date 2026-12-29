@@ -4,14 +4,12 @@
   "private": true,
   "description": "Estoque doméstico, lista de compras e modo mercado em Google Apps Script + Google Sheets (self-hosted, gratuito).",
   "license": "MIT",
-  "engines": {"node": ">=20"},
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "check": "node dev/static-check.js",
     "test": "node dev/static-check.js && node dev/run-gas-tests.js && node dev/run-frontend-tests.js",
-    "test:e2e": "node dev/e2e.js",
-    "login": "npx --yes @google/clasp@3 login",
-    "create": "node dev/create.js",
-    "push": "node dev/push.js",
-    "push:familia": "node dev/push.js familia"
+    "test:e2e": "node dev/e2e.js"
   }
 }

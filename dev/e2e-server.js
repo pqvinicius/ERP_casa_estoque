@@ -6,11 +6,11 @@
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path');
 const {loadGas} = require('./load-gas');
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', 'src', 'web');
 
 function createApp(options = {}) {
   const nfcePages = options.nfcePages || {};
-  const {context, gas} = loadGas(root, {quiet: true, urlFetch: (url) => {
+  const {context, gas} = loadGas(path.join(__dirname, '..', 'src', 'domain'), {quiet: true, urlFetch: (url) => {
     const page = Object.keys(nfcePages).find(prefix => url.startsWith(prefix));
     if (!page) throw new Error('DNS error');
     const body = nfcePages[page];

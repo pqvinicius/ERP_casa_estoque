@@ -2,7 +2,7 @@
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
 function loadHtmlScript(file, extraGlobals = {}) {
-  const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'web', file), 'utf8');
   const code = (source.match(/<script>([\s\S]*)<\/script>/) || [])[1];
   if (!code) throw new Error('Nenhum <script> em ' + file);
   const module = {exports: {}};
