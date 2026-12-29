@@ -843,6 +843,22 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     }
     assert(!problems.length, problems.join(' | '));
   });
+  await test('T58. detalhe de preço sem compras mostra —; com compras, os valores', async () => {
+    const day = d => new Date(Date.now() - d * 86400000).toISOString().slice(0, 10);
+    const make = name => page.evaluate(n => server('saveProduct', {produto: n, categoria_id: State.data.categories[0].categoria_id, estoque_atual: 1, estoque_minimo: 0, estoque_ideal: 2}).then(r => r.product.produto_id), name);
+    const buy = (id, name, prices) => prices.forEach(([d, price]) => backend.confirmImportedPurchase({tipo: 'MANUAL', data: day(d), estabelecimento: 'Alfa', items: [{description: name, produto_id: id, quantity: 1, unit_price: price, total_price: price}]}));
+    const kpis = async id => { await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach(d => d.close())); await page.evaluate(i => showProductDetails(i), id); await page.waitForSelector('#detailsDialog[open] #detailsContent .kpi', {timeout: 8000}); return page.$$eval('#detailsContent .kpi', els => Object.fromEntries(els.map(e => [e.querySelector('small').textContent.trim(), e.querySelector('b').textContent.replace(/\u00a0/g, ' ').trim()]))); };
+    const empty = await make('Produto sem compras fictício'), none = await kpis(empty);
+    assert(Object.values(none).length === 6 && Object.values(none).every(v => v === '—'), 'sem compras deveria mostrar —: ' + JSON.stringify(none));
+    assert(/Histórico insuficiente/.test(await page.textContent('#detailsContent')), 'aviso de histórico insuficiente sumiu');
+    const four = await make('Produto quatro compras fictício'); buy(four, 'Produto quatro compras fictício', [[40, 10], [30, 11], [20, 12], [10, 13]]);
+    const many = await kpis(four);
+    assert(many['Último'] === 'R$ 13,00' && !Object.values(many).includes('—'), 'com compras deveria mostrar valores: ' + JSON.stringify(many));
+    const one = await make('Produto uma compra fictício'); buy(one, 'Produto uma compra fictício', [[5, 7.5]]);
+    const single = await kpis(one);
+    assert(['Último', 'Mediana', 'Mínimo', 'Máximo'].every(k => single[k] === 'R$ 7,50'), 'uma compra deveria mostrar R$ 7,50: ' + JSON.stringify(single));
+    await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach(d => d.close()));
+  });
   await test('T47. local-first: reabrir pinta do IndexedDB e sincroniza só o que mudou (getChangesSince)', async () => {
     await page.evaluate(() => server('saveProduct', {produto: 'Produto offline', categoria_id: State.data.categories[0].categoria_id, estoque_atual: 1, estoque_minimo: 0, estoque_ideal: 2}).then(r => { Store.upsertProduct(r.product); Store.refreshViews(); }));
     await page.evaluate(() => LocalStore.saveNow());

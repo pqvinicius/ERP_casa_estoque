@@ -48,6 +48,7 @@ Correções encontradas na revisão das telas.
 - Modo mercado: com o orçamento do mês estourado, o campo "Orçamento desta compra" vinha preenchido com o saldo negativo e o navegador bloqueava "Iniciar compra" sem explicar. Agora o campo fica vazio nesse caso, e a compra inicia sem orçamento (#23).
 - Computador: em telas com pouco conteúdo (Locais, Lista, Mercado), o conteúdo aparecia no meio da página, longe do cabeçalho. Agora começa logo abaixo dele, em todas as abas (#24).
 - Detalhes de preço: os quadros (Último, Mediana, P25, P75, Mínimo, Máximo) passavam da borda do diálogo no computador, e no celular com valores longos. Agora ficam em 2 colunas dentro do diálogo, com o valor em tamanho que acompanha a tela; a Início continua com 4 cartões por linha no computador (#25).
+- Detalhes de preço: um produto sem nenhuma compra mostrava "R$ 0,00" em todos os quadros, como se o preço fosse zero. Agora mostra "—" até haver uma compra com preço (#26).
 
 ### Migração
 - Não há.

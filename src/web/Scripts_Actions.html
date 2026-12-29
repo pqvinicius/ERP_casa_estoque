@@ -519,7 +519,7 @@ async function showProductDetails(id){
   if(!id)return;setBusy(true);
   try{
     const data=await server('getProductDetails',id,opts({timeout:30000})),s=data.stats,cmp=data.comparacao||{},unit=cmp.por_unidade?cmp.unidade:'';
-    const fmt=value=>unit?formatUnitPrice(value,unit)||'—':money(value),suffix=unit?` <small class="muted">/${esc(unit)}</small>`:'';
+    const fmt=value=>!number(s.observacoes)?'—':unit?formatUnitPrice(value,unit)||'—':money(value),suffix=unit?` <small class="muted">/${esc(unit)}</small>`:'';
     const variation=s.variacao===''?'':`<div class="alert"><span class="material-symbols-rounded">${number(s.variacao)>0?'trending_up':'trending_down'}</span>${number(s.variacao)>0?'↑':'↓'} ${Math.abs(number(s.variacao)).toFixed(1)}% vs compra anterior${unit?' (por '+esc(unit)+')':''}</div>`;
     const recent=data.history.slice().reverse().slice(0,8).map(i=>`<div class="manage-row"><span>${esc(i.mercado_nome||'Sem mercado')}<br><small class="muted">${formatDate(i.data_compra)} · ${number(i.quantidade)} × ${money(i.preco_unitario)}${i.conteudo_embalagem?` · emb. ${esc(formatPackage(i.conteudo_embalagem,i.unidade_comparacao))}`:''}</small></span><b>${unit&&i.preco_por_unidade?`${esc(formatUnitPrice(i.preco_por_unidade,unit))}${i.preco_unidade_estimado?'*':''}`:money(i.preco_unitario)}</b></div>`).join('');
     $('#detailsTitle').textContent=data.product.produto;
