@@ -2,7 +2,8 @@
  * Persistência da "planilha" da Casa em SQLite (node:sqlite, sem dependências nativas).
  *  - cada aba vira a tabela "sheet:<ABA>" com _row (linha da aba), c1..cN (colunas) e _types (datas/booleanos da linha);
  *  - cada aba ganha uma view com os nomes do cabeçalho, para consultas em SQL: SELECT * FROM "produtos";
- *  - propriedades (script/documento) e gatilhos ficam em tabelas próprias;
+ *  - propriedades (tokens das fontes gratuitas, ambiente) ficam num ARQUIVO SEPARADO (fora dos backups);
+ *  - gatilhos ficam numa tabela própria;
  *  - flush() grava só as linhas alteradas, numa transação.
  */
 import {DatabaseSync} from 'node:sqlite';
@@ -28,14 +29,17 @@ function decode(value: unknown, type: string | undefined): Cell | undefined {
 
 export class Store {
   db: DatabaseSync;
+  secrets: DatabaseSync;
   private columns = new Map<string, number>();
 
-  constructor(file: string) {
+  /** file: banco da Casa; secretsFile: propriedades (tokens), que não entram no backup. */
+  constructor(file: string, secretsFile = ':memory:') {
     this.db = new DatabaseSync(file);
+    this.secrets = new DatabaseSync(secretsFile);
+    this.secrets.exec('CREATE TABLE IF NOT EXISTS app_properties (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (scope, key))');
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS app_sheets (name TEXT PRIMARY KEY, position INTEGER NOT NULL, max_rows INTEGER NOT NULL, max_cols INTEGER NOT NULL, extra TEXT NOT NULL DEFAULT '{}');
-      CREATE TABLE IF NOT EXISTS app_properties (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (scope, key));
       CREATE TABLE IF NOT EXISTS app_triggers (id TEXT PRIMARY KEY, handler TEXT NOT NULL, every_weeks INTEGER, at_hour INTEGER, last_run TEXT);
     `);
   }
@@ -122,14 +126,14 @@ export class Store {
   }
 
   getProperty(scope: string, key: string): string | null {
-    const row = this.db.prepare('SELECT value FROM app_properties WHERE scope = ? AND key = ?').get(scope, key) as {value: string} | undefined;
+    const row = this.secrets.prepare('SELECT value FROM app_properties WHERE scope = ? AND key = ?').get(scope, key) as {value: string} | undefined;
     return row ? row.value : null;
   }
-  setProperty(scope: string, key: string, value: string): void { this.db.prepare('INSERT OR REPLACE INTO app_properties (scope, key, value) VALUES (?, ?, ?)').run(scope, key, value); }
-  deleteProperty(scope: string, key: string): void { this.db.prepare('DELETE FROM app_properties WHERE scope = ? AND key = ?').run(scope, key); }
+  setProperty(scope: string, key: string, value: string): void { this.secrets.prepare('INSERT OR REPLACE INTO app_properties (scope, key, value) VALUES (?, ?, ?)').run(scope, key, value); }
+  deleteProperty(scope: string, key: string): void { this.secrets.prepare('DELETE FROM app_properties WHERE scope = ? AND key = ?').run(scope, key); }
   getProperties(scope: string): Record<string, string> {
     const out: Record<string, string> = {};
-    for (const row of this.db.prepare('SELECT key, value FROM app_properties WHERE scope = ?').all(scope) as Array<{key: string; value: string}>) out[row.key] = row.value;
+    for (const row of this.secrets.prepare('SELECT key, value FROM app_properties WHERE scope = ?').all(scope) as Array<{key: string; value: string}>) out[row.key] = row.value;
     return out;
   }
 
@@ -140,5 +144,5 @@ export class Store {
 
   /** Cópia consistente do banco (backup), sem parar o app. */
   backupTo(file: string): void { this.db.exec(`VACUUM INTO ${"'" + file.replace(/'/g, "''") + "'"}`); }
-  close(): void { this.db.close(); }
+  close(): void { this.db.close(); this.secrets.close(); }
 }

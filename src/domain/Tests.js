@@ -368,21 +368,6 @@ function fallbackSuite_(test) {
     assert_(parseNfceText('texto qualquer sem itens de nota fiscal').status === 'NO_ITEMS', 'texto sem itens');
     var failed = false; try { parseNfceText('curto'); } catch (error) { failed = true; } assert_(failed, 'conteúdo curto aceito');
   });
-  test('F5. OCR do Drive: cria, exporta e SEMPRE exclui o temporário', function () {
-    if (typeof Drive !== 'undefined') return;
-    withIntegrationSandbox_(function () {
-      var calls = [];
-      UrlFetchApp.fetch = function (url, options) { calls.push((options.method || 'get') + ' ' + url.split('?')[0]); if (/upload/.test(url)) return fakeResponse_(200, {id: 'DOC1'}); if (/export/.test(url)) return fakeResponse_(200, 'SUPERMERCADO\nARROZ 5KG 1 X 24,90 24,90'); return fakeResponse_(204, ''); };
-      var image = Utilities.base64Encode(Utilities.newBlob(new Array(200).join('x')).getBytes());
-      var out = ocrImageWithDrive({data: image, mimeType: 'image/jpeg'});
-      assert_(/ARROZ/.test(out.text) && calls.join('|') === 'post https://www.googleapis.com/upload/drive/v3/files|get https://www.googleapis.com/drive/v3/files/DOC1/export|delete https://www.googleapis.com/drive/v3/files/DOC1', calls.join('|'));
-      calls = [];
-      UrlFetchApp.fetch = function (url, options) { calls.push(options.method || 'get'); if (/upload/.test(url)) return fakeResponse_(200, {id: 'DOC2'}); if (/export/.test(url)) return fakeResponse_(500, 'erro'); return fakeResponse_(204, ''); };
-      var failed = false; try { ocrImageWithDrive({data: image, mimeType: 'image/jpeg'}); } catch (error) { failed = /Drive/.test(error.message); }
-      assert_(failed && calls[calls.length - 1] === 'delete', 'temporário não excluído após falha: ' + calls.join(','));
-      failed = false; try { ocrImageWithDrive({data: image, mimeType: 'application/pdf'}); } catch (error) { failed = true; } assert_(failed, 'formato inválido aceito');
-    });
-  });
   test('F6. IA (Gemini) desligada por padrão; resposta é saneada e cota contada', function () {
     withIntegrationSandbox_(function () {
       var failed = false; try { extractReceiptWithAi({text: 'ARROZ 24,90'}); } catch (error) { failed = /desativada/.test(error.message); } assert_(failed, 'IA rodou desativada');
@@ -466,14 +451,14 @@ function stockRuleSuite_(test) {
 
 function governanceSuite_(test) {
   test('G1. feature flags: default ligado, desligar bloqueia o recurso no backend, reset restaura', function () {
-    assert_(featureEnabled_('DRIVE_OCR') && featureEnabled_('FF_HOME_INSIGHTS') && !featureEnabled_('NAO_EXISTE'), 'defaults');
+    assert_(featureEnabled_('AI_OCR') && featureEnabled_('FF_HOME_INSIGHTS') && !featureEnabled_('NAO_EXISTE'), 'defaults');
     assert_(publicFeatureFlags_().length === Object.keys(FEATURE_FLAGS).length, 'flags públicas');
-    saveSettings({FF_DRIVE_OCR: false});
-    assert_(!featureEnabled_('DRIVE_OCR'), 'flag não desligou');
-    var failed = false; try { ocrImageWithDrive({data: 'x', mimeType: 'image/jpeg'}); } catch (error) { failed = /desligado/.test(error.message); }
+    saveSettings({FF_AI_OCR: false});
+    assert_(!featureEnabled_('AI_OCR'), 'flag não desligou');
+    var failed = false; try { extractReceiptWithAi({data: 'x', mimeType: 'image/jpeg'}); } catch (error) { failed = /desligad/.test(error.message); }
     assert_(failed, 'recurso desligado continuou acessível');
     resetPreferencesToDefaults();
-    assert_(featureEnabled_('DRIVE_OCR'), 'reset de preferências não religou a flag');
+    assert_(featureEnabled_('AI_OCR'), 'reset de preferências não religou a flag');
   });
   test('G4. acesso: conta sem permissão na planilha vê página explicativa; outros erros seguem o fluxo normal', function () {
     var ok = {getId: function () { return 'X'; }};

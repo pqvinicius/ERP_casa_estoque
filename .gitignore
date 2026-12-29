@@ -4,3 +4,7 @@ node_modules/
 .clasprc.json
 .webapp-mode
 .appsscript.json.bak
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

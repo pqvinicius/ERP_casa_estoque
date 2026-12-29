@@ -14,9 +14,8 @@ document.addEventListener('click',async event=>{
     if(action==='open-ocr-gallery'){closeDialog('cameraMenuDialog');$('#ocrGalleryInput').click();}
     if(action==='ocr-rotate'){Ocr.rotation=(Ocr.rotation+number(button.dataset.degrees)+360)%360;drawOcrPreview();}
     if(action==='ocr-run'){closeDialog('ocrPrepareDialog');await runReceiptOcr();}
-    if(action==='ocr-run-drive'){closeDialog('ocrPrepareDialog');await runCloudOcr('drive');}
     if(action==='ocr-run-ai'){closeDialog('ocrPrepareDialog');await runCloudOcr('ai');}
-    if(action==='review-drive-ocr'||action==='review-ai-ocr'){await ImportPipeline.cancel({silent:true});await runCloudOcr(action==='review-ai-ocr'?'ai':'drive');}
+    if(action==='review-ai-ocr'){await ImportPipeline.cancel({silent:true});await runCloudOcr('ai');}
     if(action==='cancel-ocr')await cancelOcr();
     if(action==='retry-ocr'){if(!Ocr.bitmap){$('#ocrImageInput').click();return;}await ImportPipeline.cancel({silent:true});$('#ocrMode').value='original';openDialog('ocrPrepareDialog');drawOcrPreview();}
   }catch(error){toast(error.message,'error');}
@@ -29,7 +28,7 @@ $('#ocrPrepareDialog').addEventListener('cancel',event=>{event.preventDefault();
 async function prepareReceiptImage(file){
   try{Ocr.bitmap?.close?.();Ocr.bitmap=await createImageBitmap(file);}catch(error){toast('Não foi possível abrir a imagem selecionada.','error');return;}
   Ocr.file={name:file.name||'foto',size:file.size};Ocr.rotation=0;$('#ocrMode').value='enhanced';$('#ocrCrop').checked=true;
-  const aiEnabled=Boolean(State.data?.integrations?.gemini?.enabled)&&feature('AI_OCR');$('[data-action=ocr-run-drive]').classList.toggle('hidden',!feature('DRIVE_OCR'));$('#ocrRunAiButton').classList.toggle('hidden',!aiEnabled);$('#ocrAiNote').classList.toggle('hidden',!aiEnabled);
+  const aiEnabled=Boolean(State.data?.integrations?.gemini?.enabled)&&feature('AI_OCR');$('#ocrRunAiButton').classList.toggle('hidden',!aiEnabled);$('#ocrAiNote').classList.toggle('hidden',!aiEnabled);
   openDialog('ocrPrepareDialog');drawOcrPreview();
 }
 

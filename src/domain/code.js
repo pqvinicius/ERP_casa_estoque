@@ -173,7 +173,6 @@ function parseNfceText(content) { return parsePastedNfce_(content); }
 
 /* ------------------------------ Fallbacks gratuitos (opcionais) ------------------------------ */
 
-function ocrImageWithDrive(payload) { return ocrImageWithDrive_(payload); }
 function extractReceiptWithAi(payload) { return extractReceiptWithAi_(payload); }
 function getIntegrationStatus() { return integrationStatus_(); }
 function saveIntegrationSettings(payload) { return saveIntegrationSettings_(payload); }
@@ -208,7 +207,7 @@ function publicEndpointMap_() {
     recordBarcodeScan: typeof recordBarcodeScan === 'function', completeBarcodeImport: typeof completeBarcodeImport === 'function',
     getImportReferenceData: typeof getImportReferenceData === 'function', getImportHistory: typeof getImportHistory === 'function', getImportDetails: typeof getImportDetails === 'function', restoreListItem: typeof restoreListItem === 'function', getImportMatchContext: typeof getImportMatchContext === 'function', saveImportDraft: typeof saveImportDraft === 'function', cancelImport: typeof cancelImport === 'function',
     confirmImportedPurchase: typeof confirmImportedPurchase === 'function', parseNfceQr: typeof parseNfceQr === 'function', fetchNfcePublic: typeof fetchNfcePublic === 'function', parseNfceText: typeof parseNfceText === 'function',
-    ocrImageWithDrive: typeof ocrImageWithDrive === 'function', extractReceiptWithAi: typeof extractReceiptWithAi === 'function', getIntegrationStatus: typeof getIntegrationStatus === 'function', saveIntegrationSettings: typeof saveIntegrationSettings === 'function',
+    extractReceiptWithAi: typeof extractReceiptWithAi === 'function', getIntegrationStatus: typeof getIntegrationStatus === 'function', saveIntegrationSettings: typeof saveIntegrationSettings === 'function',
     getDiagnostics: typeof getDiagnostics === 'function', createBackup: typeof createBackup === 'function', createWeeklyBackupTrigger: typeof createWeeklyBackupTrigger === 'function',
     migrateToLatestVersion: typeof migrateToLatestVersion === 'function', healthCheck: typeof healthCheck === 'function'
   };

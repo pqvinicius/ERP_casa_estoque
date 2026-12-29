@@ -30,7 +30,7 @@ export function createRuntime(options: RuntimeOptions = {}) {
   const memory = options.dataDir === ':memory:' || !options.dataDir;
   const dataDir = memory ? '' : path.resolve(options.dataDir as string);
   if (!memory) mkdirSync(dataDir, {recursive: true});
-  const store = new Store(memory ? ':memory:' : path.join(dataDir, 'casa.sqlite'));
+  const store = new Store(memory ? ':memory:' : path.join(dataDir, 'casa.sqlite'), memory ? ':memory:' : path.join(dataDir, 'segredos.sqlite'));
   const main = new Spreadsheet('Casa', {id: 'MAIN', persistent: true, empty: true});
   store.load(main);
 
