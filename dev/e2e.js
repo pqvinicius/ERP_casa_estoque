@@ -824,6 +824,25 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     if (phoneTops.some(t => t !== 76)) problems.push('celular mudou: ' + phoneTops.join(','));
     assert(!problems.length, problems.join(' | '));
   });
+  await test('T57. quadros de preço cabem no diálogo (computador e celular); Início segue com 4 colunas no computador', async () => {
+    const problems = [], day = d => new Date(Date.now() - d * 86400000).toISOString().slice(0, 10);
+    const created = await page.evaluate(() => server('saveProduct', {produto: 'Produto preço longo fictício', categoria_id: State.data.categories[0].categoria_id, estoque_atual: 1, estoque_minimo: 0, estoque_ideal: 2}));
+    const id = created.product.produto_id;
+    [[40, 12345.67], [30, 23456.78], [20, 34567.89], [10, 45678.91]].forEach(([d, price]) => backend.confirmImportedPurchase({tipo: 'MANUAL', data: day(d), estabelecimento: 'Alfa', items: [{description: 'Produto preço longo fictício', produto_id: id, quantity: 1, unit_price: price, total_price: price}]}));
+    const overflow = pg => pg.evaluate(() => { const box = document.querySelector('#detailsContent').getBoundingClientRect(); return [...document.querySelectorAll('#detailsContent .kpi')].map(k => Math.round(k.getBoundingClientRect().right - box.right)).filter(d => d > 1); });
+    for (const viewport of [{width: 1366, height: 900}, {width: 390, height: 844}]) {
+      const pg = await openPage(viewport);
+      await pg.evaluate(i => showProductDetails(i), id); await pg.waitForSelector('#detailsDialog[open] #detailsContent .kpi', {timeout: 8000});
+      await pg.screenshot({path: path.join(shots, `precos-${viewport.width}.png`)});
+      const out = await overflow(pg); if (out.length) problems.push(`quadros vazam ${out.join(',')}px @${viewport.width}`);
+      if (viewport.width === 1366) {
+        await pg.evaluate(() => document.querySelectorAll('dialog[open]').forEach(d => d.close())); await pg.click('[data-nav=home]');
+        const cols = await pg.$eval('#summaryCards', el => getComputedStyle(el).gridTemplateColumns.split(' ').length); if (cols !== 4) problems.push(`Início com ${cols} colunas`);
+      }
+      await pg.close();
+    }
+    assert(!problems.length, problems.join(' | '));
+  });
   await test('T47. local-first: reabrir pinta do IndexedDB e sincroniza só o que mudou (getChangesSince)', async () => {
     await page.evaluate(() => server('saveProduct', {produto: 'Produto offline', categoria_id: State.data.categories[0].categoria_id, estoque_atual: 1, estoque_minimo: 0, estoque_ideal: 2}).then(r => { Store.upsertProduct(r.product); Store.refreshViews(); }));
     await page.evaluate(() => LocalStore.saveNow());
