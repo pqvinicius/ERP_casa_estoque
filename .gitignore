@@ -10,3 +10,6 @@ data/
 *.sqlite-shm
 build/
 dist/
+
+# Arquivos locais de cada pessoa, fora do repositório
+.local/

@@ -8,7 +8,7 @@ App **self-hosted** para o estoque de casa: lista inteligente, modo mercado, his
 - **Acesso:** só pela sua rede Tailscale (`tailscale serve`) ou no próprio computador. Ver [`docs/adr/0001`](docs/adr/0001-servidor-local-node-sqlite-tailscale.md).
 - **Versão:** `APP_VERSION 5.1.1` · `SCHEMA_VERSION 16`. A versão em Google Apps Script ficou congelada na 4.8 (tag `v4.8-appscript`).
 - **Licença:** [MIT](LICENSE) · **Instale a sua cópia:** [Instalação](#3-instalação) · **Contribuir:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · **Segurança:** [`SECURITY.md`](SECURITY.md) · **Glossário:** [`GLOSSARY.md`](GLOSSARY.md).
-- **Próximas versões:** [`ROADMAP.md`](ROADMAP.md) · **Histórico:** [`CHANGELOG.md`](CHANGELOG.md).
+- **Versões e decisões:** [`ROADMAP.md`](ROADMAP.md) · **Histórico:** [`CHANGELOG.md`](CHANGELOG.md).
 
 ---
 
@@ -209,7 +209,7 @@ Para gerar o executável do seu sistema: `npm install && npm run build:exe` (sa�
 2. A migração de dados, quando existe, roda **sozinha no primeiro acesso**. Leia no [`CHANGELOG.md`](CHANGELOG.md) se a versão pede algo a mais.
 3. No app: **Configurações › Diagnóstico › Executar**. Ou, com o servidor parado, `npm run casa -- healthCheck` (deve trazer `"ok": true`).
 
-**Vindo da versão Apps Script (4.8)?** O importador do arquivo `.xlsx` da planilha antiga está no [`ROADMAP.md`](ROADMAP.md) e ainda não existe. Continue usando a 4.8 até ele chegar.
+**Vindo da versão Apps Script (4.8)?** Ainda não há como trazer os dados da planilha antiga para o servidor local. Se você depende desse histórico, continue usando a 4.8.
 
 ## 5. Backup, dados e ambiente de testes
 
