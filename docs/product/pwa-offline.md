@@ -71,8 +71,8 @@ Os Moradores de uma Casa (casal ou família pequena, cada um com o próprio celu
 
 | Question | Owner | Status |
 |---|---|---|
-| A partir de que diferença o relógio de um celular é considerado errado, e como o PC o corrige ao comparar horários da lista? | Responsável técnico | Aberta |
-| Na lista, "vence a ação mais recente" vale por item inteiro ou por campo (quantidade × prioridade)? | Responsável técnico | Aberta |
-| O orçamento de uma compra iniciada offline usa o saldo do mês que o celular conhece; o aviso de orçamento estourado deve considerar compras de outros celulares ainda não sincronizadas? | Dono do produto | Aberta |
+| A partir de que diferença o relógio de um celular é considerado errado, e como o PC o corrige ao comparar horários da lista? | Responsável técnico | Decidida: o celular corrige o horário pela diferença para o PC a cada sincronização e avisa acima de 5 min (#31) |
+| Na lista, "vence a ação mais recente" vale por item inteiro ou por campo (quantidade × prioridade)? | Responsável técnico | Decidida: por item inteiro (#31) |
+| O orçamento de uma compra iniciada offline usa o saldo do mês que o celular conhece; o aviso de orçamento estourado deve considerar compras de outros celulares ainda não sincronizadas? | Dono do produto | Decidida: usa o saldo conhecido pelo celular e avisa que pode não incluir outros celulares (#32) |
 | Quem acompanha as 4 semanas de uso real do critério de sucesso (3) e onde isso é registrado? | Dono do produto | Aberta |
-| A entrega sai em duas versões (instalar e abrir offline primeiro; ações offline completas depois) ou numa só? | Dono do produto | Aberta |
+| A entrega sai em duas versões (instalar e abrir offline primeiro; ações offline completas depois) ou numa só? | Dono do produto | Decidida: 5.2 (#28, #30) e 5.3 (#29, #31, #32, #33) |
