@@ -731,6 +731,27 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert(await page.textContent('#confirmCancelButton') === 'Cancelar' && !(await page.isVisible('#confirmHelp')), 'confirmação comum herdou ajuda/rótulo');
     await page.click('#confirmCancelButton'); await plain;
   });
+  await test('T54. acesso pelo celular sem terminal: cartão na Início → Configurações → Ativar → endereço da Tailscale', async () => {
+    const state = path.join(require('os').tmpdir(), 'casa-e2e-tailscale-' + Date.now());
+    process.env.CASA_TAILSCALE = path.join(__dirname, 'fake-tailscale.mjs'); process.env.FAKE_TAILSCALE_STATE = state;
+    await page.evaluate(() => { try { localStorage.removeItem('casa.desktopCardDismissed'); } catch (e) {} document.querySelectorAll('.undo-toast').forEach(n => n.remove()); });
+    await page.click('[data-nav=home]'); await page.evaluate(() => loadDesktopStatus());
+    await page.waitForSelector('#desktopHomeCard [data-action=desktop-open]');
+    assert(/Use também no celular/.test(await page.textContent('#desktopHomeCard')), 'cartão da Início ausente');
+    await page.click('#desktopHomeCard [data-action=desktop-open]'); await page.waitForSelector('#settingsDialog[open] #desktopAccess [data-action=desktop-serve-on]');
+    assert(await page.isDisabled('#desktopAutostart') && /executável/.test(await page.textContent('#desktopAccess')), 'iniciar com o computador deveria explicar que é do executável');
+    await page.click('#desktopAccess [data-action=desktop-serve-on]'); await page.waitForSelector('#desktopUrl');
+    assert(await page.textContent('#desktopUrl') === 'https://meu-pc.exemplo.ts.net' && require('fs').readFileSync(state, 'utf8').trim() === '8787', 'serve não publicou a porta do app');
+    await page.click('#settingsDialog [data-close-dialog=settingsDialog]');
+    assert((await page.textContent('#desktopHomeCard')).trim() === '', 'cartão deveria sumir com o acesso ativo');
+    await page.click('[data-action=open-settings]'); await page.waitForSelector('#desktopAccess [data-action=desktop-serve-off]');
+    await page.click('#desktopAccess [data-action=desktop-serve-off]'); await page.waitForSelector('#desktopAccess [data-action=desktop-serve-on]');
+    assert(!require('fs').existsSync(state), 'desativar não removeu o serve');
+    await page.click('#settingsDialog [data-close-dialog=settingsDialog]');
+    await page.click('#desktopHomeCard [data-action=desktop-dismiss]');
+    assert((await page.textContent('#desktopHomeCard')).trim() === '', '"Agora não" deveria esconder o cartão');
+    delete process.env.CASA_TAILSCALE;
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);

@@ -6,7 +6,7 @@ App **self-hosted** para o estoque de casa: lista inteligente, modo mercado, his
 - **Banco de dados:** SQLite, um arquivo em `data/casa.sqlite` (cada aba antiga vira uma tabela, com uma view por tabela para consultas em SQL).
 - **Celular e computador:** o mesmo app web, aberto no navegador e adicionado à tela inicial.
 - **Acesso:** só pela sua rede Tailscale (`tailscale serve`) ou no próprio computador. Ver [`docs/adr/0001`](docs/adr/0001-servidor-local-node-sqlite-tailscale.md).
-- **Versão:** `APP_VERSION 5.0.0` · `SCHEMA_VERSION 16`. A versão em Google Apps Script ficou congelada na 4.8 (tag `v4.8-appscript`).
+- **Versão:** `APP_VERSION 5.1.0` · `SCHEMA_VERSION 16`. A versão em Google Apps Script ficou congelada na 4.8 (tag `v4.8-appscript`).
 - **Licença:** [MIT](LICENSE) · **Instale a sua cópia:** [Instalação](#3-instalação) · **Contribuir:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · **Segurança:** [`SECURITY.md`](SECURITY.md) · **Glossário:** [`GLOSSARY.md`](GLOSSARY.md).
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md) · **Histórico:** [`CHANGELOG.md`](CHANGELOG.md).
 
@@ -47,9 +47,12 @@ Regras: o domínio não acessa dados fora do `Repository.js`; tabelas derivadas 
 | `runtime.ts` | Carrega `src/domain`, executa funções públicas, grava o SQLite ao fim de cada chamada, roda no fuso da Casa, gatilhos semanais |
 | `sheets.ts` | Motor de "planilha" em memória com a semântica que o domínio espera (conversão de valores, checkbox, TextFinder) |
 | `store.ts` | SQLite (`node:sqlite`): grava só linhas alteradas, numa transação; views para SQL; segredos em arquivo separado (fora dos backups) |
-| `gas-services.ts` | Cache, propriedades, HTTP síncrono (`fetch-sync.mjs`), gatilhos, backup = cópia consistente do banco |
+| `gas-services.ts` | Cache, propriedades, HTTP síncrono (thread de trabalho), gatilhos, backup = cópia consistente do banco |
 | `page.ts` | Monta a página a partir de `src/web/Index.html` |
 | `cli.ts` | `npm run casa -- <função>`: roda manutenção (`healthCheck`, `migrateToLatestVersion`, `createBackup`…) |
+| `desktop.ts` | Modo aplicativo: pasta de dados por sistema, instância única, abre o navegador, erro legível |
+| `system.ts` | Tailscale (detectar, conectar, `tailscale serve`) e iniciar com o computador; rotas `/sys/*`, só no próprio computador |
+| `resources.ts` | Domínio e telas lidos do disco (desenvolvimento) ou embutidos no executável (Node SEA) |
 
 ### Domínio (`src/domain`, JavaScript)
 
@@ -112,6 +115,7 @@ Regras: o domínio não acessa dados fora do `Repository.js`; tabelas derivadas 
 | `Scripts_Scanner.html` | Fluxos de barcode e NFC-e (inclui *Colar texto da nota*) |
 | `Scripts_Ocr.html` | Tesseract.js (lazy, Web Worker), pré-processamento em Canvas, progresso e cancelamento; fallback opcional por IA (Gemini) |
 | `Scripts_Review.html` | `ImportPipeline` e tela de revisão obrigatória |
+| `Scripts_Desktop.html` | Configurações › **Acesso pelo celular**: Tailscale passo a passo, endereço e QR code, iniciar com o computador (só no próprio computador) |
 | `Scripts_Init.html` | Boot (uma única chamada `getAppData()`) |
 
 ### Fluxo de dados
@@ -162,36 +166,46 @@ IDs são UUIDs estáveis; número de linha nunca é identificador. **Nenhuma ima
 
 ## 3. Instalação
 
-Cada **Casa** roda a própria cópia, no próprio computador. Você vai precisar de:
-- um computador que fique ligado quando você quiser sincronizar (Windows, macOS ou Linux);
-- **Node.js 22.18 ou mais novo** (<https://nodejs.org>, versão LTS) e o **git**;
-- a **Tailscale** (gratuita para uso pessoal) no computador e em cada celular: <https://tailscale.com/download>.
+Cada **Casa** roda a própria cópia, num computador da casa (Windows, macOS ou Linux). Os celulares acessam pela **Tailscale**, uma rede privada gratuita entre os seus aparelhos. Escolha um caminho:
 
-> Em breve: um executável de dois cliques para quem não quer instalar o Node, e um `docker compose` para quem tem servidor em casa (ver [`ROADMAP.md`](ROADMAP.md)).
+### Caminho 1 — Executável, sem terminal (recomendado)
 
-1. **Baixe e inicie:**
-   ```bash
-   git clone <URL deste repositório> casa && cd casa
-   npm start
-   ```
-   Na primeira vez o app cria o banco em `data/` com as categorias padrão. Abra <http://127.0.0.1:8787> no próprio computador para conferir.
-2. **Publique para os celulares da Casa** (só dentro da sua tailnet):
-   ```bash
-   tailscale serve --bg 8787
-   ```
-   O comando mostra o endereço, algo como `https://meu-pc.algum-nome.ts.net`. Ele já vem com HTTPS, que a câmera precisa.
-3. **No celular:** com a Tailscale ligada, abra esse endereço e adicione à tela inicial (Android/Chrome: ⋮ › *Adicionar à tela inicial*; iPhone/Safari: Compartilhar › *Adicionar à Tela de Início*).
-4. **Para outras pessoas da Casa:** convide-as para a sua tailnet (painel da Tailscale › *Invite users*). Cada pessoa entra com a própria conta e aparece no histórico como **Morador**.
+1. Na página **[Releases](../../releases)** deste repositório, baixe o arquivo do seu sistema: `casa-win-x64.exe` (Windows), `casa-darwin-arm64` (Mac M1 ou mais novo), `casa-darwin-x64` (Mac Intel) ou `casa-linux-x64`. Os executáveis são gerados e testados em cada sistema pelo GitHub Actions a cada versão.
+2. Guarde o arquivo num lugar fixo (por exemplo, `Documentos\Casa`), fora da pasta Downloads, e abra com dois cliques.
+   - **Windows:** "O Windows protegeu o computador" → *Mais informações › Executar assim mesmo* (o arquivo não tem assinatura paga).
+   - **macOS:** na primeira vez, botão direito › *Abrir*; se bloquear, *Ajustes do Sistema › Privacidade e Segurança › Abrir mesmo assim*.
+3. O navegador abre o app. Em **Configurações › Acesso pelo celular**, siga os passos na tela:
+   - instalar a Tailscale e entrar com a sua conta;
+   - tocar em **Ativar acesso pelo celular** (o app faz o `tailscale serve` por você);
+   - abrir no celular o endereço mostrado (ou ler o QR code) e adicionar à tela inicial;
+   - ligar **Iniciar com o computador**.
+4. Outras pessoas da Casa: convide-as para a sua rede no painel da Tailscale (*Invite users*). Cada uma aparece no histórico como **Morador**.
+
+Os dados ficam na pasta do usuário: `%APPDATA%\Casa` (Windows), `~/Library/Application Support/Casa` (macOS) ou `~/.local/share/casa` (Linux). A tela de Acesso pelo celular mostra o caminho exato.
+
+### Caminho 2 — Com a ajuda de uma IA
+
+Abra esta pasta (depois do `git clone`) no seu assistente de IA (Claude Code, Codex, Gemini CLI, Cursor…) e peça: *"Leia o INSTALAR-COM-IA.md e me ajude a instalar este app no meu computador e no meu celular."* O roteiro está em [`INSTALAR-COM-IA.md`](INSTALAR-COM-IA.md).
+
+### Caminho 3 — Com Node.js (para quem desenvolve)
+
+Requisitos: **Node.js 22.18+** e git.
+
+```bash
+git clone <URL deste repositório> casa && cd casa
+npm start                      # abre o app em http://127.0.0.1:8787 (dados em ./data)
+tailscale serve --bg 8787      # ou pela tela: Configurações › Acesso pelo celular
+```
+
+Para gerar o executável do seu sistema: `npm install && npm run build:exe` (saída em `dist/`).
 
 > ⚠️ Use **`tailscale serve`**, nunca `tailscale funnel`: o Funnel publica na internet, e o app recusa esses acessos.
 
-**Iniciar junto com o computador:** por enquanto, configure o `npm start` como tarefa de inicialização do sistema (Agendador de Tarefas no Windows, `launchd` no macOS, `systemd` no Linux). O executável e o Docker vão fazer isso sozinhos.
-
-**Dados de exemplo:** `npm run casa -- seedDemoData` (só num banco sem produtos, com o servidor parado).
+**Dados de exemplo:** com o app fechado, `npm run casa -- seedDemoData` (só num banco sem produtos).
 
 ## 4. Atualizar
 
-1. Pare o servidor (Ctrl+C), baixe a versão nova (`git pull`) e inicie de novo (`npm start`).
+1. **Executável:** feche a janela do app, baixe o executável novo nas Releases e substitua o antigo no mesmo lugar. **Node:** pare o servidor (Ctrl+C), `git pull` e `npm start`.
 2. A migração de dados, quando existe, roda **sozinha no primeiro acesso**. Leia no [`CHANGELOG.md`](CHANGELOG.md) se a versão pede algo a mais.
 3. No app: **Configurações › Diagnóstico › Executar**. Ou, com o servidor parado, `npm run casa -- healthCheck` (deve trazer `"ok": true`).
 
@@ -199,8 +213,8 @@ Cada **Casa** roda a própria cópia, no próprio computador. Você vai precisar
 
 ## 5. Backup, dados e ambiente de testes
 
-- **Onde ficam os dados:** `data/casa.sqlite` (tudo da Casa) e `data/segredos.sqlite` (tokens das Fontes gratuitas, fora dos backups).
-- **Backup:** *Configurações › Criar backup agora* (ou *Ativar backup semanal*) grava uma cópia consistente em `data/backups/`. Para restaurar: pare o servidor e troque `data/casa.sqlite` pela cópia. Guarde cópias **fora** do computador (HD externo, pasta sincronizada).
+- **Onde ficam os dados:** na pasta de dados (executável: pasta do usuário, ver acima; Node: `./data`): `casa.sqlite` (tudo da Casa) e `segredos.sqlite` (tokens das Fontes gratuitas, fora dos backups).
+- **Backup:** *Configurações › Criar backup agora* (ou *Ativar backup semanal*) grava uma cópia consistente na subpasta `backups/`. Para restaurar: feche o app e troque `casa.sqlite` pela cópia. Guarde cópias **fora** do computador (HD externo, pasta sincronizada).
 - **Consultas em SQL:** abra `data/casa.sqlite` em qualquer ferramenta de SQLite (DB Browser for SQLite, DBeaver, `sqlite3`) e consulte as views: `SELECT produto, estoque_atual FROM produtos;`. Não edite as tabelas `sheet:*` à mão com o servidor ligado.
 - **Ambiente de testes (DEV):** rode uma segunda cópia com outra pasta e outra porta, `CASA_DATA_DIR=./data-dev CASA_PORT=8788 npm start`, e marque-a com `CASA_DATA_DIR=./data-dev npm run casa -- setEnvironmentDev` (o app mostra o selo **DEV**).
 
@@ -324,9 +338,10 @@ Embalagem comprada ≠ unidade de consumo. No cadastro, *Como você controla o e
 | `npm test` | Tudo abaixo, menos o E2E |
 | `node dev/static-check.js` | includes, endpoints chamados × públicos, `data-action` × handlers, IDs, sintaxe, duplicidades, `getAppData` só no boot, ausência de API paga, texto corrompido e **governança da documentação** (versão e contagem real de testes em README, CHANGELOG, ROADMAP e checklist) |
 | `node dev/run-gas-tests.js` | 93 casos do domínio (`src/domain/Tests.js`) contra um mock rápido em memória, com contagem de chamadas para o benchmark |
-| `node --no-warnings dev/run-server-tests.ts` | a mesma suíte do domínio contra o **servidor real** (SQLite + serviços locais) e 6 casos do servidor HTTP: acesso só por loopback/Tailscale, Funnel recusado, CSRF, funções internas fechadas, Morador vindo da Tailscale, persistência após reiniciar |
+| `node --no-warnings dev/run-server-tests.ts` | a mesma suíte do domínio contra o **servidor real** (SQLite + serviços locais) e 8 casos do servidor HTTP: acesso só por loopback/Tailscale, Funnel recusado, CSRF, funções internas fechadas, Morador vindo da Tailscale, persistência após reiniciar, acesso pelo celular (com uma Tailscale simulada) e atalhos de inicialização |
 | `node dev/run-frontend-tests.js` | 41 casos de lógica pura: catálogo de ajuda (estrutura e cobertura de todo `?`), impacto da revisão de importação, locais da casa, unidade de estoque (perfis, conversões, rótulos), fila offline, sync local-first, alias por mercado e resumo da revisão, planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
-| `npm run test:e2e` | 52 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) contra o **servidor real** (SQLite em memória), com latência simulada de 700 ms, rede caída e falha forçada |
+| `npm run test:e2e` | 53 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) contra o **servidor real** (SQLite em memória), com latência simulada de 700 ms, rede caída e falha forçada |
+| `npm run build:exe [alvo]` | gera o executável (`dev/build-exe.mjs`); o workflow `release.yml` gera e testa os de Windows, macOS e Linux a cada tag `v5.*` |
 | `node dev/benchmark.js <pasta_do_domínio_anterior>` | custo por operação (leituras e gravações na camada de dados) — não mede tempo real |
 
 Suíte do domínio: 93 casos (`runRegressionTests()`; na sua instalação, com o servidor parado: `npm run casa -- runRegressionTests`). Consulte `TEST_CHECKLIST.md` para os testes manuais em dispositivo real.
@@ -343,7 +358,9 @@ Suíte do domínio: 93 casos (`runRegressionTests()`; na sua instalação, com o
 
 ## 10. Troubleshooting
 
-- **O celular não abre o app:** confira se a Tailscale está ligada no celular e no computador, se o servidor está rodando (`npm start`) e se o `tailscale serve --bg 8787` foi executado (`tailscale serve status` mostra).
+- **O celular não abre o app:** confira se a Tailscale está ligada no celular e no computador, se o app está aberto no computador e se *Configurações › Acesso pelo celular* diz "Pronto".
+- **"A porta 8787 já está em uso":** outro programa usa a porta. Feche-o ou use outra (`CASA_PORT`), e publique a mesma porta no `tailscale serve`.
+- **Ativar acesso pelo celular dá erro de permissão (Linux):** rode uma vez `sudo tailscale set --operator=$USER`.
 - **"Acesso permitido apenas pela Tailscale ou pelo próprio computador":** o servidor só aceita conexões locais. Não exponha a porta 8787 na rede; use `tailscale serve`.
 - **"Este app não pode ser publicado na internet (Tailscale Funnel)":** desligue o Funnel (`tailscale funnel reset`) e use `tailscale serve`.
 - **Câmera ao vivo indisponível:** ela exige HTTPS. Use o endereço `https://…ts.net`, não o `http://` do computador; ou use *Tirar foto do código*.

@@ -1,5 +1,7 @@
 # Instruções para agentes
 
+> **Está ajudando alguém a INSTALAR ou USAR o app?** Siga o [`INSTALAR-COM-IA.md`](INSTALAR-COM-IA.md) e pare por aqui: as regras abaixo são para quem vai **alterar o código**.
+
 ## Regra de arquitetura obrigatória
 
 Não aceite nem produza uma implementação monolítica (um arquivo de servidor e um único HTML com CSS e JavaScript embutidos) quando houver separação lógica possível.

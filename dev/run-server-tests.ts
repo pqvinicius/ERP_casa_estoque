@@ -10,6 +10,7 @@ import path from 'node:path';
 import type {AddressInfo} from 'node:net';
 import {createRuntime} from '../src/server/runtime.ts';
 import {createHttpServer} from '../src/server/http.ts';
+import {servesPort, autostartContent} from '../src/server/system.ts';
 
 const runtime = createRuntime({dataDir: ':memory:', quiet: true});
 const report = runtime.call('runRegressionTests') as {results: Array<{status: string; suite: string; teste: string; erro?: string}>; passed: number; failed: number};
@@ -65,6 +66,29 @@ await check('H6. dados persistem em arquivo depois de reiniciar o servidor', asy
   const boot = await api(http1.base, 'getAppData');
   const product = boot.body.value.products.find((p: {produto_id: string}) => p.produto_id === productId);
   assert(product && product.estoque_atual === 3, 'estoque após reiniciar: ' + JSON.stringify(product));
+});
+await check('H7. acesso pelo celular: só o próprio computador vê e altera; Tailscale conectada → ativar publica a porta do app', async () => {
+  const state = path.join(dir, 'fake-tailscale-state');
+  process.env.CASA_TAILSCALE = path.join(import.meta.dirname, 'fake-tailscale.mjs'); process.env.FAKE_TAILSCALE_STATE = state;
+  const local = await (await fetch(http1.base + '/sys/status')).json() as any;
+  const remote = await (await fetch(http1.base + '/sys/status', {headers: {'Tailscale-User-Login': 'ana@exemplo.com'}})).json() as any;
+  const remoteChange = await fetch(http1.base + '/sys/tailscale', {method: 'POST', headers: {'X-Casa-Request': '1', 'Tailscale-User-Login': 'ana@exemplo.com'}, body: '{"enabled":true}'});
+  const noCsrf = await fetch(http1.base + '/sys/tailscale', {method: 'POST', body: '{"enabled":true}'});
+  assert(local.local && local.tailscale.running && !local.tailscale.serving && remote.local === false && !remote.tailscale && remoteChange.status === 403 && noCsrf.status === 403, JSON.stringify({local: local.tailscale, remote, r: remoteChange.status, c: noCsrf.status}));
+  const on = await (await fetch(http1.base + '/sys/tailscale', {method: 'POST', headers: {'X-Casa-Request': '1'}, body: '{"enabled":true}'})).json() as any;
+  assert(on.tailscale.serving && on.tailscale.url === 'https://meu-pc.exemplo.ts.net', JSON.stringify(on));
+  const off = await (await fetch(http1.base + '/sys/tailscale', {method: 'POST', headers: {'X-Casa-Request': '1'}, body: '{"enabled":false}'})).json() as any;
+  process.env.FAKE_TAILSCALE_MODE = 'logged-out';
+  const out = await (await fetch(http1.base + '/sys/status')).json() as any;
+  delete process.env.FAKE_TAILSCALE_MODE; delete process.env.CASA_TAILSCALE;
+  assert(!off.tailscale.serving && out.tailscale.installed && !out.tailscale.running && /entre/.test(out.tailscale.message), JSON.stringify({off: off.tailscale, out: out.tailscale}));
+});
+await check('H8. funções puras: porta publicada pelo serve e atalho de inicialização por sistema', async () => {
+  const web = {Web: {'pc.ts.net:443': {Handlers: {'/': {Proxy: 'http://127.0.0.1:8787'}}}}};
+  assert(servesPort(web, 8787) && !servesPort(web, 87) && !servesPort({}, 8787) && !servesPort(null, 8787), 'servesPort');
+  const win = autostartContent('win32', 'C:\\Users\\Ana\\Casa "app".exe'), mac = autostartContent('darwin', '/Apps/Casa & Cia'), linux = autostartContent('linux', '/opt/casa');
+  assert(/WScript\.Shell/.test(win) && /""--background|"" --background/.test(win) && /, 0, False/.test(win), win);
+  assert(/<string>\/Apps\/Casa &amp; Cia<\/string>/.test(mac) && /RunAtLoad/.test(mac) && /Exec="\/opt\/casa" --background/.test(linux), mac + linux);
 });
 http1.server.close();
 rmSync(dir, {recursive: true, force: true});

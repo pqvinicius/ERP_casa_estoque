@@ -33,7 +33,7 @@ async function boot(){
     const call=cached?server('getChangesSince',{since:cached.generated_at,version:cached.version,schema_version:cached.schema_version},opts({timeout:60000})):server('getAppData',opts({timeout:60000}));
     const fresh=await call,serverPerf=fresh.perf;
     applyFreshData(fresh,cached);Perf.record(cached?'getChangesSince':'getAppData',performance.now()-started,serverPerf);
-    paintApp();showSyncBanner('');LocalStore.saveSoon();
+    paintApp();showSyncBanner('');LocalStore.saveSoon();if(typeof loadDesktopStatus==='function')loadDesktopStatus();
     if(missing.length)toast(`Arquivos ausentes em src/web: ${missing.join(', ')}. Reinstale o app. Métricas desativadas.`,'error');
     if(!cached)requestAnimationFrame(()=>requestAnimationFrame(()=>Perf.record('boot',performance.now(),serverPerf)));
     if(typeof Outbox!=='undefined')Outbox.flush();

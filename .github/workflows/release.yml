@@ -1,0 +1,74 @@
+name: Release (executáveis)
+
+# Gera os executáveis (Windows, macOS, Linux) em cada sistema, testa cada um abrindo o app de verdade,
+# e publica na página de Releases. Dispare criando uma tag v5.x.y (ou manualmente, em Actions).
+on:
+  push:
+    tags: ['v5.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, target: linux-x64, file: casa-linux-x64}
+          - {os: windows-latest, target: win-x64, file: casa-win-x64.exe}
+          - {os: macos-14, target: darwin-arm64, file: casa-darwin-arm64}
+          - {os: macos-13, target: darwin-x64, file: casa-darwin-x64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Testes
+        if: matrix.target == 'linux-x64'
+        run: npm test
+      - name: Gerar executável
+        run: node dev/build-exe.mjs ${{ matrix.target }}
+      - name: Testar o executável (abre, responde, fecha)
+        shell: bash
+        env:
+          CASA_PORT: '18787'
+          CASA_NO_BROWSER: '1'
+          CASA_DATA_DIR: ${{ runner.temp }}/casa-dados
+        run: |
+          ./dist/${{ matrix.file }} > run.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:18787/healthz && break; sleep 1; done
+          curl -sf http://127.0.0.1:18787/healthz | grep '"app":"casa"'
+          curl -sf http://127.0.0.1:18787/ | grep -q '<title>Casa'
+          curl -sf -X POST -H 'X-Casa-Request: 1' -H 'Content-Type: application/json' -d '{"args":[]}' http://127.0.0.1:18787/api/healthCheck | grep '"ok":true'
+          cat run.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.file }}
+          path: dist/${{ matrix.file }}
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          body: |
+            **Como instalar (sem terminal):** baixe o arquivo do seu sistema, abra com dois cliques e siga a tela.
+            - Windows: `casa-win-x64.exe` (o Windows pode avisar "O Windows protegeu o computador": clique em *Mais informações › Executar assim mesmo*).
+            - macOS (Apple Silicon/M1 ou mais novo): `casa-darwin-arm64` · Intel: `casa-darwin-x64` (na primeira vez: botão direito › *Abrir*).
+            - Linux: `casa-linux-x64` (dê permissão de execução).
+            Guia completo na seção *Instalação* do README.

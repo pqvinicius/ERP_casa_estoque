@@ -1,6 +1,6 @@
 {
   "name": "casa-estoque-compras",
-  "version": "5.0.0",
+  "version": "5.1.0",
   "private": true,
   "description": "Estoque doméstico, lista de compras e modo mercado, self-hosted: servidor Node.js + SQLite no seu computador, acesso pelo celular via Tailscale.",
   "license": "MIT",
@@ -12,6 +12,11 @@
     "casa": "node --no-warnings src/server/cli.ts",
     "check": "node dev/static-check.js",
     "test": "node dev/static-check.js && node dev/run-gas-tests.js && node --no-warnings dev/run-server-tests.ts && node dev/run-frontend-tests.js",
-    "test:e2e": "node --no-warnings dev/e2e.js"
+    "test:e2e": "node --no-warnings dev/e2e.js",
+    "build:exe": "node dev/build-exe.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "postject": "^1.0.0-alpha.6"
   }
 }

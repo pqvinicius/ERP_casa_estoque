@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 5.1.0 | 16 | 2026-12-29 | Não | Baixar o executável | Executável de dois cliques e acesso pelo celular sem terminal; instalação com ajuda de IA |
 | 5.0.0 | 16 | 2026-12-29 | Não (dados da 4.8 entram pelo importador da 5.4) | Nova instalação | Servidor local: Node.js + SQLite no computador da Casa, acesso pela Tailscale |
 | 4.8.0 | 16 | 2026-12-28 | Não | Sim (atenção ao modo de acesso) | Open source: licença MIT, self-hosting com `clasp`, acesso seguro por padrão e modo família |
 | 4.7.0 | 16 | 2026-10-02 | Não | Sim | Ajuda contextual (?) centralizada: 29 tópicos em um catálogo único |
@@ -37,6 +38,41 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [5.1.0] — 2026-12-29 · schema 16
+
+Instalar e usar sem terminal.
+
+### Adicionado
+- **Executável** (Node SEA: o Node e o app num arquivo só) para Windows, macOS (Apple Silicon e Intel) e Linux.
+  - `npm run build:exe` gera o executável do sistema atual (ou de outro alvo, com o Node baixado de nodejs.org e o SHA-256 conferido).
+  - O workflow `release.yml` gera e **testa cada executável no próprio sistema** (abre, responde `healthz`, página e `healthCheck`) e publica nas Releases a cada tag `v5.*`.
+- **Modo aplicativo:**
+  - pasta de dados do usuário por sistema (`%APPDATA%\Casa`, `~/Library/Application Support/Casa`, `~/.local/share/casa`);
+  - uma instância só (abrir de novo reabre o navegador);
+  - o navegador abre sozinho;
+  - mensagens de erro que não fecham a janela antes de a pessoa ler;
+  - `--background` para iniciar sem abrir o navegador.
+- **Configurações › Acesso pelo celular** (só no próprio computador):
+  - a Tailscale passo a passo (instalar, entrar, **Ativar acesso pelo celular**, que faz o `tailscale serve`);
+  - endereço e QR code;
+  - **Iniciar com o computador** (Windows: pasta Inicializar; macOS: LaunchAgent; Linux: autostart);
+  - um cartão na Início convida a configurar.
+- **`INSTALAR-COM-IA.md`**: roteiro para um assistente de IA instalar o app para quem não usa terminal. O `AGENTS.md` aponta para ele quem estiver ajudando a instalar.
+- Tópico de ajuda "Acesso pelo celular".
+- **Testes:**
+  - servidor HTTP H7–H8, com uma Tailscale simulada (`dev/fake-tailscale.mjs`): só o próprio computador vê e altera; ativar publica a porta; sem login, a mensagem certa; atalhos de inicialização;
+  - E2E T54: do cartão na Início até o endereço, sem terminal.
+
+### Alterado
+- O HTTP síncrono do domínio passa a usar uma thread de trabalho em vez de um processo filho (necessário no executável e mais rápido).
+- O `/healthz` identifica o app (`"app":"casa"`), para a checagem de instância única.
+
+### Migração
+- Não há. Quem usa `npm start` continua igual; o executável usa a pasta de dados do usuário. Para levar dados de `./data` para o executável, copie `casa.sqlite` e `segredos.sqlite` para essa pasta.
+
+### Implantação
+- Baixe o executável nas Releases, ou `git pull` + `npm start`.
 
 ## [5.0.0] — 2026-12-29 · schema 16
 
