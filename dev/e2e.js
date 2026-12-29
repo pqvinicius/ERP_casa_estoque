@@ -752,6 +752,26 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert((await page.textContent('#desktopHomeCard')).trim() === '', '"Agora não" deveria esconder o cartão');
     delete process.env.CASA_TAILSCALE;
   });
+  await test('T55. modo mercado com orçamento do mês estourado: campo vazio, sessão abre; saldo positivo continua preenchido', async () => {
+    const backToMarket = async () => {
+      await page.click('[data-nav=market]');
+      if (await page.evaluate(() => !!State.data.open_session)) { await page.click('#marketSetup [data-action=cancel-session]'); await page.click('#confirmButton'); await page.waitForFunction(() => !State.data.open_session, null, {timeout: 5000}); await page.click('[data-nav=market]'); }
+      await page.waitForSelector('#sessionForm [name=orcamento]');
+    };
+    const original = await page.evaluate(() => State.data.summary.saldo_orcamento);
+    await page.evaluate(() => { State.data.summary.saldo_orcamento = 123.4; }); await backToMarket(); await page.evaluate(() => renderMarket());
+    assert(await page.inputValue('#sessionForm [name=orcamento]') === '123.40', 'saldo positivo deveria preencher o campo');
+    await page.fill('#sessionForm [name=orcamento]', '-10'); await page.click('#sessionForm [type=submit]'); await page.waitForTimeout(300);
+    assert(await page.$eval('#sessionForm [name=orcamento]', el => el.validity.rangeUnderflow) && !(await page.evaluate(() => !!State.data.open_session)), 'valor negativo digitado deveria ser recusado');
+    await page.evaluate(() => { State.data.summary.saldo_orcamento = -874.95; renderMarket(); });
+    assert(await page.inputValue('#sessionForm [name=orcamento]') === '', 'saldo negativo não deveria preencher o campo');
+    assert(await page.$eval('#sessionForm', f => f.checkValidity()), 'formulário inválido sem edição');
+    await page.click('#sessionForm [type=submit]'); await page.waitForSelector('[data-action=cancel-session].danger', {timeout: 5000});
+    const sessionId = await page.evaluate(() => State.data.open_session.sessao_compra_id);
+    backend.resetRepositoryMemo_(); assert(Number(backend.findRecord_('SESSOES_COMPRA', 'sessao_compra_id', sessionId).orcamento) === 0, 'orçamento da sessão deveria ser 0');
+    await page.click('[data-action=cancel-session]'); await page.click('#confirmButton'); await page.waitForFunction(() => !State.data.open_session, null, {timeout: 5000});
+    await page.evaluate(s => { State.data.summary.saldo_orcamento = s; }, original);
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);

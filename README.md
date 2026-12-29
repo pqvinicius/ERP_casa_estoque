@@ -6,7 +6,7 @@ App **self-hosted** para o estoque de casa: lista inteligente, modo mercado, his
 - **Banco de dados:** SQLite, um arquivo em `data/casa.sqlite` (cada aba antiga vira uma tabela, com uma view por tabela para consultas em SQL).
 - **Celular e computador:** o mesmo app web, aberto no navegador e adicionado à tela inicial.
 - **Acesso:** só pela sua rede Tailscale (`tailscale serve`) ou no próprio computador. Ver [`docs/adr/0001`](docs/adr/0001-servidor-local-node-sqlite-tailscale.md).
-- **Versão:** `APP_VERSION 5.1.0` · `SCHEMA_VERSION 16`. A versão em Google Apps Script ficou congelada na 4.8 (tag `v4.8-appscript`).
+- **Versão:** `APP_VERSION 5.1.1` · `SCHEMA_VERSION 16`. A versão em Google Apps Script ficou congelada na 4.8 (tag `v4.8-appscript`).
 - **Licença:** [MIT](LICENSE) · **Instale a sua cópia:** [Instalação](#3-instalação) · **Contribuir:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · **Segurança:** [`SECURITY.md`](SECURITY.md) · **Glossário:** [`GLOSSARY.md`](GLOSSARY.md).
 - **Próximas versões:** [`ROADMAP.md`](ROADMAP.md) · **Histórico:** [`CHANGELOG.md`](CHANGELOG.md).
 
@@ -340,7 +340,7 @@ Embalagem comprada ≠ unidade de consumo. No cadastro, *Como você controla o e
 | `node dev/run-gas-tests.js` | 93 casos do domínio (`src/domain/Tests.js`) contra um mock rápido em memória, com contagem de chamadas para o benchmark |
 | `node --no-warnings dev/run-server-tests.ts` | a mesma suíte do domínio contra o **servidor real** (SQLite + serviços locais) e 8 casos do servidor HTTP: acesso só por loopback/Tailscale, Funnel recusado, CSRF, funções internas fechadas, Morador vindo da Tailscale, persistência após reiniciar, acesso pelo celular (com uma Tailscale simulada) e atalhos de inicialização |
 | `node dev/run-frontend-tests.js` | 41 casos de lógica pura: catálogo de ajuda (estrutura e cobertura de todo `?`), impacto da revisão de importação, locais da casa, unidade de estoque (perfis, conversões, rótulos), fila offline, sync local-first, alias por mercado e resumo da revisão, planejamento (consumo, Home inteligente), parser PT-BR, matching e thresholds, QR/chave NFC-e, GS1, reconciliação com compra registrada |
-| `npm run test:e2e` | 53 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) contra o **servidor real** (SQLite em memória), com latência simulada de 700 ms, rede caída e falha forçada |
+| `npm run test:e2e` | 54 cenários (3 exigem `ZXING_FILE`) no Chromium (Playwright) contra o **servidor real** (SQLite em memória), com latência simulada de 700 ms, rede caída e falha forçada |
 | `npm run build:exe [alvo]` | gera o executável (`dev/build-exe.mjs`); o workflow `release.yml` gera e testa os de Windows, macOS e Linux a cada tag `v5.*` |
 | `node dev/benchmark.js <pasta_do_domínio_anterior>` | custo por operação (leituras e gravações na camada de dados) — não mede tempo real |
 

@@ -7,6 +7,7 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 
 | Versão | Schema | Data | Migração | Nova implantação | Detalhes |
 |---|---|---|---|---|---|
+| 5.1.1 | 16 | 2026-12-29 | Não | Sim (baixar o executável ou `git pull`) | Correções da revisão das telas |
 | 5.1.0 | 16 | 2026-12-29 | Não | Baixar o executável | Executável de dois cliques e acesso pelo celular sem terminal; instalação com ajuda de IA |
 | 5.0.0 | 16 | 2026-12-29 | Não (dados da 4.8 entram pelo importador da 5.4) | Nova instalação | Servidor local: Node.js + SQLite no computador da Casa, acesso pela Tailscale |
 | 4.8.0 | 16 | 2026-12-28 | Não | Sim (atenção ao modo de acesso) | Open source: licença MIT, self-hosting com `clasp`, acesso seguro por padrão e modo família |
@@ -38,6 +39,19 @@ Formato: mais recente no topo. Cada entrada indica versão do app, versão do sc
 | 3.0.0 | — | anterior | `migrateToLatestVersion()` | Sim | `RELEASE_V3.md` (histórico) |
 
 ---
+
+## [5.1.1] — 2026-12-29 · schema 16
+
+Correções encontradas na revisão das telas.
+
+### Corrigido
+- Modo mercado: com o orçamento do mês estourado, o campo "Orçamento desta compra" vinha preenchido com o saldo negativo e o navegador bloqueava "Iniciar compra" sem explicar. Agora o campo fica vazio nesse caso, e a compra inicia sem orçamento (#23).
+
+### Migração
+- Não há.
+
+### Implantação
+- Baixe o executável nas Releases, ou `git pull` + `npm start`.
 
 ## [5.1.0] — 2026-12-29 · schema 16
 

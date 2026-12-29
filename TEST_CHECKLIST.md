@@ -1,4 +1,4 @@
-# Checklist pós-deploy (v5.1.0)
+# Checklist pós-deploy (v5.1.1)
 
 Não marque um teste como aprovado sem executá-lo no app aberto pelo endereço da Tailscale (`https://…ts.net`) e no dispositivo indicado.
 
