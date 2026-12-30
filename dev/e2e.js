@@ -752,6 +752,26 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     assert((await page.textContent('#desktopHomeCard')).trim() === '', '"Agora não" deveria esconder o cartão');
     delete process.env.CASA_TAILSCALE;
   });
+  await test('T55. modo mercado com orçamento do mês estourado: campo vazio, sessão abre; saldo positivo continua preenchido', async () => {
+    const backToMarket = async () => {
+      await page.click('[data-nav=market]');
+      if (await page.evaluate(() => !!State.data.open_session)) { await page.click('#marketSetup [data-action=cancel-session]'); await page.click('#confirmButton'); await page.waitForFunction(() => !State.data.open_session, null, {timeout: 5000}); await page.click('[data-nav=market]'); }
+      await page.waitForSelector('#sessionForm [name=orcamento]');
+    };
+    const original = await page.evaluate(() => State.data.summary.saldo_orcamento);
+    await page.evaluate(() => { State.data.summary.saldo_orcamento = 123.4; }); await backToMarket(); await page.evaluate(() => renderMarket());
+    assert(await page.inputValue('#sessionForm [name=orcamento]') === '123.40', 'saldo positivo deveria preencher o campo');
+    await page.fill('#sessionForm [name=orcamento]', '-10'); await page.click('#sessionForm [type=submit]'); await page.waitForTimeout(300);
+    assert(await page.$eval('#sessionForm [name=orcamento]', el => el.validity.rangeUnderflow) && !(await page.evaluate(() => !!State.data.open_session)), 'valor negativo digitado deveria ser recusado');
+    await page.evaluate(() => { State.data.summary.saldo_orcamento = -874.95; renderMarket(); });
+    assert(await page.inputValue('#sessionForm [name=orcamento]') === '', 'saldo negativo não deveria preencher o campo');
+    assert(await page.$eval('#sessionForm', f => f.checkValidity()), 'formulário inválido sem edição');
+    await page.click('#sessionForm [type=submit]'); await page.waitForSelector('[data-action=cancel-session].danger', {timeout: 5000});
+    const sessionId = await page.evaluate(() => State.data.open_session.sessao_compra_id);
+    backend.resetRepositoryMemo_(); assert(Number(backend.findRecord_('SESSOES_COMPRA', 'sessao_compra_id', sessionId).orcamento) === 0, 'orçamento da sessão deveria ser 0');
+    await page.click('[data-action=cancel-session]'); await page.click('#confirmButton'); await page.waitForFunction(() => !State.data.open_session, null, {timeout: 5000});
+    await page.evaluate(s => { State.data.summary.saldo_orcamento = s; }, original);
+  });
   await test('T24. REDEFINIR PREDEFINIÇÕES preserva dados', async () => {
     const products = await page.evaluate(() => State.data.products.length);
     await page.click('[data-action=open-settings]'); await page.click('[data-action=reset-preferences]'); await page.click('#confirmButton'); await page.waitForTimeout(1300);
@@ -782,6 +802,62 @@ const NFCE_OK = '<div id="u20" class="txtTopo">MERCADO TESTE LTDA</div><div clas
     const report = await page.evaluate(() => Perf.report());
     assert(/\| adjustStock \|/.test(report) && /\| readProducts \|/.test(report) && /INSUFICIENTE|OK|ACIMA/.test(report), report.slice(0, 300));
     await page.click('#settingsDialog [data-close-dialog=settingsDialog]');
+  });
+  await test('T56. conteúdo começa logo abaixo do cabeçalho no computador; celular igual; telas longas rolam', async () => {
+    const problems = [], top = pg => pg.$eval('#mainContent', el => Math.round(el.getBoundingClientRect().top));
+    const desk = await openPage({width: 1366, height: 900});
+    await desk.click('[data-nav=stock]'); await desk.click('[data-stock-tab=locations]'); await desk.waitForTimeout(200);
+    if (await top(desk) >= 140) problems.push(`locais@1366: topo ${await top(desk)}px`);
+    for (const view of ['home', 'stock', 'list', 'market', 'history']) {
+      await desk.click(`[data-nav=${view}]`); await desk.waitForTimeout(200);
+      const t = await top(desk); if (t >= 140) problems.push(`${view}@1366: topo ${t}px`);
+    }
+    await desk.click('[data-nav=stock]'); await desk.click('[data-stock-tab=products]'); await desk.waitForTimeout(200);
+    await desk.evaluate(() => { const box = document.querySelector('#stockList'); for (let i = 0; i < 40; i++) box.insertAdjacentHTML('beforeend', '<div class="card" style="height:60px">fictício</div>'); });
+    if (!(await desk.evaluate(() => document.documentElement.scrollHeight > innerHeight))) problems.push('estoque longo não rola');
+    const sticky = await desk.evaluate(async () => { scrollTo(0, 800); await new Promise(r => setTimeout(r, 100)); const el = document.querySelector('[data-view=stock] .toolbar-card'); const t = el ? Math.round(el.getBoundingClientRect().top) : null; scrollTo(0, 0); return t; });
+    if (sticky === null || Math.abs(sticky - 88) > 2) problems.push(`barra de busca do Estoque não gruda em 88px: ${sticky}px`);
+    await desk.close();
+    const phone = await openPage({width: 390, height: 844}), phoneTops = [];
+    for (const view of ['home', 'stock', 'list', 'market', 'history']) { await phone.click(`[data-nav=${view}]`); await phone.waitForTimeout(200); phoneTops.push(await top(phone)); }
+    await phone.close();
+    if (phoneTops.some(t => t !== 76)) problems.push('celular mudou: ' + phoneTops.join(','));
+    assert(!problems.length, problems.join(' | '));
+  });
+  await test('T57. quadros de preço cabem no diálogo (computador e celular); Início segue com 4 colunas no computador', async () => {
+    const problems = [], day = d => new Date(Date.now() - d * 86400000).toISOString().slice(0, 10);
+    const created = await page.evaluate(() => server('saveProduct', {produto: 'Produto preço longo fictício', categoria_id: State.data.categories[0].categoria_id, estoque_atual: 1, estoque_minimo: 0, estoque_ideal: 2}));
+    const id = created.product.produto_id;
+    [[40, 12345.67], [30, 23456.78], [20, 34567.89], [10, 45678.91]].forEach(([d, price]) => backend.confirmImportedPurchase({tipo: 'MANUAL', data: day(d), estabelecimento: 'Alfa', items: [{description: 'Produto preço longo fictício', produto_id: id, quantity: 1, unit_price: price, total_price: price}]}));
+    const overflow = pg => pg.evaluate(() => { const box = document.querySelector('#detailsContent').getBoundingClientRect(); return [...document.querySelectorAll('#detailsContent .kpi')].map(k => Math.round(k.getBoundingClientRect().right - box.right)).filter(d => d > 1); });
+    for (const viewport of [{width: 1366, height: 900}, {width: 390, height: 844}]) {
+      const pg = await openPage(viewport);
+      await pg.evaluate(i => showProductDetails(i), id); await pg.waitForSelector('#detailsDialog[open] #detailsContent .kpi', {timeout: 8000});
+      await pg.screenshot({path: path.join(shots, `precos-${viewport.width}.png`)});
+      const out = await overflow(pg); if (out.length) problems.push(`quadros vazam ${out.join(',')}px @${viewport.width}`);
+      if (viewport.width === 1366) {
+        await pg.evaluate(() => document.querySelectorAll('dialog[open]').forEach(d => d.close())); await pg.click('[data-nav=home]');
+        const cols = await pg.$eval('#summaryCards', el => getComputedStyle(el).gridTemplateColumns.split(' ').length); if (cols !== 4) problems.push(`Início com ${cols} colunas`);
+      }
+      await pg.close();
+    }
+    assert(!problems.length, problems.join(' | '));
+  });
+  await test('T58. detalhe de preço sem compras mostra —; com compras, os valores', async () => {
+    const day = d => new Date(Date.now() - d * 86400000).toISOString().slice(0, 10);
+    const make = name => page.evaluate(n => server('saveProduct', {produto: n, categoria_id: State.data.categories[0].categoria_id, estoque_atual: 1, estoque_minimo: 0, estoque_ideal: 2}).then(r => r.product.produto_id), name);
+    const buy = (id, name, prices) => prices.forEach(([d, price]) => backend.confirmImportedPurchase({tipo: 'MANUAL', data: day(d), estabelecimento: 'Alfa', items: [{description: name, produto_id: id, quantity: 1, unit_price: price, total_price: price}]}));
+    const kpis = async id => { await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach(d => d.close())); await page.evaluate(i => showProductDetails(i), id); await page.waitForSelector('#detailsDialog[open] #detailsContent .kpi', {timeout: 8000}); return page.$$eval('#detailsContent .kpi', els => Object.fromEntries(els.map(e => [e.querySelector('small').textContent.trim(), e.querySelector('b').textContent.replace(/\u00a0/g, ' ').trim()]))); };
+    const empty = await make('Produto sem compras fictício'), none = await kpis(empty);
+    assert(Object.values(none).length === 6 && Object.values(none).every(v => v === '—'), 'sem compras deveria mostrar —: ' + JSON.stringify(none));
+    assert(/Histórico insuficiente/.test(await page.textContent('#detailsContent')), 'aviso de histórico insuficiente sumiu');
+    const four = await make('Produto quatro compras fictício'); buy(four, 'Produto quatro compras fictício', [[40, 10], [30, 11], [20, 12], [10, 13]]);
+    const many = await kpis(four);
+    assert(many['Último'] === 'R$ 13,00' && !Object.values(many).includes('—'), 'com compras deveria mostrar valores: ' + JSON.stringify(many));
+    const one = await make('Produto uma compra fictício'); buy(one, 'Produto uma compra fictício', [[5, 7.5]]);
+    const single = await kpis(one);
+    assert(['Último', 'Mediana', 'Mínimo', 'Máximo'].every(k => single[k] === 'R$ 7,50'), 'uma compra deveria mostrar R$ 7,50: ' + JSON.stringify(single));
+    await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach(d => d.close()));
   });
   await test('T47. local-first: reabrir pinta do IndexedDB e sincroniza só o que mudou (getChangesSince)', async () => {
     await page.evaluate(() => server('saveProduct', {produto: 'Produto offline', categoria_id: State.data.categories[0].categoria_id, estoque_atual: 1, estoque_minimo: 0, estoque_ideal: 2}).then(r => { Store.upsertProduct(r.product); Store.refreshViews(); }));
